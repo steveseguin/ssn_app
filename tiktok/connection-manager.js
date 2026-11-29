@@ -9251,10 +9251,10 @@ class ConnectionManager {
         if (limit) emitStatus({ wssID: this.wssID, status: 'euler_rate_limit', error: this.getEulerRateLimitMessage(limit), eulerLimit: limit });
         if (!deviceBlocked) emitStatus({ wssID: this.wssID, status: 'connecting', message: 'Checking TikTok directly without using Euler quota.' });
         connectionStates.set(this.wssID, { isConnected: false, lastAttempt: Date.now(), isReconnecting: false, attemptInProgress: true });
-        let live = null;
+        let liveStatus;
         try {
             await this.teardownConnection({ silent: true });
-            if (!deviceBlocked) live = (await this.readDirectTikTokLiveStatus()).live;
+            if (!deviceBlocked) liveStatus = await this.readDirectTikTokLiveStatus();
         } catch (error) {
             this.recordConnectionDiagnostic('direct_live_lookup_failed', error);
         } finally {
@@ -9265,6 +9265,7 @@ class ConnectionManager {
             if (this.autoActivate) return this.scheduleEulerLiveCheck(60000, EULER_DEVICE_BLOCK_MESSAGE + ' Waiting for the next LIVE.');
             return this.finishEulerRetries(EULER_DEVICE_BLOCK_MESSAGE);
         }
+        const live = liveStatus?.live ?? null;
         this.logDebug('lifecycle.euler.backup_check', { live, allowLiveReconnect, reconnectUsed: this.eulerBackupReconnectUsed });
         this.recordConnectionDiagnostic('euler.live_check', null, {
             liveStatus: live === true ? 'live' : (live === false ? 'offline' : 'unknown'),
@@ -9274,7 +9275,7 @@ class ConnectionManager {
         // reconnect only after TikTok independently confirms the stream is live.
         const watch = this.autoActivate && this.supportsEulerLiveWatch();
         if (!watch && live === true && allowLiveReconnect && !limit && !this.eulerBackupReconnectUsed
-            && !(this.supportsEulerLiveWatch() && this.getEulerRoomWatch())) {
+            && !(this.supportsEulerLiveWatch() && this.isEulerBackupReconnectBlocked(liveStatus.roomId))) {
             this.eulerBackupReconnectUsed = true;
             const apiKey = this.signingConfig?.apiKey;
             if (primaryError?.code === 4404 && this.signingProvider === EULER_WS_PROVIDER

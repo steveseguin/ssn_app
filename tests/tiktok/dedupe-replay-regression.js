@@ -464,13 +464,12 @@ test('polling fallback handoff uses cooldown before legacy init', () => {
 });
 
 test('legacy-mode connect clears transient connector cursor before connect', () => {
-    const fs = require('fs');
-    const src = fs.readFileSync(
-        require.resolve('../../tiktok/connection-manager.js'),
-        'utf8'
-    );
-    assert.ok(
-        /if \(this\.pollingFallbackActivated \|\| this\.preferredStrategy === 'legacy' \|\| this\.connectionStrategy === 'legacy'\) \{\s*this\.resetConnectionBootstrapState\(\);\s*\}[\s\S]{0,260}await activeConnection\.connect\(\);/.test(src),
+    const body = ConnectionManager.prototype.connect.toString();
+    const connectAt = body.indexOf('await activeConnection.connect();');
+    assert.ok(connectAt >= 0, 'legacy mode should call the connector');
+    assert.match(
+        body.slice(0, connectAt),
+        /if \(this\.pollingFallbackActivated \|\| this\.preferredStrategy === 'legacy' \|\| this\.connectionStrategy === 'legacy'\) \{\s*this\.resetConnectionBootstrapState\(\);\s*\}/,
         'legacy-mode connect should clear transient cursor/internal_ext before connecting'
     );
 });
@@ -501,10 +500,7 @@ test('quiet-room: websocketData handler updates lastMessageTime', () => {
     assert.ok(noteActivityMethod, 'noteConnectionActivity should update lastMessageTime');
 
     // Also verify handleConnect sets lastMessageTime before startHealthCheck.
-    // The method body is ~600 chars to the assignment, so we search in two steps.
-    const handleConnectIdx = src.indexOf('handleConnect() {');
-    assert.ok(handleConnectIdx > 0, 'handleConnect definition should exist in source');
-    const handleConnectBody = src.slice(handleConnectIdx, handleConnectIdx + 1200);
+    const handleConnectBody = ConnectionManager.prototype.handleConnect.toString();
     const lastMsgIdx = handleConnectBody.search(/this\.lastMessageTime\s*=\s*(Date\.now\(\)|connectedAt)/);
     const healthCheckIdx = handleConnectBody.indexOf('this.startHealthCheck()');
     assert.ok(lastMsgIdx > 0, 'handleConnect should set lastMessageTime');

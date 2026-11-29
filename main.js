@@ -21589,6 +21589,13 @@ ipcMain.handle("createTikTokConnection", async function (_event, args) {
         if (!roomId || matchesRoom(current, roomId)) return current;
         return history.find(record => matchesRoom(record, roomId)) || current;
     };
+    manager.isEulerBackupReconnectBlocked = roomId => {
+        const { current, history } = roomWatches();
+        if (!current) return false;
+        if (!roomId || !current.roomId || matchesRoom(current, roomId)) return true;
+        // The current watch belongs to another LIVE. Check for a saved watch for this one.
+        return history.some(record => matchesRoom(record, roomId));
+    };
     manager.setEulerRoomWatch = (state, roomId = state?.roomId) => {
         let { current, history } = roomWatches();
         const replaced = record => matchesRoom(record, roomId) || matchesRoom(record, state?.requestedRoomId);
