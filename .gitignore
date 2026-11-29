@@ -78,20 +78,6 @@ electron-builder.env
 social_stream_fallback/
 resources/social_stream_fallback/
 
-# Cloudflare / Wrangler
-cloudflare/.wrangler/
-cloudflare/node_modules/
-cloudflare/.dev.vars
-cloudflare/.env
-cloudflare/.env.*
-cloudflare/wrangler.local.toml
-
-# Social Stream SSO Worker local state and secrets
-/sso-worker/node_modules/
-/sso-worker/.wrangler/
-/sso-worker/.dev.vars
-/sso-worker/.env
-/sso-worker/.env.*
-!/sso-worker/package-lock.json
-!/sso-worker/src/
-!/sso-worker/src/index.js
+# Separate private Cloudflare Worker repositories, kept locally only.
+/cloudflare/
+/sso-worker/
