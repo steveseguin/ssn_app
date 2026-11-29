@@ -7,6 +7,7 @@ const { checkFallbackDependencies, isExcludedFallbackPath } = require('./check-f
 const REPO_URL = process.env.SSN_SOCIALSTREAM_REPO || 'https://github.com/steveseguin/social_stream.git';
 const BRANCH = process.env.SSN_SOCIALSTREAM_BRANCH || 'main';
 const OUTPUT_BRANCH = process.env.SSN_SOCIALSTREAM_OUTPUT_BRANCH || BRANCH;
+const REVISION = String(process.env.SSN_SOCIALSTREAM_REVISION || '').trim();
 const LOCAL_SOURCE = String(process.env.SSN_SOCIALSTREAM_SOURCE || '').trim();
 const INCLUDE_TTS = /^true$/i.test(process.env.SSN_INCLUDE_TTS || '');
 const EXTRA_PATTERNS = (process.env.SSN_FALLBACK_EXTRA || '')
@@ -188,10 +189,15 @@ function updateFallback() {
             console.log(`[fallback] Cloning ${REPO_URL}#${BRANCH} with sparse checkout ...`);
             runGit(['clone', '--filter=blob:none', '--sparse', '--branch', BRANCH, REPO_URL, sourceRoot]);
 
-            runGit(['-C', sourceRoot, 'rev-parse', 'HEAD']);
             console.log('[fallback] Configuring sparse-checkout allowlist...');
             runGit(['-C', sourceRoot, 'sparse-checkout', 'init', '--no-cone']);
             runGit(['-C', sourceRoot, 'sparse-checkout', 'set', ...sparsePatterns, '!/cloud/']);
+            if (REVISION) {
+                if (!/^[a-f0-9]{40}$/i.test(REVISION)) throw new Error('Expected a full Social Stream commit SHA.');
+                runGit(['-C', sourceRoot, 'merge-base', '--is-ancestor', REVISION, 'HEAD']);
+                runGit(['-C', sourceRoot, 'checkout', '--detach', REVISION]);
+            }
+            runGit(['-C', sourceRoot, 'rev-parse', 'HEAD']);
         }
 
         const dependencyCheck = checkFallbackDependencies(sourceRoot, sparsePatterns, INCLUDE_TTS ? [] : TTS_PATTERNS);

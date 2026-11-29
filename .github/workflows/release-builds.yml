@@ -19,6 +19,10 @@ on:
         required: false
         type: boolean
         default: false
+      social_stream_sha:
+        description: Optional exact Social Stream beta commit for the numbered build
+        required: false
+        type: string
       ref:
         description: Optional branch, tag, or SHA to build
         required: false
@@ -185,6 +189,7 @@ jobs:
         env:
           SSN_SOCIALSTREAM_BRANCH: ${{ needs.prepare.outputs.channel == 'artifact' && 'beta' || 'main' }}
           SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
+          SSN_SOCIALSTREAM_REVISION: ${{ needs.prepare.outputs.channel == 'artifact' && inputs.social_stream_sha || '' }}
         run: ${{ matrix.build_command }}
 
       - name: Install Linux test display tools

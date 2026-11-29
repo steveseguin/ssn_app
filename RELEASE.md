@@ -208,7 +208,7 @@ The publish job is restricted to `steveseguin/social_stream`. In `ssn_app`, even
 developer lanes can only build/upload workflow artifacts; they cannot create GitHub releases
 or release tags. Publishing permissions are granted only to the guarded publish job.
 
-The manual numbered build in `release-builds.yml` packages Social Stream beta into the bundled main fallback. Check the source commit printed after the clone in both build logs against the intended release tag before publishing.
+The manual numbered build in `release-builds.yml` packages Social Stream beta into the bundled main fallback. Pass the full tested beta commit to the manual workflow as `social_stream_sha`. Check the source commit printed by both builds against the intended release tag before publishing.
 
 The manual commands above are the known-good process used for v0.4.12.
 
