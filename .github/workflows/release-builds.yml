@@ -176,6 +176,9 @@ jobs:
           )
 
       - name: Install dependencies
+        env:
+          # The Linux AppImage excludes the optional CUDA provider during packaging.
+          ONNXRUNTIME_NODE_INSTALL_CUDA: ${{ matrix.id == 'linux' && 'skip' || '' }}
         run: npm install
 
       - name: Build desktop app
