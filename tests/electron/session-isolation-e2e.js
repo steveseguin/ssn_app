@@ -12,7 +12,8 @@ const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 
-const electronPath = require("electron");
+const packagedApp = process.env.SSAPP_TEST_APP;
+const electronPath = packagedApp || require("electron");
 const repoRoot = path.resolve(__dirname, "..", "..");
 const socialStreamRoot = path.resolve(repoRoot, "..", "social_stream");
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "ssapp-session-isolation-"));
@@ -63,10 +64,9 @@ function requestJson(port, pathname, body) {
 
 function launchApp(port) {
 	const child = spawn(electronPath, [
-		".",
+		...(packagedApp ? [] : [".", `--filesource=${socialStreamRoot}`]),
 		"--multiinstance",
 		"--preferlocalassets",
-		`--filesource=${socialStreamRoot}`,
 		"--remote-control",
 		...linuxLaunchArgs(),
 	], {
@@ -121,7 +121,13 @@ async function waitForStatus(port, expectedSession, timeoutMs = 60000) {
 	while (Date.now() - started < timeoutMs) {
 		try {
 			const status = await requestJson(port, "/api/v1/status");
-			if (status?.app?.mainWindowReady && status.app.session === expectedSession) return status;
+			if (status?.app?.mainWindowReady && status.app.session === expectedSession) {
+				const ready = await execInMain(port, `(() => {
+					const background = document.getElementById("frame2")?.contentWindow;
+					return !!(window.stateManager?.initialized && configReady && background?.eval("typeof loadedFirst !== 'undefined' && loadedFirst"));
+				})()`);
+				if (ready) return status;
+			}
 		} catch (error) {
 			lastError = error;
 		}
@@ -149,14 +155,14 @@ async function execInMain(port, code) {
 }
 
 async function setSessionMarker(port, marker) {
-	return execInMain(port, `(() => {
-		const { ipcRenderer } = require("electron");
-		const current = ipcRenderer.sendSync("storageGet", ["settings"]) || {};
-		const settings = Object.assign({}, current.settings || {}, { sessionIsolationProbe: ${JSON.stringify(marker)} });
-		ipcRenderer.sendSync("storageSave", { settings });
+	await execInMain(port, `(() => {
+		require("electron").ipcRenderer.sendSync("fromPopup", {
+			cmd: "saveSetting", setting: "sessionIsolationProbe", value: ${JSON.stringify(marker)}
+		});
 		localStorage.setItem("sessionPartitionProbe", ${JSON.stringify(marker)});
 		return true;
 	})()`);
+	await waitForSessionMarkers(port, { cached: marker, background: marker });
 }
 
 async function readSessionMarkers(port) {
@@ -168,6 +174,7 @@ async function readSessionMarkers(port) {
 		try { localSettings = JSON.parse(localStorage.getItem("settings") || "null"); } catch (_) {}
 		try { sourceState = JSON.parse(localStorage.getItem("socialStreamState") || "null"); } catch (_) {}
 		return {
+			background: document.getElementById("frame2").contentWindow.eval("settings.sessionIsolationProbe || null"),
 			cached: cached.settings && cached.settings.sessionIsolationProbe || null,
 			localSettings: localSettings && localSettings.sessionIsolationProbe || null,
 			partitionOnly: localStorage.getItem("sessionPartitionProbe"),
@@ -258,6 +265,23 @@ async function run() {
 	try {
 		await waitForStatus(port, "default");
 		await setSessionMarker(port, defaultMarker);
+		const exported = await execInMain(port, `(async () => {
+			stateManager.addSource({ target: "twitch", username: "session-export-probe", autoActivate: false });
+			const originalClick = HTMLAnchorElement.prototype.click;
+			let download;
+			try {
+				HTMLAnchorElement.prototype.click = function () { download = fetch(this.href).then(response => response.json()); };
+				await exportCurrentSession();
+				const { mainWindowLocalStorage } = await download;
+				return {
+					marker: JSON.parse(mainWindowLocalStorage.settings).sessionIsolationProbe,
+					source: JSON.parse(mainWindowLocalStorage.socialStreamState).sources.some(([, source]) => source.username === "session-export-probe")
+				};
+			} finally {
+				HTMLAnchorElement.prototype.click = originalClick;
+			}
+		})()`);
+		assert.deepStrictEqual(exported, { marker: defaultMarker, source: true });
 		const defaultBackup = await execInMain(port, `(() => {
 			const { ipcRenderer } = require("electron");
 			const cached = ipcRenderer.sendSync("storageGet", ["settings"]) || {};
@@ -289,7 +313,7 @@ async function run() {
 		await selectSessionForNextLaunch(port, "default");
 		const defaultRestored = await readSessionMarkers(port);
 		assert.strictEqual(defaultRestored.cached, defaultMarker, JSON.stringify(defaultRestored));
-		assert.strictEqual(defaultRestored.localSettings, defaultMarker, JSON.stringify(defaultRestored));
+		assert.strictEqual(defaultRestored.background, defaultMarker, JSON.stringify(defaultRestored));
 
 		const importedState = {
 			sources: [[importedSourceId, {
@@ -324,7 +348,7 @@ async function run() {
 		await selectSessionForNextLaunch(port, secondarySessionId);
 		const secondaryRestored = await readSessionMarkers(port);
 		assert.strictEqual(secondaryRestored.cached, importedMarker, JSON.stringify(secondaryRestored));
-		assert.strictEqual(secondaryRestored.localSettings, importedMarker, JSON.stringify(secondaryRestored));
+		assert.strictEqual(secondaryRestored.background, importedMarker, JSON.stringify(secondaryRestored));
 		assert.strictEqual(secondaryRestored.partitionOnly, secondaryMarker, JSON.stringify(secondaryRestored));
 
 		const importedSession = await readImportedSessionState(port, importedSourceId);
@@ -334,6 +358,13 @@ async function run() {
 		assert.strictEqual(importedSession.sourceUsername, "imported-channel", JSON.stringify(importedSession));
 		const consumedImport = await execInMain(port, `require("electron").ipcRenderer.invoke("getPendingUserSessionImport")`);
 		assert.strictEqual(consumedImport?.pendingImport, null, JSON.stringify(consumedImport));
+		// A legacy source-only import must keep the target session's chat preferences.
+		await selectSessionForNextLaunch(port, "default");
+		const sourceOnly = await execInMain(port, `require("electron").ipcRenderer.invoke("stageUserSessionImport",
+			${JSON.stringify(secondarySessionId)}, { settings: JSON.stringify({ urls: [], groups: [] }) })`);
+		assert.strictEqual(sourceOnly?.success, true);
+		await selectSessionForNextLaunch(port, secondarySessionId);
+		await waitForSessionMarkers(port, { cached: importedMarker, background: importedMarker });
 		assert.strictEqual(await createIndexedDbMarker(port, indexedDbMarker), true);
 		assert.strictEqual(await hasIndexedDbMarker(port, indexedDbMarker), true);
 
@@ -348,10 +379,10 @@ async function run() {
 		assert.strictEqual(Object.prototype.hasOwnProperty.call(sessionsAfterDelete.sessions || {}, secondarySessionId), false);
 		const defaultAfterDelete = await waitForSessionMarkers(port, {
 			cached: defaultMarker,
-			localSettings: defaultMarker
+			background: defaultMarker
 		});
 		assert.strictEqual(defaultAfterDelete.cached, defaultMarker, JSON.stringify(defaultAfterDelete));
-		assert.strictEqual(defaultAfterDelete.localSettings, defaultMarker, JSON.stringify(defaultAfterDelete));
+		assert.strictEqual(defaultAfterDelete.background, defaultMarker, JSON.stringify(defaultAfterDelete));
 		assert.strictEqual(fs.existsSync(secondarySavedSyncPath), false, secondarySavedSyncPath);
 		assert.strictEqual(fs.existsSync(`${secondarySavedSyncPath}.tmp`), false, `${secondarySavedSyncPath}.tmp`);
 		assert.strictEqual(fs.existsSync(`${secondarySavedSyncPath}.bak`), false, `${secondarySavedSyncPath}.bak`);
@@ -395,7 +426,7 @@ async function run() {
 		assert.strictEqual(inactiveDelete?.partitionCleanupPending, false, JSON.stringify(inactiveDelete));
 		const activeAfterOverlappingDelete = await readSessionMarkers(port);
 		assert.strictEqual(activeAfterOverlappingDelete.cached, recreatedMarker, JSON.stringify(activeAfterOverlappingDelete));
-		assert.strictEqual(activeAfterOverlappingDelete.localSettings, recreatedMarker, JSON.stringify(activeAfterOverlappingDelete));
+		assert.strictEqual(activeAfterOverlappingDelete.background, recreatedMarker, JSON.stringify(activeAfterOverlappingDelete));
 		assert.strictEqual(activeAfterOverlappingDelete.partitionOnly, recreatedMarker, JSON.stringify(activeAfterOverlappingDelete));
 
 		console.log("SSApp User Session isolation, import, deletion, and partition cleanup Electron end-to-end checks passed.");

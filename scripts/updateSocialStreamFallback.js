@@ -188,6 +188,7 @@ function updateFallback() {
             console.log(`[fallback] Cloning ${REPO_URL}#${BRANCH} with sparse checkout ...`);
             runGit(['clone', '--filter=blob:none', '--sparse', '--branch', BRANCH, REPO_URL, sourceRoot]);
 
+            runGit(['-C', sourceRoot, 'rev-parse', 'HEAD']);
             console.log('[fallback] Configuring sparse-checkout allowlist...');
             runGit(['-C', sourceRoot, 'sparse-checkout', 'init', '--no-cone']);
             runGit(['-C', sourceRoot, 'sparse-checkout', 'set', ...sparsePatterns, '!/cloud/']);

@@ -179,6 +179,9 @@ jobs:
         run: npm install
 
       - name: Build desktop app
+        env:
+          SSN_SOCIALSTREAM_BRANCH: ${{ needs.prepare.outputs.channel == 'artifact' && 'beta' || 'main' }}
+          SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
         run: ${{ matrix.build_command }}
 
       - name: Install Linux test display tools

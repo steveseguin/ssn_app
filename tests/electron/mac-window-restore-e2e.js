@@ -11,11 +11,35 @@ const { pathToFileURL } = require('url');
 const { _electron } = require('playwright-core');
 let fixtureServer;
 
+// Let a real startup recovery read finish, then deliver its result during Quit.
+// This changes the timing of the read without changing the settings it returned.
+function delayStartupStorageRead({ app, webContents }) {
+	function observe(contents) {
+		const execute = contents.executeJavaScript.bind(contents);
+		contents.executeJavaScript = async (script, ...args) => {
+			const value = await execute(script, ...args);
+			if (typeof script === 'string' && script.includes('const out = {};') &&
+				script.includes('ssninja_stream_id') && value?.settings && !global.__quitStorageReadHeld) {
+				const snapshot = JSON.parse(value.settings);
+				if (Array.isArray(snapshot?.urls) && Array.isArray(snapshot?.groups) && !snapshot.macQuitRegression) {
+					global.__quitStorageReadHeld = true;
+					await new Promise(resolve => app.once('before-quit', resolve));
+				}
+			}
+			return value;
+		};
+	}
+	webContents.getAllWebContents().forEach(observe);
+	app.on('web-contents-created', (_event, contents) => observe(contents));
+}
+
 async function runQuitRegressions({ root, executable, packaged, base, bundle, output }) {
 	const reports = [];
 	const failures = [];
 	for (const headless of [false, true]) {
-		for (const scenario of ['normal', 'late-window', 'paused-renderer', 'repeated-quit']) {
+		const scenarios = ['normal', 'late-window', 'paused-renderer', 'repeated-quit'];
+		if (headless) scenarios.push('late-storage-read');
+		for (const scenario of scenarios) {
 			const label = `${headless ? 'headless' : 'desktop'}-${scenario}`;
 			const profile = path.join(output, label);
 			const lateWindowMarker = path.join(output, `${label}-late-window.json`);
@@ -35,6 +59,7 @@ async function runQuitRegressions({ root, executable, packaged, base, bundle, ou
 			try {
 				app = await _electron.launch(options);
 				child = app.process();
+				if (scenario === 'late-storage-read') await app.evaluate(delayStartupStorageRead);
 				watchdog = setTimeout(() => child.kill('SIGKILL'), 90000);
 				log = fs.createWriteStream(path.join(output, `${label}.log`));
 				child.stdout.pipe(log);
@@ -73,6 +98,9 @@ async function runQuitRegressions({ root, executable, packaged, base, bundle, ou
 					settings.macQuitRegression = { textparam: label };
 					chrome.storage.local.set({ settings }, resolve);
 				}), label);
+				if (scenario === 'late-storage-read') {
+					assert.ok(await app.evaluate(() => global.__quitStorageReadHeld), 'Startup recovery must have an older source list in flight');
+				}
 				let cdp;
 				if (scenario === 'paused-renderer' || scenario === 'repeated-quit') {
 					cdp = await app.context().newCDPSession(page);
@@ -106,7 +134,7 @@ async function runQuitRegressions({ root, executable, packaged, base, bundle, ou
 				}
 				assert.equal(child.exitCode, 0, 'Native Quit must exit cleanly');
 				const persisted = JSON.parse(fs.readFileSync(path.join(profile, 'savedSync.json'), 'utf8'));
-				assert.equal(persisted.settings.macQuitRegression.textparam, label, 'Pending settings must reach disk before quitting');
+				assert.equal(persisted.settings?.macQuitRegression?.textparam, label, 'Pending settings must reach disk before quitting');
 				if (scenario === 'late-window') {
 					assert.deepEqual(JSON.parse(fs.readFileSync(lateWindowMarker, 'utf8')),
 						{ created: true, quitting: true }, 'Late-window fixture must actually run during shutdown');

@@ -13310,12 +13310,8 @@
                             localStorage.setItem(key, value);
                         }
                     }
-                    const importedSettings = pendingUserSessionImport.localStorage.settings;
-                    if (typeof importedSettings === 'string') {
-                        const parsedSettings = JSON.parse(importedSettings);
-                        if (parsedSettings && typeof parsedSettings === 'object' && !Array.isArray(parsedSettings)) {
-                            ipcRenderer.sendSync('storageSave', { settings: parsedSettings });
-                        }
+                    if (result.chatSettings) {
+                        ipcRenderer.sendSync('storageSave', { settings: result.chatSettings, allowEmptySettings: true });
                     }
                 }
                 // Older builds staged imports in the source partition. Never consume those here.
@@ -16096,6 +16092,8 @@
                     return;
                 }
 
+                // Source edits also write the legacy source list to localStorage.settings.
+                const savedSettings = ipcRenderer.sendSync('storageGet', ['settings'])?.settings;
                 const exportData = {
                     sessionInfo: {
                         name: sessionData.name,
@@ -16106,7 +16104,7 @@
                     },
                     mainWindowLocalStorage: {
                         socialStreamState: localStorage.getItem('socialStreamState'),
-                        settings: localStorage.getItem('settings'),
+                        settings: savedSettings ? JSON.stringify(savedSettings) : localStorage.getItem('settings'),
                         betaMode: localStorage.getItem('betaMode'),
                         youtubeAutoAdd: localStorage.getItem('youtubeAutoAdd'),
                         youtubeAutoCleanup: localStorage.getItem('youtubeAutoCleanup'),

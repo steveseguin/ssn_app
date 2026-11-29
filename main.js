@@ -9629,9 +9629,11 @@ ipcMain.handle('stageUserSessionImport', (event, sessionId, localStorageData) =>
 
 ipcMain.handle('getPendingUserSessionImport', () => {
     const pendingImport = getUserSessionStoreValue('pendingImport', null);
+    const settings = JSON.parse(pendingImport?.localStorage?.settings ?? 'null');
     return {
         success: true,
-        pendingImport: pendingImport && typeof pendingImport === 'object' ? pendingImport : null
+        pendingImport: pendingImport && typeof pendingImport === 'object' ? pendingImport : null,
+        chatSettings: hasUserSessionChatSettings(settings) ? settings : null
     };
 });
 
@@ -18038,6 +18040,8 @@ async function readLocalStorageMirror(win) {
 }
 
 function hydrateCachedStateFromLocalStorage(raw) {
+	// A settings save can finish while the renderer is returning an older recovery snapshot.
+	if (!shouldRecoverCachedStateFromBackups(cachedState)) return false;
 	const next = parseCachedStateFromLocalStorageRecord(raw);
 	if (!next || typeof next !== "object") return false;
 	const merged = { ...cachedState, ...next };
