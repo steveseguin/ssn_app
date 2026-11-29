@@ -36,6 +36,7 @@ Electron desktop application for aggregating social media live stream chat. Comm
 
 ## Source Of Truth
 
+- Start cross-product feature and support questions with [the SSN feature and source map](../social_stream/llms.txt). It pairs user terminology with the SSN control, guide and owning file. If the sibling checkout is unavailable, use the [upstream map](https://github.com/steveseguin/social_stream/blob/beta/llms.txt). Check the user's channel and capture mode for version-sensitive answers.
 - Social Stream Ninja captures chat in both the Chrome extension and the standalone Electron app (SSApp). Edit their shared platform scripts in `C:\Users\steve\Code\social_stream`. Standard page scripts live in `sources/<platform>.js`, WebSocket sources live in `sources/websocket/`, and `manifest.json` maps supported page URLs to scripts. The Electron app code lives in `C:\Users\steve\Code\ssapp`.
 - Chrome and SSApp have separate sign-in sessions. When Steve provides a signed-in Chrome tab, use his personal-chrome MCP with that profile and tab. For a direct chat-input test, exercise the source script's `focusChat` handler on the platform page and verify which field receives focus. Send any requested test message on that page and check the resulting chat row.
 - SSApp normally loads the manifest and capture scripts from the selected stable or beta channel. A local source override can point it at a checkout.
