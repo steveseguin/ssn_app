@@ -22,6 +22,7 @@ Electron desktop application for aggregating social media live stream chat. Comm
 
 ## Platform Fix Scope (CRITICAL)
 
+- For reviews and bot-reported issues, verify a concrete failure against the intended SSApp workflow before treating it as a bug. Omit speculative issues and optional improvements. Check the proposed fix against the working cases that rely on the same code, including safeguards such as retry limits and cleanup retries. Reject any fix that breaks an intended behavior.
 - Fixes for one source must affect only that source. Prefer its existing settings in `C:\Users\steve\Code\social_stream\settings\config*.json`; when those cannot express the fix, use source-specific code with explicit platform/window/request guards.
 - Never remove or alter `app.commandLine.appendSwitch('--disable-web-security', 'false')` without Steve's explicit approval for that exact change. It is an intentional compatibility setting. A site working after its removal is not evidence that the rest of SSApp remains compatible.
 - Do not change app-wide Electron flags, security defaults, preload behavior, headers, sessions, or shared navigation behavior to fix one source without Steve approving that broader scope first. This includes temporary diagnostic edits in the main checkout.
@@ -35,7 +36,8 @@ Electron desktop application for aggregating social media live stream chat. Comm
 
 ## Source Of Truth
 
-- Social Stream source edits must be made in `C:\Users\steve\Code\social_stream`.
+- Social Stream Ninja captures chat in both the Chrome extension and the standalone Electron app (SSApp). Edit their shared platform scripts in `C:\Users\steve\Code\social_stream`. Standard page scripts live in `sources/<platform>.js`, WebSocket sources live in `sources/websocket/`, and `manifest.json` maps supported page URLs to scripts. The Electron app code lives in `C:\Users\steve\Code\ssapp`.
+- Chrome and SSApp have separate sign-in sessions. When Steve provides a signed-in Chrome tab, use his personal-chrome MCP with that profile and tab. For a direct chat-input test, exercise the source script's `focusChat` handler on the platform page and verify which field receives focus. Send any requested test message on that page and check the resulting chat row.
 - SSApp normally loads the manifest and capture scripts from the selected stable or beta channel. A local source override can point it at a checkout.
 - Before giving version advice, trace the behavior to the desktop app, manifest, or capture script and verify which revision the test actually loaded. Recommend a desktop upgrade only when a specific desktop change is needed or a comparison using the same source revision shows that the desktop version makes a difference.
 - Do not treat `C:\Users\steve\Code\ssapp\resources\social_stream_fallback\main` as the source repo; it is a fallback mirror/bundle target.
@@ -97,7 +99,7 @@ No formal test framework (Jest/Mocha). Manual integration tests only.
 - Only functional in-app, end-to-end testing of the real user workflow is considered actual testing.
 - For Electron/app changes, actual testing means starting the app in an appropriate isolated profile/environment and verifying the behavior inside the running app over time, including side effects such as reloads, persistence, network/server calls, background jobs, and repeated events.
 - Do not report a change as tested unless functional in-app/e2e testing was performed, or clearly state that only sanity checks were run and actual testing remains incomplete.
-- For website-loading and capture issues, reproduce them in SSApp's real Electron source window using the same session, user agent, preload, request hooks, and injected source configuration. Do not use the OpenAI in-app Browser or an unrelated browser as evidence of SSApp behavior.
+- For SSApp-specific website-loading and capture issues, reproduce them in SSApp's real Electron source window using the same session, user agent, preload, request hooks, and injected source configuration. Do not use the OpenAI in-app Browser or an unrelated browser as evidence of SSApp behavior.
 - `tests/electron/window-state-diagnostics.js` may use the normal Social Stream profile. Do not report that profile choice as an issue by itself; only flag a concrete unintended settings change, data loss, or corruption reproduced by the diagnostic.
 
 ### Source Delivery Completeness (All Platforms and Modes)
