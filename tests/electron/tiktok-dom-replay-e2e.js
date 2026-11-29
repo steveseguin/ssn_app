@@ -336,7 +336,10 @@ async function run() {
 			key: viewKey,
 			code: 'window.__tiktokReplayProbe.slice()',
 		});
-		console.log(`[tiktok-dom-replay] identical messages filtered=${2 - repeatedTextProbe.result.length}`);
+		const expectedRepeats = Array(2).fill('hidden-capture message repeated legitimately');
+		assert.deepStrictEqual(repeatedTextProbe.result, expectedRepeats, 'Separate identical rows must both reach capture');
+		assert.deepStrictEqual(captures.slice(repeatedTextBaseline).map(row => row.chatmessage), expectedRepeats,
+			'Separate identical rows must both reach the destination');
 
 		const rowsWithoutIdentity = ids.map(id => ({
 			id: 10000 + id,
@@ -469,9 +472,12 @@ async function run() {
 		await new Promise(resolve => setTimeout(resolve, 2000));
 		const recycledProbe = await requestJson(controlPort, token, '/view-exec', {
 			key: viewKey,
-			code: 'window.__tiktokReplayProbe.length',
+			code: 'window.__tiktokReplayProbe.slice()',
 		});
-		console.log(`[tiktok-dom-replay] recycled identical messages filtered=${recycledRows.length + 1 - recycledProbe.result}`);
+		const expectedRecycled = [...recycledRows.map(row => row.message), recycledRows[0].message].sort();
+		assert.deepStrictEqual(recycledProbe.result.sort(), expectedRecycled, 'Recycled slots must preserve every occurrence');
+		assert.deepStrictEqual(captures.slice(recycledTextBaseline).map(row => row.chatmessage).sort(), expectedRecycled,
+			'Recycled rows must reach the destination once per occurrence');
 
 		// TikTok also repopulates an existing virtual-list element after its index
 		// wraps. The source's own processed marker must not permanently poison that

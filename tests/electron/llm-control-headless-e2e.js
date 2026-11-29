@@ -16,7 +16,8 @@ const packagedApp = process.env.SSAPP_TEST_APP;
 const electronPath = packagedApp || require('electron');
 const repoRoot = path.resolve(__dirname, '..', '..');
 const expectedSsappVersion = require(path.join(repoRoot, 'package.json')).version;
-const expectedApiVersion = '1.3.1';
+const { CONTROL_API_VERSION: expectedApiVersion } = require('../../resources/electron-control-api');
+const expectedMcpVersion = '1.5.0';
 const sourceUrlSecret = 'CONTROL_API_SOURCE_SECRET';
 const socialStreamRoot = path.resolve(repoRoot, '..', 'social_stream');
 const socialStreamUrl = pathToFileURL(socialStreamRoot + path.sep).href;
@@ -316,7 +317,7 @@ async function runMcpChecks(port) {
 	try {
 		const initialized = await session.call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ssapp-e2e', version: '1' } });
 		assert.strictEqual(initialized.result.serverInfo.name, 'social-stream-ninja');
-		assert.strictEqual(initialized.result.serverInfo.version, '1.2.2');
+		assert.strictEqual(initialized.result.serverInfo.version, expectedMcpVersion);
 		const responseCountBeforeNotification = session.responses.size;
 		session.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 999, reason: 'e2e' } })}\n`);
 		await new Promise(resolve => setTimeout(resolve, 200));
@@ -374,7 +375,7 @@ async function startMcpBeforeApp(port) {
 			capabilities: {},
 			clientInfo: { name: 'ssapp-startup-order-e2e', version: '1' },
 		});
-		assert.strictEqual(initialized.result.serverInfo.version, '1.2.2');
+		assert.strictEqual(initialized.result.serverInfo.version, expectedMcpVersion);
 		assert.strictEqual(initialized.result.capabilities.tools.listChanged, false);
 
 		const listed = await session.call(2, 'tools/list');
