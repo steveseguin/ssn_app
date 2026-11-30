@@ -109,15 +109,6 @@ async function run() {
 		for (const { platform, page } of sources) {
 			await until(() => page.evaluate(() => window.__fixtureCaptureObserved), platform + ' capture observer', 90000);
 		}
-		// Finish startup relay synchronization before submitting eligible fixture
-		// messages. It can still be updating the background on slower runtimes.
-		const startupReloadOrigin = await main.evaluate(async () => {
-			const frame = document.getElementById('frame2');
-			const previousUrl = frame.src;
-			const previousOrigin = frame.contentWindow.performance.timeOrigin;
-			await updateFrameLocalServerConnection(frame);
-			return frame.src !== previousUrl ? previousOrigin : null;
-		});
 		for (const phase of ['normal', 'blocked-library', 'reload']) {
 			await main.context().unroute('**/thirdparty/xss.min.js*');
 			let blockedRequests = 0;
@@ -128,7 +119,7 @@ async function run() {
 				});
 			}
 			let background = main.frames().find(frame => frame.url().includes('/background.html'));
-			let previousOrigin = phase === 'normal' ? startupReloadOrigin : null;
+			let previousOrigin = null;
 			if (phase !== 'normal') {
 				previousOrigin = await background.evaluate(() => performance.timeOrigin);
 				await background.evaluate(() => location.reload());
@@ -138,10 +129,14 @@ async function run() {
 			const prepared = await until(async () => {
 				const frame = main.frames().find(f => f.url().includes('/background.html'));
 				if (!frame) return null;
-				const state = await frame.evaluate(async ({ previousOrigin, blockLibrary }) => {
+				const state = await frame.evaluate(async ({ previousOrigin, blockLibrary, relayPort }) => {
 					if (performance.timeOrigin === previousOrigin || document.readyState !== 'complete' ||
 						typeof loadedFirst === 'undefined' || !loadedFirst ||
 						typeof processIncomingMessage !== 'function' || socketserverDock?.readyState !== 1) return null;
+					// Observe the connection. Forcing a relay update before SSApp receives
+					// serverStarted can disconnect this frame and discard the first batch.
+					const relay = new URL(socketserverDock.url);
+					if (!['localhost', '127.0.0.1'].includes(relay.hostname) || Number(relay.port) !== relayPort) return null;
 					let libraryLoaded;
 					if (blockLibrary) {
 						// Some bundles initialize the sanitizer first. Exercise a separate request.
@@ -160,7 +155,7 @@ async function run() {
 						return original.call(this, data, ...args);
 					};
 					return { textOnly: !!settings.textonlymode, libraryLoaded };
-				}, { previousOrigin, blockLibrary: phase === 'blocked-library' });
+				}, { previousOrigin, blockLibrary: phase === 'blocked-library', relayPort });
 				return state && { frame, state };
 			}, 'background relay', 90000);
 			background = prepared.frame;
