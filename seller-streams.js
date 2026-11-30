@@ -12,9 +12,12 @@ function parseWhatnotSourceInput(value) {
     if (/^(?:https?:\/\/|www\.)/i.test(input) || input.includes('/')) {
         let url;
         try { url = new URL(/^https?:\/\//i.test(input) ? input : 'https://' + input); } catch (_) { }
-        const match = url && /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.port
-            && /^(?:www\.)?whatnot\.com$/i.test(url.hostname)
-            && url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?user\/([a-z0-9_.-]+)(?:\/shows)?\/?$/i);
+        const validHost = url && /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.port
+            && /^(?:www\.)?whatnot\.com$/i.test(url.hostname);
+        const editor = validHost && url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?dashboard\/lives\/edit\/([a-f0-9-]+)\/?$/i);
+        const editorId = editor && normalizeWhatnotShowId(editor[1]);
+        if (editorId) return { type: 'event', id: editorId };
+        const match = validHost && url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?user\/([a-z0-9_.-]+)(?:\/shows)?\/?$/i);
         if (!match) throw new Error('Enter a Whatnot username, profile link, or live show link.');
         username = match[1];
     }

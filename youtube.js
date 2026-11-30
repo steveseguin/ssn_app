@@ -1303,7 +1303,9 @@ function extractLockupThumbnails(lockup) {
 function getLockupScheduledStartTime(textValues) {
     const scheduledText = textValues.find(text => /^scheduled for\s+/i.test(text));
     if (!scheduledText) return null;
-    const parsed = Date.parse(scheduledText.replace(/^scheduled for\s+/i, '').trim());
+    const time = scheduledText.replace(/^scheduled for\s+/i, '').trim();
+    // Public discovery requests UTC. YouTube omits the zone on its English AM/PM labels.
+    const parsed = Date.parse(/[ap]m$/i.test(time) ? time + ' UTC' : time);
     return Number.isNaN(parsed) ? null : parsed;
 }
 
@@ -1456,7 +1458,7 @@ function getYouTubeDiscoveryFetchHeaders() {
     return {
         'Accept-Language': YT_ACCEPT_LANGUAGE,
         'User-Agent': config?.global?.userAgent || getDefaultConfig().global.userAgent,
-        'Cookie': 'SOCS=CAESNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMxMTE0LjAzX3AwGgJlbiADGgYIgObvqgY; CONSENT=YES+ regione.lang'
+        'Cookie': 'SOCS=CAESNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMxMTE0LjAzX3AwGgJlbiADGgYIgObvqgY; CONSENT=YES+ regione.lang; PREF=tz=UTC'
     };
 }
 
