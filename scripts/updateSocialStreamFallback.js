@@ -187,7 +187,8 @@ function updateFallback() {
             tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ssn-socialstream-'));
             sourceRoot = path.join(tmpRoot, 'social_stream');
             console.log(`[fallback] Cloning ${REPO_URL}#${BRANCH} with sparse checkout ...`);
-            runGit(['clone', '--filter=blob:none', '--sparse', '--branch', BRANCH, REPO_URL, sourceRoot]);
+            const cloneOptions = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+            runGit(['clone', ...cloneOptions, '--filter=blob:none', '--sparse', '--branch', BRANCH, REPO_URL, sourceRoot]);
 
             console.log('[fallback] Configuring sparse-checkout allowlist...');
             runGit(['-C', sourceRoot, 'sparse-checkout', 'init', '--no-cone']);

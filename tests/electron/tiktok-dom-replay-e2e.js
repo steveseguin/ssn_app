@@ -341,6 +341,31 @@ async function run() {
 		assert.deepStrictEqual(captures.slice(repeatedTextBaseline).map(row => row.chatmessage), expectedRepeats,
 			'Separate identical rows must both reach the destination');
 
+		// The two ID-less rows can have an ordinary, identified chat between them.
+		const mixedText = 'hidden-capture message mixed identity repeat';
+		const middleText = 'hidden-capture message with a native ID';
+		const mixedBaseline = captures.length;
+		await requestJson(controlPort, token, '/view-exec', {
+			key: viewKey,
+			code: `(() => {
+				window.__tiktokReplayProbe.length = 0;
+				const readId = window.__ssnReadTikTokChatId;
+				window.__ssnReadTikTokChatId = row => row.dataset.fixtureNativeId || (readId && readId(row));
+				window.__hiddenCaptureFixture.appendRows([
+					{ id: 92001, message: ${JSON.stringify(mixedText)} },
+					{ id: 92002, message: ${JSON.stringify(middleText)} },
+					{ id: 92003, message: ${JSON.stringify(mixedText)} }
+				]);
+				document.getElementById('ssn-hidden-capture-92002').dataset.fixtureNativeId = '92002';
+				return true;
+			})()`,
+		});
+		await waitFor(() => captures.length >= mixedBaseline + 3, 'both ID-less repeats and the identified chat', 10000);
+		const mixedCapture = await requestJson(controlPort, token, '/view-exec', { key: viewKey, code: 'window.__tiktokReplayProbe.slice()' });
+		const expectedMixed = [mixedText, middleText, mixedText];
+		assert.deepStrictEqual(mixedCapture.result, expectedMixed);
+		assert.deepStrictEqual(captures.slice(mixedBaseline).map(row => row.chatmessage), expectedMixed);
+
 		const rowsWithoutIdentity = ids.map(id => ({
 			id: 10000 + id,
 			message: `hidden-capture message fallback ${id}`,
