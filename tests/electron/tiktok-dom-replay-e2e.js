@@ -36,6 +36,11 @@ function getFreePort() {
 	});
 }
 
+const initialHistory = ['first', 'second', 'third'].map((label, index) => ({
+	id: 95000 + index,
+	message: 'hidden-capture message from initial history ' + label,
+}));
+
 async function createFixtureServer() {
 	const html = fs.readFileSync(path.join(repoRoot, 'tests', 'electron', 'fixtures', 'hidden-capture.html'), 'utf8');
 	const server = http.createServer((_request, response) => {
@@ -43,7 +48,8 @@ async function createFixtureServer() {
 			'Content-Type': 'text/html; charset=utf-8',
 			'Cache-Control': 'no-store',
 		});
-		response.end(html);
+		response.end(html.replace('</body>',
+			`<script>window.__hiddenCaptureFixture.appendRows(${JSON.stringify(initialHistory)});</script></body>`));
 	});
 	await new Promise((resolve, reject) => {
 		server.once('error', reject);
@@ -269,6 +275,18 @@ async function run() {
 			'TikTok must begin capturing continuously arriving rows after observer startup.');
 		await waitFor(() => captures.length >= continuousStartupProbe.result.length ? true : false,
 			'continuous-startup destination messages', 30000, 100);
+		const historyMessages = new Set(initialHistory.map(row => row.message));
+		assert.ok(captures.every(row => !historyMessages.has(row.chatmessage)), 'Initial history reached the destination');
+		await requestJson(controlPort, token, '/view-exec', { key: viewKey, code: 'window.__hiddenCaptureFixture.replaceFeed()' });
+		await new Promise(resolve => setTimeout(resolve, 3500));
+		const rebuiltHistory = initialHistory.map(row => ({ ...row, id: row.id + 10 }));
+		await requestJson(controlPort, token, '/view-exec', {
+			key: viewKey, code: `window.__hiddenCaptureFixture.appendRows(${JSON.stringify(rebuiltHistory)})`,
+		});
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		const afterHistory = await requestJson(controlPort, token, '/view-exec', { key: viewKey, code: 'window.__tiktokReplayProbe.slice()' });
+		assert.ok(afterHistory.result.every(message => !historyMessages.has(message)), 'Rebuilding the list recaptured initial history');
+		assert.ok(captures.every(row => !historyMessages.has(row.chatmessage)), 'Rebuilt history reached the destination');
 		const initialDestinationBaseline = captures.length;
 		await requestJson(controlPort, token, '/view-exec', {
 			key: viewKey,
@@ -364,6 +382,24 @@ async function run() {
 		const mixedCapture = await requestJson(controlPort, token, '/view-exec', { key: viewKey, code: 'window.__tiktokReplayProbe.slice()' });
 		const expectedMixed = [mixedText, middleText, mixedText];
 		assert.deepStrictEqual(mixedCapture.result, expectedMixed);
+		assert.deepStrictEqual(captures.slice(mixedBaseline).map(row => row.chatmessage), expectedMixed);
+
+		// Changing badges can trigger another render while a row gains or loses its ID.
+		await requestJson(controlPort, token, '/view-exec', {
+			key: viewKey,
+			code: `(() => {
+				const identified = document.getElementById('ssn-hidden-capture-92002');
+				delete identified.dataset.fixtureNativeId;
+				identified.querySelector('.break-words').append(document.createTextNode(''));
+				const formerlyUnidentified = document.getElementById('ssn-hidden-capture-92003');
+				formerlyUnidentified.dataset.fixtureNativeId = '92003';
+				formerlyUnidentified.querySelector('.break-words').append(document.createTextNode(''));
+				return true;
+			})()`,
+		});
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		const rerendered = await requestJson(controlPort, token, '/view-exec', { key: viewKey, code: 'window.__tiktokReplayProbe.slice()' });
+		assert.deepStrictEqual(rerendered.result, expectedMixed, 'Changing ID availability must not duplicate chat');
 		assert.deepStrictEqual(captures.slice(mixedBaseline).map(row => row.chatmessage), expectedMixed);
 
 		const rowsWithoutIdentity = ids.map(id => ({
