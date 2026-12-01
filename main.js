@@ -21497,6 +21497,11 @@ ipcMain.on('setTikTokEulerAutoActivate', (event, sourceId, enabled) => {
     if (manager?.supportsEulerLiveWatch()) manager.autoActivate = enabled === true;
 });
 
+ipcMain.on('checkWaitingTikTokOnActivation', (event, sourceId) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    websocketConnections[getActiveTikTokWssIdForSource(sourceId)]?.checkOfflineEulerSourceEarly();
+});
+
 ipcMain.handle("createTikTokConnection", async function (_event, args) {
     if (runtimeForceTikTokClassic) {
         console.info('[TikTok] Skipping WebSocket connection - classic mode is forced.');

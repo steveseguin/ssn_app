@@ -357,6 +357,9 @@
         <div class="settings-menu">
             <div class="settings-menu-section">
                 <div class="settings-menu-header" data-i18n="settings.header">Additional Controls</div>
+                <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check TikTok directly when another source connects. Signing limits still apply.">
+                    <input type="checkbox" onchange="stateManager.updateSource(this.closest('[data-source-id]').dataset.sourceId, { checkOnOtherSource: this.checked })"> Check when another source connects
+                </label>
                 <div class="settings-menu-item hidden" onclick="chooseEbaySourceStream(this)" data-ebay-choose-stream>
                     Choose another eBay Live stream
                 </div>
@@ -456,6 +459,9 @@
             <div class="settings-menu">
                 <div class="settings-menu-section">
                     <div class="settings-menu-header">Group Management</div>
+                    <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check the public YouTube channel when another source connects.">
+                        <input type="checkbox" onchange="stateManager.updateGroup(this.closest('[data-group-id]').dataset.groupId, { checkOnOtherSource: this.checked })"> Check when another source connects
+                    </label>
                     <div class="settings-menu-item" data-group-move="up" onclick="moveGroupUp(this)">⬆️ Move group up
                     </div>
                     <div class="settings-menu-item" data-group-move="down" onclick="moveGroupDown(this)">⬇️ Move group
@@ -2511,6 +2517,11 @@
             const platformLabel = getSourcePlatformLabel(group.target);
             element.querySelector("[data-sourceicon]").title = platformLabel;
             const isOwnerBackedYouTubeGroup = isYouTubeOwnerGroup(group);
+            const peerCheck = element.querySelector('.group-actions [data-peer-check]');
+            if (peerCheck) {
+                peerCheck.classList.toggle('hidden', !isYouTubeTarget(group.target) || isOwnerBackedYouTubeGroup);
+                peerCheck.firstElementChild.checked = group.checkOnOtherSource === true;
+            }
             element.querySelector("[data-channelname]").textContent = isOwnerBackedYouTubeGroup
                 ? (group.channelTitle || group.username || "")
                 : (group.username || "");
@@ -5572,6 +5583,9 @@
 
         async function checkYouTubeGroupForNewStreamsWithBackoff(groupId, runId, restoring = false) {
             if (!runId || youtubeGroupAutoCheckRuns.get(groupId) !== runId) return;
+            const backoffState = youtubeGroupBackoffState.get(groupId);
+            if (!backoffState || backoffState.runId !== runId) return;
+            backoffState.peerCheckAfter = 0;
             clearYouTubeGroupCountdown(groupId, false);
 
             // If any stream is already active, stop checking and return
@@ -5608,9 +5622,6 @@
                 return;
             }
 
-            // Get backoff state
-            const backoffState = youtubeGroupBackoffState.get(groupId);
-            if (!backoffState || backoffState.runId !== runId) return;
             const group = stateManager.getGroup(groupId);
             if (!shouldPollYouTubeGroup(group)) {
                 stopYouTubeGroupAutoCheck(groupId);
@@ -5645,12 +5656,33 @@
             }
 
             // Schedule next check
+            if (!isYouTubeOwnerGroup(group) && !discoveryResult?.message &&
+                ['no_eligible_streams', 'no_new_streams', 'only_ended_streams'].includes(discoveryResult?.type)) {
+                backoffState.peerCheckAfter = Math.max(Date.now() + 30000, backoffState.nextPeerCheckAt || 0);
+            }
             const timeoutId = setTimeout(() => {
                 checkYouTubeGroupForNewStreamsWithBackoff(groupId, runId);
             }, Math.min(nextInterval, 2147483647));
 
             youtubeGroupIntervals.set(groupId, timeoutId);
             startYouTubeGroupCountdown(groupId, nextInterval, discoveryResult);
+        }
+
+        function checkWaitingSourcesOnActivation(source) {
+            const now = Date.now();
+            for (const [groupId, backoff] of youtubeGroupBackoffState) {
+                if (groupId === source.groupId || !backoff.peerCheckAfter || now < backoff.peerCheckAfter) continue;
+                const group = stateManager.getGroup(groupId);
+                if (!group?.checkOnOtherSource || !shouldPollYouTubeGroup(group) || isYouTubeOwnerGroup(group)) continue;
+                clearTimeout(youtubeGroupIntervals.get(groupId));
+                backoff.nextPeerCheckAt = now + 180000;
+                checkYouTubeGroupForNewStreamsWithBackoff(groupId, backoff.runId);
+            }
+            for (const target of stateManager.getSources({ target: 'tiktok', autoActivate: true, checkOnOtherSource: true })) {
+                if (target.id !== source.id && target.status !== 'active' && usesTikTokEulerAutoWatch(target)) {
+                    ipcRenderer.send('checkWaitingTikTokOnActivation', target.id);
+                }
+            }
         }
 
         async function checkYouTubeGroupForNewStreams(groupId, runId, restoring = false) {
@@ -6302,6 +6334,11 @@
 
             const settingsMenu = sourceElement.querySelector('.settings-menu');
             const darkModeItem = settingsMenu?.querySelector('[data-youtube-dark-mode]');
+            const peerCheck = settingsMenu?.querySelector('[data-peer-check]');
+            if (peerCheck) {
+                peerCheck.classList.toggle('hidden', !usesTikTokEulerAutoWatch(source));
+                peerCheck.firstElementChild.checked = source?.checkOnOtherSource === true;
+            }
             if (darkModeItem) {
                 darkModeItem.classList.toggle('hidden', !isYouTubeTarget(target) || (activeMode && activeMode !== 'classic'));
                 darkModeItem.classList.toggle('active', source?.youtubeDarkMode === true);
@@ -13601,6 +13638,9 @@
             stateManager.on('sourceUpdated', ({ sourceId, updates, oldState }) => {
                 const element = document.querySelector(`[data-source-id="${sourceId}"]`);
                 const source = stateManager.getSource(sourceId);
+                if (updates.status === 'active' && oldState.status !== 'active' && source) {
+                    checkWaitingSourcesOnActivation(source);
+                }
                 if ('autoActivate' in updates && oldState.autoActivate !== source?.autoActivate && usesTikTokEulerAutoWatch(source)) {
                     ipcRenderer.send('setTikTokEulerAutoActivate', sourceId, source.autoActivate);
                     const button = element?.querySelector('[data-activatehtml]');

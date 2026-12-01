@@ -9104,15 +9104,32 @@ class ConnectionManager {
         return { live: null, roomId: null };
     }
 
-    scheduleEulerLiveCheck(delay, reason, offline = false) {
+    checkOfflineEulerSourceEarly() {
+        if (!this.reconnectTimer || this.reconnectTimer !== this.eulerConfirmedOfflineTimer ||
+            !this.autoActivate || this.isStopped || !this.supportsEulerLiveWatch() || !this.isActiveSourceConnection()) return;
+        const now = Date.now();
+        if (now < this.eulerPeerCheckAfter || now < this.nextEulerPeerCheckAt) return;
+        this.nextEulerPeerCheckAt = now + 180000;
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        this.eulerConfirmedOfflineTimer = null;
+        this.connect().catch(error => this.handleFatalError(error));
+    }
+
+    scheduleEulerLiveCheck(delay, reason, { offline = false, allowEarlyCheck = false } = {}) {
         if (this.isStopped || !this.autoActivate || !this.isActiveSourceConnection() || this.reconnectTimer) return false;
         connectionStates.set(this.wssID, { isConnected: false, isReconnecting: true, attemptInProgress: false, lastAttempt: Date.now() });
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
+            this.eulerConfirmedOfflineTimer = null;
             if (this.autoActivate && !this.isStopped && this.isActiveSourceConnection()) {
                 this.connect().catch(error => this.handleFatalError(error));
             }
         }, Math.min(delay, 2147483647));
+        if (allowEarlyCheck) {
+            this.eulerConfirmedOfflineTimer = this.reconnectTimer;
+            this.eulerPeerCheckAfter = Date.now() + 15000;
+        }
         emitStatus({ wssID: this.wssID, status: 'reconnecting', nextAttemptIn: delay, reason, offline });
         return false;
     }
@@ -9122,7 +9139,7 @@ class ConnectionManager {
         if (this.isStopped || !this.autoActivate || !this.isActiveSourceConnection()) return false;
         if (live === false) {
             this.noteEulerRoomOffline();
-            return this.scheduleEulerLiveCheck(60000, 'TikTok reports the stream is offline.', true);
+            return this.scheduleEulerLiveCheck(60000, 'TikTok reports the stream is offline.', { offline: true, allowEarlyCheck: true });
         }
         if (live !== true) return this.scheduleEulerLiveCheck(120000, 'Could not confirm whether TikTok is live.');
         this.eulerAttemptRoomId = roomId;
@@ -9328,7 +9345,7 @@ class ConnectionManager {
             if (live === false) this.noteEulerRoomOffline();
             if (rateDelay) return this.scheduleEulerLiveCheck(Math.min(rateDelay, 60000), limit ? this.getEulerRateLimitMessage(limit) : 'Euler is rate limited.');
             this.lastConnectTimestamp = 0;
-            return this.scheduleEulerLiveCheck(60000, detail, live === false);
+            return this.scheduleEulerLiveCheck(60000, detail, { offline: live === false });
         }
         if (this.autoSharedFallback && !this.autoEulerProxyFallbackAttempted && !limit && live !== false
             && await this.tryFallbackToEulerProxy(new Error(detail), 'shared_signing_failed')) {
