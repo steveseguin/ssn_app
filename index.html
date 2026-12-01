@@ -5581,7 +5581,7 @@
             clearYouTubeGroupCountdown(groupId, true);
         }
 
-        async function checkYouTubeGroupForNewStreamsWithBackoff(groupId, runId, restoring = false) {
+        async function checkYouTubeGroupForNewStreamsWithBackoff(groupId, runId, restoring = false, regularCheckAt = 0) {
             if (!runId || youtubeGroupAutoCheckRuns.get(groupId) !== runId) return;
             const backoffState = youtubeGroupBackoffState.get(groupId);
             if (!backoffState || backoffState.runId !== runId) return;
@@ -5644,6 +5644,9 @@
                 const publicInterval = backoffState.checkCount === 0 ? 60000 : 180000;
                 backoffState.checkCount++;
                 nextInterval = computeNextYouTubeOwnerPollInterval(group) || publicInterval;
+                // A successful early poll keeps the regular deadline. If it ran past it, this poll covers it.
+                const remaining = regularCheckAt - Date.now();
+                if (remaining > 0) nextInterval = Math.min(nextInterval, remaining);
             }
 
             if (group) {
@@ -5656,6 +5659,7 @@
             }
 
             // Schedule next check
+            backoffState.nextCheckAt = Date.now() + nextInterval;
             if (!isYouTubeOwnerGroup(group) && !discoveryResult?.message &&
                 ['no_eligible_streams', 'no_new_streams', 'only_ended_streams'].includes(discoveryResult?.type)) {
                 backoffState.peerCheckAfter = Math.max(Date.now() + 30000, backoffState.nextPeerCheckAt || 0);
@@ -5672,11 +5676,12 @@
             const now = Date.now();
             for (const [groupId, backoff] of youtubeGroupBackoffState) {
                 if (groupId === source.groupId || !backoff.peerCheckAfter || now < backoff.peerCheckAfter) continue;
+                if (backoff.nextCheckAt - now <= 15000) continue;
                 const group = stateManager.getGroup(groupId);
                 if (!group?.checkOnOtherSource || !shouldPollYouTubeGroup(group) || isYouTubeOwnerGroup(group)) continue;
                 clearTimeout(youtubeGroupIntervals.get(groupId));
                 backoff.nextPeerCheckAt = now + 180000;
-                checkYouTubeGroupForNewStreamsWithBackoff(groupId, backoff.runId);
+                checkYouTubeGroupForNewStreamsWithBackoff(groupId, backoff.runId, false, backoff.nextCheckAt);
             }
             for (const target of stateManager.getSources({ target: 'tiktok', autoActivate: true, checkOnOtherSource: true })) {
                 if (target.id !== source.id && target.status !== 'active' && usesTikTokEulerAutoWatch(target)) {
