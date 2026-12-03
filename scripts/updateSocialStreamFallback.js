@@ -37,6 +37,7 @@ const BASE_PATTERNS = [
     '/shared/**',
     '/games/**',
     '/themes/**',
+    '/overlays/thumbs/storm-field.webp',
     '/img/**',
     '/sources/**',
     '/translations/**',
