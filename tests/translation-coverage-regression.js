@@ -37,11 +37,13 @@ const translations = readObject("const translations = {");
 const patches = readObject("const translationPatches = {");
 const coverage = readObject("const translationCoveragePatches = {");
 const languageMap = readObject("const appTranslationLanguageMap = {");
-const optionValues = Array.from(
-	html.matchAll(/<option value="(en-us|en-uk|pt-br|ar|es|fr|de|cs|th|ko|zh-CN|zh-TW|tr|uk|test)"/g),
-	(match) => match[1]
-);
-const expectedOptions = ["en-us", "en-uk", "pt-br", "ar", "es", "fr", "de", "cs", "th", "ko", "zh-CN", "zh-TW", "tr", "uk", "test"];
+const languageSelect = html.match(/<select id="language-select"[^>]*>([\s\S]*?)<\/select>/);
+assert.ok(languageSelect, "Missing desktop language selector");
+const optionValues = Array.from(languageSelect[1].matchAll(/<option value="([^"]+)"/g), (match) => match[1]);
+const expectedOptions = [
+	"en-us", "en-uk", "pt-br", "ar", "es", "fr", "de", "et", "cs", "th", "ko",
+	"zh-CN", "zh-TW", "tr", "uk", "ru", "ja", "it", "pl", "id", "vi", "test",
+];
 assert.deepStrictEqual(optionValues, expectedOptions, "Language selector options changed unexpectedly");
 
 const english = { ...translations.en, ...patches.en, ...coverage.en };
@@ -49,15 +51,16 @@ for (const option of optionValues) {
 	const normalized = option === "pt-br" ? "pt-BR" : option;
 	const localeName = languageMap[normalized] || languageMap[option] || normalized;
 	const locale = { ...translations[localeName], ...patches[localeName], ...coverage[localeName] };
+	const checkPlaceholders = ["ko", "ja", "it", "pl", "id", "vi"].includes(option);
 	for (const key of Object.keys(english)) {
 		assert.ok(Object.prototype.hasOwnProperty.call(locale, key), `${option} is missing Electron translation: ${key}`);
 		assert.ok(typeof locale[key] === "string" && locale[key].length > 0, `${option} has an empty Electron translation: ${key}`);
 		assert.ok(!/__SSN(?:HOLD|ITEM)_/.test(locale[key]), `${option} contains a generator marker: ${key}`);
-		if (option === "ko") {
+		if (checkPlaceholders) {
 			assert.deepStrictEqual(
 				(locale[key].match(/\{\w+\}/g) || []).sort(),
 				(english[key].match(/\{\w+\}/g) || []).sort(),
-				`Korean translation changed a placeholder: ${key}`
+				`${option} translation changed a placeholder: ${key}`
 			);
 		}
 		assert.strictEqual(
