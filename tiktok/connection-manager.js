@@ -1112,6 +1112,23 @@ function isCaptureEventsEnabled() {
     }
 }
 
+// Source settings carry the same dictionary as the extension capture scripts.
+function translateTikTokMessage(key, fallback, values) {
+    const template = getCachedSettings().translation?.innerHTML?.['tiktok-' + key] || fallback;
+    if (!template || !values) return template;
+    return template.replace(/\{(\w+)\}/g, (token, field) =>
+        Object.prototype.hasOwnProperty.call(values, field) ? String(values[field]) : token);
+}
+
+const SOCIAL_MESSAGE_KEYS = {
+    followed: 'named-follow-message',
+    shared: 'named-share-message',
+    liked: 'named-like-message',
+    subscribe: 'named-subscribe-message',
+    pinned: 'named-pin-message',
+    joined: 'joined-message'
+};
+
 function isCaptureJoinedEventEnabled() {
     try {
         return !!env.isCaptureJoinedEventEnabled();
@@ -4307,7 +4324,7 @@ class GiftProcessor {
             .replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
         const mappedGift = giftMapping[giftId] || giftMapping[iconKey] || giftMapping['name:' + giftNameKey];
         const mappedGiftName = mappedGift ? mappedGift.name : null;
-        const giftName = pickFirstNonEmptyString([
+        const knownGiftName = pickFirstNonEmptyString([
             data.giftName,
             giftData.giftName,
             giftData.name,
@@ -4318,7 +4335,8 @@ class GiftProcessor {
             extendedGiftInfo.name,
             extendedGiftInfo.describe,
             mappedGiftName
-        ]) || (giftId ? `Gift ${giftId}` : 'Gift');
+        ]);
+        const giftName = knownGiftName || (giftId ? `Gift ${giftId}` : 'Gift');
 
         const perGiftDiamonds = pickFirstPositiveNumber([
             data.diamondCount,
@@ -4359,7 +4377,9 @@ class GiftProcessor {
             ? null
             : resolveTikTokGiftInlineImage(data, giftData, giftDetails, extendedGiftInfo);
 
-        let chatmessage = `Sent ${giftName} x${count}`;
+        const giftLabel = getCachedSettings().translation?.innerHTML?.['commerce-gift'] || 'Gift';
+        const displayGift = knownGiftName || (giftId ? `${giftLabel} ${giftId}` : giftLabel);
+        let chatmessage = translateTikTokMessage('sent-gift-message', 'Sent {gift}', { gift: `${displayGift} x${count}` });
         if (inlineGiftImage) {
             chatmessage += ` <img src='${escapeTikTokHtmlAttribute(inlineGiftImage)}' />`;
         }
@@ -7657,11 +7677,11 @@ class ConnectionManager {
                 let message = null;
                 if (likelyPurchase) {
                     if (buyerName && meaningfulTitle) {
-                        message = `${buyerName} purchased ${meaningfulTitle}${priceText}${shopText}`;
+                        message = translateTikTokMessage('purchased-product', '{name} purchased {product}', { name: buyerName, product: meaningfulTitle }) + priceText + shopText;
                     } else if (buyerName) {
-                        message = `${buyerName} made a purchase${priceText}${shopText}`;
+                        message = translateTikTokMessage('made-purchase', '{name} made a purchase', { name: buyerName }) + priceText + shopText;
                     } else if (meaningfulTitle) {
-                        message = `Purchase: ${meaningfulTitle}${priceText}${shopText}`;
+                        message = translateTikTokMessage('purchase-product', 'Purchase: {product}', { product: meaningfulTitle }) + priceText + shopText;
                     }
                 } else if (meaningfulTitle) {
                     if (displayLabel && !displayLabel.toLowerCase().includes(meaningfulTitle.toLowerCase())) {
@@ -7669,7 +7689,7 @@ class ConnectionManager {
                     } else if (displayLabel) {
                         message = `${displayLabel}${priceText}${shopText}`;
                     } else {
-                        message = `Live shopping: ${meaningfulTitle}${priceText}${shopText}`;
+                        message = translateTikTokMessage('live-shopping-product', 'Live shopping: {product}', { product: meaningfulTitle }) + priceText + shopText;
                     }
                 } else if (displayLabel && /deal|drop|promo|flash|offer|discount/.test(displayLabel.toLowerCase())) {
                     message = displayLabel;
@@ -7788,35 +7808,35 @@ class ConnectionManager {
             pollMessage: (data = {}) => {
                 this.recordActivity();
                 const basicInfo = data?.pollBasicInfo || {};
-                const pollTitle = basicInfo.title || data?.startContent?.Title || 'Poll';
-
-                const summarizeOptions = (optionList) => {
-                    if (!Array.isArray(optionList) || !optionList.length) return [];
-                    return optionList.map(opt => {
-                        const label = opt?.DisplayContent || `Option ${opt?.OptionIdx ?? ''}`;
-                        const votes = typeof opt?.Votes === 'number' ? opt.Votes : (opt?.Votes ? Number(opt.Votes) : 0);
-                        return {
-                            label,
-                            votes: Number.isFinite(votes) ? votes : 0
-                        };
-                    });
-                };
-
+                const suppliedTitle = basicInfo.title || data?.startContent?.Title;
+                const pollTitle = suppliedTitle || 'Poll';
+                const content = data?.startContent || data?.endContent || data?.updateContent;
+                const rawOptions = Array.isArray(content?.OptionList) ? content.OptionList : [];
                 let status = 'update';
-                let options = [];
                 if (data?.startContent) {
                     status = 'started';
-                    options = summarizeOptions(data.startContent.OptionList);
                 } else if (data?.endContent) {
                     status = 'ended';
-                    options = summarizeOptions(data.endContent.OptionList);
                 } else if (data?.updateContent) {
                     status = 'votes';
-                    options = summarizeOptions(data.updateContent.OptionList);
                 }
-
+                const options = rawOptions.map(opt => {
+                    const votes = Number(opt?.Votes || 0);
+                    return {
+                        label: opt?.DisplayContent || `Option ${opt?.OptionIdx ?? ''}`,
+                        votes: Number.isFinite(votes) ? votes : 0
+                    };
+                });
                 const optionsText = options.length ? options.map(opt => `${opt.label}: ${opt.votes}`).join(', ') : null;
                 const message = optionsText ? `Poll ${status}: ${pollTitle} — ${optionsText}` : `Poll ${status}: ${pollTitle}`;
+                const title = suppliedTitle || translateTikTokMessage('poll', 'Poll');
+                let displayMessage = translateTikTokMessage('poll-' + status, `Poll ${status}: {title}`, { title });
+                if (options.length) {
+                    displayMessage += ' — ' + options.map((opt, i) => {
+                        const label = rawOptions[i]?.DisplayContent || translateTikTokMessage('poll-option', 'Option {index}', { index: rawOptions[i]?.OptionIdx ?? '' });
+                        return `${label}: ${opt.votes}`;
+                    }).join(', ');
+                }
 
                 console.info('[TikTok] Poll message', {
                     username: this.username,
@@ -7845,37 +7865,45 @@ class ConnectionManager {
                 if (basicInfo.pollDuration) pollMeta.duration = basicInfo.pollDuration;
                 if (basicInfo.timeRemain) pollMeta.remaining = basicInfo.timeRemain;
 
-                this.sendEventMessage(payload, 'poll_message', message, pollMeta);
+                this.sendEventMessage(payload, 'poll_message', displayMessage, pollMeta, message);
             },
             roomPin: (data = {}) => {
                 this.recordActivity();
                 const action = data?.pin ? 'Pinned' : (data?.unpin ? 'Unpinned' : 'Pin updated');
-                const operatorName = data?.operator?.nickname || data?.operator?.uniqueId || 'Host';
+                const operatorName = data?.operator?.nickname || data?.operator?.uniqueId;
 
                 let sourceMessage;
                 if (data?.chatMessage?.comment) {
                     sourceMessage = {
                         text: data.chatMessage.comment,
-                        author: data.chatMessage.user?.nickname || data.chatMessage.user?.uniqueId || 'Viewer',
+                        author: data.chatMessage.user?.nickname || data.chatMessage.user?.uniqueId,
                         avatar: data.chatMessage.user?.profilePicture?.url
                     };
                 } else if (data?.socialMessage?.shareInfo) {
                     sourceMessage = {
-                        text: data.socialMessage.shareInfo?.shareText || 'Social action pinned',
-                        author: data.socialMessage.user?.nickname || data.socialMessage.user?.uniqueId || 'Viewer',
+                        text: data.socialMessage.shareInfo?.shareText,
+                        author: data.socialMessage.user?.nickname || data.socialMessage.user?.uniqueId,
                         avatar: data.socialMessage.user?.profilePicture?.url
                     };
                 }
 
                 const author = sourceMessage?.author || 'Viewer';
-                const text = sourceMessage?.text || 'Pinned message';
+                const fallbackText = sourceMessage ? 'Social action pinned' : 'Pinned message';
+                const text = sourceMessage?.text || fallbackText;
                 const avatarArray = sourceMessage?.avatar;
                 const avatarUrl = normalizeTikTokImageUrl(avatarArray)
                     || normalizeTikTokImageUrl(data?.profilePictureUrl)
                     || normalizeTikTokImageUrl(data?.profilePicture)
                     || normalizeTikTokImageUrl(data?.user?.profilePictureUrl)
                     || normalizeTikTokImageUrl(data?.user?.profilePicture);
-                const message = `${action} by ${operatorName}: ${author} — ${text}`;
+                // A replay must have the same identity if the operator changes language.
+                const message = `${action} by ${operatorName || 'Host'}: ${author} — ${text}`;
+                const pinKey = data?.pin ? 'pinned-by' : data?.unpin ? 'unpinned-by' : 'pin-updated-by';
+                const displayMessage = translateTikTokMessage(pinKey, `${action} by {operator}: {author} — {text}`, {
+                    operator: operatorName || translateTikTokMessage('host', 'Host'),
+                    author: sourceMessage?.author || translateTikTokMessage('viewer', 'Viewer'),
+                    text: sourceMessage?.text || translateTikTokMessage(sourceMessage ? 'social-action-pinned' : 'pinned-message', fallbackText)
+                });
 
                 console.info('[TikTok] Room pin update', {
                     username: this.username,
@@ -7891,11 +7919,11 @@ class ConnectionManager {
                     profilePictureUrl: avatarUrl || null
                 };
 
-                const pinMeta = { action, operator: operatorName };
+                const pinMeta = { action, operator: operatorName || 'Host' };
                 if (data?.pinId) pinMeta.pinId = data.pinId;
                 if (data?.displayDuration) pinMeta.displayDuration = data.displayDuration;
 
-                this.sendEventMessage(payload, 'room_pin', message, pinMeta);
+                this.sendEventMessage(payload, 'room_pin', displayMessage, pinMeta, message);
             }
         };
 
@@ -10609,7 +10637,7 @@ class ConnectionManager {
         return false;
     }
 
-    sendEventMessage(data, eventType, message, extraMeta = {}) {
+    sendEventMessage(data, eventType, message, extraMeta = {}, dedupeMessage = message) {
         if (!this.canForwardEvents('event_send')) {
             return;
         }
@@ -10627,7 +10655,7 @@ class ConnectionManager {
         if (!canonicalEventType) {
             return;
         }
-        if (this.shouldSuppressDuplicateEvent(canonicalEventType, data, message)) {
+        if (this.shouldSuppressDuplicateEvent(canonicalEventType, data, dedupeMessage)) {
             return;
         }
 
@@ -10651,7 +10679,11 @@ class ConnectionManager {
                 || normalizeTikTokImageUrl(data?.user?.profilePictureUrl)
                 || normalizeTikTokImageUrl(data?.user?.profilePicture);
 
-            payload.chatmessage = message.trim();
+            const socialKey = SOCIAL_MESSAGE_KEYS[canonicalEventType];
+            const translated = socialKey && translateTikTokMessage(socialKey, '', {
+                name: displayName || translateTikTokMessage('viewer', 'Viewer')
+            });
+            payload.chatmessage = translated || message.trim();
             payload.chatname = displayName || "System";
             payload.chatimg = avatarUrl || null;
             payload.moderator = resolveTikTokModeratorStatus(data);

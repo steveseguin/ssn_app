@@ -4794,6 +4794,7 @@ function normalizeUiLanguagePreference(lang) {
     if (lower === 'ko' || lower.startsWith('ko-')) return 'ko';
     if (lower.startsWith('tr')) return 'tr';
     if (lower.startsWith('uk')) return 'uk';
+    if (lower === 'ru' || lower.startsWith('ru-')) return 'ru';
     return 'en-us';
 }
 
