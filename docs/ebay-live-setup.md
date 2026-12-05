@@ -1,8 +1,10 @@
 # eBay Live setup and blank windows
 
 Use a public `/ebaylive/events/EVENT_ID` link (optionally ending in `/chat` or
-`/stream`), or a `/ebaylive/sellers/SELLER_ID` link to choose a live event. A login
-session token or seller ID is not an event ID.
+`/stream`), or add a `/ebaylive/sellers/SELLER_ID` link and click **Select streams**.
+Live shows appear first, followed by upcoming shows in start-time order. Select
+the shows you want and click **Add selected**.
+A login session token or seller ID is not an event ID.
 
 SSApp verifies direct event links before saving and verifies saved events again
 before activation. A missing event is rejected with an error instead of opening

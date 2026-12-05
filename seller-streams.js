@@ -123,10 +123,16 @@ async function discoverSellerStreams(group, isCurrent) {
         return result.streams;
     }
     const events = await findEbayLiveEvents({ id: group.sellerId, origin: group.sellerOrigin }, isCurrent);
-    const name = events[0]?.hosts?.find(host => host.id === group.sellerId)?.userAccountName;
+    const name = events[0]?.hosts?.find(host => host?.id === group.sellerId)?.userAccountName;
     if (name && group.id && isCurrent()) stateManager.updateGroup(group.id, { username: name });
-    return events.map(event => ({ videoId: event.id, title: event.title, status: 'live', channelTitle: name || group.username,
-        viewers: event.watchedCount, thumbnails: { medium: { url: /^https:\/\/i\.ebayimg\.com\//i.test(event.previewImage?.url || '') ? event.previewImage.url : '' } } }));
+    const streams = events.map(event => ({
+        videoId: event.id, title: event.title, channelTitle: name || group.username,
+        status: event.state === 'LIVE' ? 'live' : 'upcoming',
+        scheduledStartTime: event.state === 'UPCOMING' ? event.startTime : undefined,
+        viewers: event.state === 'LIVE' ? event.watchedCount : undefined,
+        thumbnails: { medium: { url: /^https:\/\/i\.ebayimg\.com\//i.test(event.previewImage?.url || '') ? event.previewImage.url : '' } }
+    }));
+    return sortYouTubeStreams(streams);
 }
 
 async function chooseSellerStreams(group, existingSourceId = null) {
@@ -213,6 +219,10 @@ function setupSellerGroupUI(element, group) {
     const check = element.querySelector('[onclick="handleYouTubeGroupActivationPrompt(this)"]');
     if (check) {
         check.dataset.sellerDiscovery = 'true';
+        if (group.target === 'ebay') {
+            check.dataset.i18n = 'streams.select';
+            check.textContent = translate('streams.select');
+        }
         check.onclick = () => chooseSellerStreams(stateManager.getGroup(group.id));
     }
 }

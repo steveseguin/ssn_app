@@ -130,8 +130,12 @@ fragment Event on LiveEvent {
 }`;
 
 async function findEbayLiveEvents(seller, isCurrent = () => true) {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(seller.id || '')) {
+        throw new Error('Add a valid eBay Live seller link to look up streams.');
+    }
     const events = new Map();
     const cursors = new Set();
+    const states = ['LIVE', 'UPCOMING'];
     let pageCursor;
     for (let page = 0; page < 20 && isCurrent(); page++) {
         const pagination = { maxPageSize: 100 };
@@ -140,7 +144,7 @@ async function findEbayLiveEvents(seller, isCurrent = () => true) {
             url: seller.origin + '/ebaylive/graphql', method: 'POST', timeout: 15000,
             headers: { 'Content-Type': 'application/json' },
             body: { operationName: 'Events', query: EBAY_EVENTS_QUERY, variables: {
-                liveEventsInput: { sellerId: seller.id, states: ['LIVE'], pagination }, includeVideoPreview: false
+                liveEventsInput: { sellerId: seller.id, states, pagination }, includeVideoPreview: false
             } }
         });
         if (!isCurrent()) return [];
@@ -148,11 +152,11 @@ async function findEbayLiveEvents(seller, isCurrent = () => true) {
         try { body = typeof result.data === 'string' ? JSON.parse(result.data) : result.data; } catch (_) {}
         const data = body?.data?.liveEvents;
         if (result.status !== 200 || body?.errors?.length || !Array.isArray(data?.events)) {
-            throw new Error('Could not load this seller’s live events. Try Refresh, or paste an event link directly.');
+            throw new Error('Could not load events for this seller. Try Refresh, or paste an event link directly.');
         }
         for (const event of data.events) {
-            if (event.state !== 'LIVE' || !/^[a-zA-Z0-9_-]{1,128}$/.test(event.id || '') ||
-                !event.hosts?.some(host => host.id === seller.id)) continue;
+            if (!states.includes(event?.state) || !/^[a-zA-Z0-9_-]{1,128}$/.test(event.id || '') ||
+                !event.hosts?.some(host => host?.id === seller.id)) continue;
             events.set(event.id, event);
         }
         pageCursor = data.nextPageCursor;

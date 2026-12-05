@@ -7043,7 +7043,6 @@ function createYargs() {
         alias: "min",
         describe: "Starts the window minimized",
         type: "boolean",
-        default: false,
     });
     addOption("fullscreen", {
         alias: "f",
@@ -10021,7 +10020,7 @@ function isCloseOnNavigateMainFrameEvent(event, legacyIsMainFrame) {
     return isMainFrame !== false;
 }
 
-async function createWindow(args, reuse = false, mainApp = false) {
+async function createWindow(args, reuse = false, mainApp = false, minimized = args.min) {
     try {
         var webSecurity = true;
         var URI = args.url,
@@ -10034,7 +10033,6 @@ async function createWindow(args, reuse = false, mainApp = false) {
             Y = args.y,
             FULLSCREEN = args.fullscreen,
             UNCLICKABLE = args.uc,
-            MINIMIZED = args.min,
             CSS = args.css,
             BGCOLOR = args.chroma,
             runningLocally = args.filesource;
@@ -16396,7 +16394,7 @@ async function createWindow(args, reuse = false, mainApp = false) {
             try { mainWindow.setSkipTaskbar(true); } catch (_) { }
             return;
         }
-        if (MINIMIZED) {
+        if (minimized) {
             mainWindow.minimize();
             //+ KravchenkoAndrey 08.01.2022
 		} else if (UNCLICKABLE) {
@@ -18521,7 +18519,7 @@ app.whenReady().then(async function () {
         console.warn('[Local Media] Server did not start:', error && error.message ? error.message : error);
     }
 
-    createWindow(Argv, false, true);
+    createWindow(Argv, false, true, Argv.min ?? (storedStartupFlags.startMinimized === true));
     queueStabilityStartupNotice();
     setupRemoteControlServer();
 
@@ -20846,6 +20844,12 @@ function createMenu() {
             {
                 label: 'Minimize to Tray',
                 click: () => minimizeToTray()
+            },
+            {
+                label: 'Start Minimized',
+                type: 'checkbox',
+                checked: store.get('startupFlags.startMinimized') === true,
+                click: (menuItem) => store.set('startupFlags.startMinimized', menuItem.checked)
             },
             {
                 label: 'Minimize to Tray Automatically',
