@@ -3678,6 +3678,10 @@ input:checked + .slider:before {
   color: var(--text-primary);
 }
 
+.sources-heading:lang(ja) {
+  word-break: keep-all;
+}
+
 .sources-label {
   clear: right; /* ensure it sits below the beta-toggle float */
   margin: 0 0 12px 10px;
