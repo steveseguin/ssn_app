@@ -245,6 +245,7 @@ function newOtherSourcePrompt(target = '') {
         <details class="source-setup-help">
             <summary>Which URL should I use?</summary>
             <p>Use the chat pop-out if supported. Some sites need the full watch or live event page with chat visible instead.</p>
+            ${target ? '' : '<p>For Meshcast video, paste a playback link, then enable Local video feed in the source settings.</p>'}
             <p>Use a supported site's chat page, not its homepage or a username. After adding it, activate the source and sign in if needed.</p>
             <p><a href="https://socialstream.ninja/docs/supported-sites.html" target="_blank" rel="noopener">Supported sites and setup instructions</a></p>
         </details>`,
@@ -255,7 +256,34 @@ function newOtherSourcePrompt(target = '') {
             if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || !(url.hostname.includes('.') || url.hostname === 'localhost' || url.hostname.startsWith('['))) {
                 throw new Error('Enter a full http:// or https:// page URL.');
             }
+            if (!target && url.hostname === 'app.meshcast.io' && !getMeshcastPlayback(url.href)) {
+                throw new Error('Paste a public Meshcast viewer, embed, HLS, or WHEP link.');
+            }
             closeModal();
             await addOtherSourceFromUrl(target, url.href);
         });
+}
+
+function toggleLocalVideoFeed(input) {
+    const sourceId = input.closest('[data-source-id]').dataset.sourceId;
+    stateManager.updateSource(sourceId, { localVideoFeedKey: input.checked ? crypto.randomUUID() : null });
+}
+
+async function syncLocalVideoFeeds(copyKey) {
+    const sources = stateManager.getSources().filter(source =>
+        source.target === 'meshcast' && source.connectionMode === 'classic' && source.localVideoFeedKey
+    ).map(source => ({ key: source.localVideoFeedKey, url: source.url }));
+    try {
+        const running = await ipcRenderer.invoke('meshcast:sync-feeds', sources, copyKey);
+        if (copyKey) Toast.success('Local video feed', 'Stream URL copied.');
+        else if (!running && sources.length) Toast.warning('Local video feed', 'The local media server is stopped.');
+    } catch (error) {
+        if (copyKey || sources.length) Toast.error('Local video feed', error.message);
+        else console.warn('[Local video feed] Could not sync sources:', error.message);
+    }
+}
+
+function copyLocalVideoFeed(item) {
+    const source = stateManager.getSource(item.closest('[data-source-id]').dataset.sourceId);
+    if (source?.localVideoFeedKey) return syncLocalVideoFeeds(source.localVideoFeedKey);
 }

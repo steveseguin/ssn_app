@@ -9522,6 +9522,22 @@ ipcMain.handle('getSessions', () => {
     };
 });
 
+ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+        || event.senderFrame !== event.sender.mainFrame
+        || fileURLToPath(event.senderFrame.url) !== path.join(__dirname, 'index.html')) {
+        throw new Error('Open the source settings in SSApp.');
+    }
+    const service = localMediaService;
+    service.videoFeeds.sync(sources);
+    if (copyKey) {
+        if (!service.videoFeeds.feeds.has(copyKey)) throw new Error('Enable the local video feed first.');
+        if (!service.isRunning()) throw new Error(service.lastError || 'Start the local media server to copy this feed.');
+        await clipboard.writeText(`http://${service.host}:${service.state.port}/video-feed/${copyKey}/index.m3u8`);
+    }
+    return service.isRunning();
+});
+
 // Only the main source-list page can flush its own session's pending storage.
 const sourceStorageFlushes = new WeakSet();
 ipcMain.on('user-session:flush-source-storage', event => {
@@ -10467,6 +10483,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             mainWindowReadyForInjectorToasts = false;
         });
         wc.on('destroyed', () => {
+            if (localMediaService && (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents === wc)) {
+                localMediaService.videoFeeds.sync([]);
+            }
             mainWindowReadyForInjectorToasts = false;
         });
         // Note: Permission handler is set later on mainWindow.webContents.session (see below)
@@ -18471,6 +18490,7 @@ app.whenReady().then(async function () {
 
     localMediaService = setupElectronLocalMedia({
         ipcMain,
+        fetchMedia: (url, options) => electron.net.fetch(url, options),
         dialog,
         shell,
         store,

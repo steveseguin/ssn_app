@@ -8,6 +8,7 @@ const path = require('path');
 const { pipeline } = require('stream/promises');
 const { fileURLToPath } = require('url');
 const { normalizeLocalWebSocketPort } = require('./local-websocket-config');
+const { MeshcastFeeds } = require('./meshcast-feed');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 3001;
@@ -149,6 +150,7 @@ class LocalMediaService {
 		this.runtimeRealRoot = '';
 		this.state = this.loadState();
 		this.audioReads = new Map();
+		this.videoFeeds = new MeshcastFeeds(options.fetchMedia);
 	}
 
 	loadState() {
@@ -440,6 +442,10 @@ class LocalMediaService {
 			segments = url.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
 		} catch (_) {
 			this.sendText(res, 400, 'Invalid path encoding.');
+			return;
+		}
+		if (segments[0] === 'video-feed') {
+			await this.videoFeeds.serve(req, res, url, segments);
 			return;
 		}
 		if (!segments.length || !safeEqual(segments.shift(), this.state.token)) {

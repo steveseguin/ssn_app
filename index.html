@@ -357,6 +357,10 @@
         <div class="settings-menu">
             <div class="settings-menu-section">
                 <div class="settings-menu-header" data-i18n="settings.header">Additional Controls</div>
+                <label class="auto-activate-toggle hidden" data-local-video-feed title="Make this stream available to media players on this computer while SSApp is open.">
+                    <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
+                </label>
+                <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy stream URL</div>
                 <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check TikTok directly when another source connects. Signing limits still apply.">
                     <input type="checkbox" onchange="stateManager.updateSource(this.closest('[data-source-id]').dataset.sourceId, { checkOnOtherSource: this.checked })"> Check when another source connects
                 </label>
@@ -873,6 +877,7 @@
     <script type="text/javascript" src="youtube.js"></script>
     <script type="text/javascript" src="ebay.js"></script>
     <script type="text/javascript" src="seller-streams.js"></script>
+    <script type="text/javascript" src="resources/meshcast-playback.js"></script>
     <script type="text/javascript" src="source-setup.js"></script>
     <script type="text/javascript" src="discord.js"></script>
     <script type="text/javascript" src="resources/shareplay-ui.js"></script>
@@ -2173,6 +2178,7 @@
         }
 
         function getSourceIconUrl(target) {
+            if (target === 'meshcast') return 'https://app.meshcast.io/static/favicon.svg';
             if (target === 'velora') return 'https://velora.tv/favicon.ico';
             const iconTarget = (target === 'bilibilicom' || target === 'bilibilitv') ? 'bilibili' : (target || 'unknown');
             return `${SSAPP_STATIC_ORIGIN}/sources/images/${iconTarget}.png`;
@@ -4133,6 +4139,10 @@
                     URL = 'https://' + URL;
                 }
                 URL = (await cleanUpURL(URL)).trim();
+                const playback = !target && getMeshcastPlayback(URL);
+                if (playback) {
+                    return newOtherSource('meshcast', playback.viewerUrl, false, { username: playback.stream });
+                }
                 if (target === 'tikfinity' || isTikfinitySiteUrl(URL)) {
                     try { URL = normalizeTikfinityDockUrl(URL); }
                     catch (_) { showTikfinityDockSetup(); return; }
@@ -4639,7 +4649,7 @@
                 : [];
             sourceFiles = [...new Set(sourceFiles)];
             let sourceFile = normalizeSourceScriptPath(initialState.sourceFile || "");
-            if (!sourceFiles.length && !sourceFile && target) {
+            if (!sourceFiles.length && !sourceFile && target && target !== 'meshcast') {
                 // Example: if target is 'instagramlive', sourceFile should be 'sources/instagram.js'
                 // This logic needs to be robust based on your platform-to-script mapping
                 if (target === "instagramlive") {
@@ -4713,8 +4723,8 @@
                 sourceData.sourceFile = sourceFile;
             }
 
-            // Offer reply-only bot mode on duplicate URL/videoId
-            sourceData = await handleDuplicateForSource(sourceData);
+            // Meshcast playback has no chat account or reply-only mode.
+            if (target !== 'meshcast') sourceData = await handleDuplicateForSource(sourceData);
             const sourceId = stateManager.addSource(sourceData);
 
             manageWelcomePage();
@@ -6307,6 +6317,7 @@
         }
 
         function getInactiveSourceActivationLabel(source, mode) {
+            if (source?.target === 'meshcast') return 'Open player';
             if (source?.target === 'tiktok') {
                 if (mode === 'tiktok-legacy') return translate('tiktok.connect.legacy');
                 if (mode === 'tiktok-websocket') {
@@ -6339,6 +6350,17 @@
 
             const settingsMenu = sourceElement.querySelector('.settings-menu');
             const darkModeItem = settingsMenu?.querySelector('[data-youtube-dark-mode]');
+            const feedToggle = settingsMenu?.querySelector('[data-local-video-feed]');
+            if (feedToggle) {
+                const supported = source?.target === 'meshcast' && activeMode === 'classic';
+                feedToggle.classList.toggle('hidden', !supported);
+                feedToggle.firstElementChild.checked = !!source?.localVideoFeedKey;
+                settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+            }
+            if (target === 'meshcast') {
+                settingsMenu?.querySelector('[data-reply-only]')?.classList.add('hidden');
+                settingsMenu?.querySelector('[data-account-role]')?.classList.add('hidden');
+            }
             const peerCheck = settingsMenu?.querySelector('[data-peer-check]');
             if (peerCheck) {
                 peerCheck.classList.toggle('hidden', !usesTikTokEulerAutoWatch(source));
@@ -6382,6 +6404,8 @@
                     } else {
                         activateButton.innerText = getInactiveSourceActivationLabel(srcForMode, displayMode);
                     }
+                } else if (target === 'meshcast') {
+                    activateButton.innerText = srcForMode?.vid ? 'Close player' : getInactiveSourceActivationLabel(source, displayMode);
                 } else if (displayMode === 'websocket') {
                     const s = srcForMode;
                     if (s && s.status === 'activating') {
@@ -7816,7 +7840,7 @@
                 const src = sid ? stateManager.getSource(sid) : null;
                 if (src && src.target === 'tikfinity') {
                     updateConnectionStatus(parentElement, 'info', 'Keep TikFinity open and connected to LIVE. Use Set OBS Dock URL if this source does not show the Activity Feed.');
-                } else if (src && (src.connectionMode === 'classic') && (src.target !== 'ebay' || windowId)) {
+                } else if (src && src.target !== 'meshcast' && (src.connectionMode === 'classic') && (src.target !== 'ebay' || windowId)) {
                     updateConnectionStatus(parentElement, 'info', 'Reminder: After the window opens, sign in (if required) and confirm the chat is visible.');
                 }
             } catch (_) { }
@@ -8463,7 +8487,7 @@
             } else if (activeMode === 'websocket') {
                 activateButton.textContent = translate('btn.connectwebsocket');
             } else {
-                activateButton.textContent = translate('btn.activate');
+                activateButton.textContent = getInactiveSourceActivationLabel(source, activeMode);
             }
 
             activateButton.onclick = function () { activateSource(this); };
@@ -10790,7 +10814,8 @@
                 : [];
             sourceFiles = [...new Set(sourceFiles)];
             sourceFiles = mergeSavedSourceFilesWithManifest(urlToLoad, sourceFiles);
-            let scriptPath = normalizeSourceScriptPath(source.sourceFile || "") || `sources/${targetSourceFile}.js`;
+            let scriptPath = source.target === 'meshcast' ? '' :
+                normalizeSourceScriptPath(source.sourceFile || "") || `sources/${targetSourceFile}.js`;
             if (source.target === "bilibilicom" || (source.target === "bilibili" && /^https?:\/\/live\.bilibili\.com\//i.test(source.url || ""))) {
                 if (scriptPath === "sources/bilibili.js") {
                     scriptPath = "sources/bilibilicom.js";
@@ -13365,6 +13390,19 @@
             }
 
             await stateManager.init();
+            syncLocalVideoFeeds();
+            stateManager.on('stateImported', () => syncLocalVideoFeeds());
+            stateManager.on('allSourcesCleared', () => syncLocalVideoFeeds());
+            stateManager.on('sourceAdded', ({ source }) => {
+                if (source.localVideoFeedKey) syncLocalVideoFeeds();
+            });
+            stateManager.on('sourceRemoved', ({ source }) => {
+                if (source.localVideoFeedKey) syncLocalVideoFeeds();
+            });
+            stateManager.on('sourceUpdated', ({ updates, oldState }) => {
+                if ('localVideoFeedKey' in updates || (oldState.localVideoFeedKey &&
+                    ['url', 'connectionMode', 'target'].some(key => key in updates))) syncLocalVideoFeeds();
+            });
 
             if (pendingUserSessionImport) {
                 try {
@@ -13629,7 +13667,7 @@
                     const isManual = !source.isAutoDiscovered;
                     const target = source.target;
                     const connMode = source.connectionMode;
-                    const allowTip = isManual && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
+                    const allowTip = isManual && target !== 'meshcast' && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
                     if (allowTip) {
                         updateConnectionStatus(element, 'info', target === 'tikfinity'
                             ? 'Use the Activity Feed URL from TikFinity → Overlays → OBS Docks, then activate. Keep TikFinity open and connected to LIVE.'
