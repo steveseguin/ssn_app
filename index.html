@@ -120,7 +120,7 @@
             <li><a href="#" data-page="sessions">🧑‍🤝‍🧑 Sessions</a></li>
         </ul>
         <div class="language-selector">
-            <select id="language-select" aria-label="Language" data-i18n-aria-label="nav.language" onchange="changeLanguage(this.value)">
+            <select id="language-select" aria-label="Language" data-i18n-aria-label="nav.language" onchange="changeLanguage(this.value, { source: 'user' })">
                 <option value="en-us">English (US)</option>
                 <option value="en-uk">English (UK)</option>
                 <option value="pt-br">Português (Brasil)</option>
@@ -1167,6 +1167,10 @@
                 preferLocal = options.forceLocal;
             }
             const extraParams = Array.isArray(options.extraParams) ? options.extraParams.slice() : [];
+            // Resolve the popup language after any network or cache lookup.
+            const getFrameParams = () => buildFrameQueryParams(pageName === 'popup.html'
+                ? [...extraParams, ...getLanguageExtraParams(), 'desktopLanguage']
+                : extraParams);
             const appendFrameParams = (baseUrl, localBaseUrl) => {
                 if (!baseUrl) {
                     return baseUrl;
@@ -1175,7 +1179,7 @@
                 if (options.versionParam) {
                     finalUrl += finalUrl.includes('?') ? `&${options.versionParam}` : `?${options.versionParam}`;
                 }
-                const frameParams = buildFrameQueryParams(extraParams);
+                const frameParams = getFrameParams();
                 finalUrl += finalUrl.includes('?') ? `&${frameParams}` : `?${frameParams}`;
 				// Older popup bundles use sourcemode as their generated-link base. When the
 				// popup itself is a local fallback, point that legacy control at the hosted
@@ -1275,7 +1279,7 @@
                     sourcemodeBase += '/';
                 }
 				const generatedSourceMode = options.generatedLinkBase || sourcemode;
-				let queryParts = [`sourcemode=${encodeURIComponent(generatedSourceMode)}`, buildFrameQueryParams(extraParams)];
+				let queryParts = [`sourcemode=${encodeURIComponent(generatedSourceMode)}`, getFrameParams()];
                 if (options.generatedLinkBase) {
                     queryParts.push(`generatedlinkbase=${encodeURIComponent(options.generatedLinkBase)}`);
                 }
@@ -1292,7 +1296,7 @@
 
             if (devmode) {
                 let devBase = 'file:///C:/Users/steve/Code/social_stream/';
-                const queryParts = ['devmode', buildFrameQueryParams(extraParams)];
+                const queryParts = ['devmode', getFrameParams()];
                 const query = queryParts.filter(Boolean).join('&');
                 return {
                     url: `${devBase}${pageName}?${query}`,
@@ -14312,7 +14316,6 @@
                     try {
                         const resolved = await resolveSocialStreamPage('popup.html', {
                             versionParam: 'v=2',
-                            extraParams: getLanguageExtraParams(),
                             generatedLinkBase: (!sourcemode && !devmode) || forceHostedGeneratedLinks
                                 ? `${getSsappHostedBase(isBetaMode ? 'beta' : 'main')}/`
                                 : ''
@@ -15812,7 +15815,6 @@
             if (!forceReload && frame1.src && frame1.src !== 'about:blank') return true;
             const popupResolveOptions = {
                 versionParam: 'v=2',
-                extraParams: getLanguageExtraParams(),
                 generatedLinkBase: (!sourcemode && !devmode) || forceHostedGeneratedLinks
                     ? `${getSsappHostedBase(isBetaMode ? 'beta' : 'main')}/`
                     : ''
@@ -20691,7 +20693,8 @@
             try {
                 iframe.contentWindow.postMessage({
                     type: 'changeLanguage',
-                    language: langCode
+                    language: langCode,
+                    checkSourceLanguage: pendingSourceLanguage === langCode
                 }, '*');
                 return true;
             } catch (error) {
@@ -20760,6 +20763,7 @@
 
         const storedLanguage = localStorage.getItem('language') || 'en-us';
         let currentLanguage = normalizeLanguage(storedLanguage);
+        let pendingSourceLanguage = '';
         persistLanguagePreference(currentLanguage, { source: 'startup' });
 
         function translate(key) {
@@ -20779,6 +20783,7 @@
 
         function changeLanguage(lang, options = {}) {
             const normalized = persistLanguagePreference(lang, options);
+            if (options.source === 'user') pendingSourceLanguage = normalized;
             currentLanguage = normalized;
             document.documentElement.lang = normalized;
             document.documentElement.dir = normalized === 'ar' ? 'rtl' : 'ltr';
@@ -21158,6 +21163,16 @@
 
             // Listen for postMessage from iframes (e.g., popup requesting to open Event Flow Editor)
             window.addEventListener('message', (event) => {
+                if (event.data?.type === 'ssapp:popup-language-ready') {
+                    const popup = document.getElementById('frame1');
+                    if (popup && event.source === popup.contentWindow && pendingSourceLanguage && event.data.language === pendingSourceLanguage) {
+                        if (event.data.savedLanguage !== pendingSourceLanguage) {
+                            ipcRenderer.sendSync('fromPopup', { cmd: 'saveSetting', type: 'optionsetting', setting: 'translationlanguage', value: pendingSourceLanguage });
+                        }
+                        pendingSourceLanguage = '';
+                    }
+                    return;
+                }
                 const streamDeckFrame = document.getElementById('streamdeck-setup-frame');
                 if (streamDeckFrame && event.source === streamDeckFrame.contentWindow && event.data && event.data.type === 'ssapp-streamdeck-ready') {
                     sendStreamDeckSetupState().catch(error => console.error('Failed to send Stream Deck setup state:', error));
