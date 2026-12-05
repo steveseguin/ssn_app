@@ -265,17 +265,52 @@ function newOtherSourcePrompt(target = '') {
 }
 
 function toggleLocalVideoFeed(input) {
-    const sourceId = input.closest('[data-source-id]').dataset.sourceId;
-    stateManager.updateSource(sourceId, { localVideoFeedKey: input.checked ? crypto.randomUUID() : null });
+    return setSourceVideoMode(input, 'feed');
 }
 
-async function syncLocalVideoFeeds(copyKey) {
+function supportsSourceChatOnly(source, mode) {
+    return mode === 'classic' && source?.target !== 'meshcast' && /^https?:\/\//i.test(source?.url || '');
+}
+
+async function setSourceVideoMode(input, mode) {
+    const entry = input.closest('[data-source-id]');
+    const source = stateManager.getSource(entry.dataset.sourceId);
+    if (!source || (getEffectiveConnectionMode(source) || source.connectionMode) !== 'classic') return;
+    const social = getSocialVideoSource(source);
+    if (mode === 'feed' && !social && source.target !== 'meshcast') return;
+    if (mode === 'chat' && !supportsSourceChatOnly(source, 'classic')) return;
+    const wasChatPage = !!(source.videoChatOnly || source.localVideoFeedKey);
+    const active = hasConnectionHandles(source);
+    const enable = input.checked;
+    stateManager.updateSource(source.id, {
+        videoChatOnly: enable && mode === 'chat',
+        localVideoFeedKey: enable && mode === 'feed' ? crypto.randomUUID() : null
+    });
+    updateSourceUIAfterModeChange(entry, 'classic', active);
+    if (source.target !== 'meshcast' && active && wasChatPage !== enable && source.url !== social?.chat) {
+        const stop = entry.querySelector('[data-stophtml]');
+        const activate = entry.querySelector('[data-activatehtml]');
+        if (stop && activate) {
+            const toggles = entry.querySelectorAll('[data-video-chat-only] input, [data-local-video-feed] input');
+            toggles.forEach(toggle => { toggle.disabled = true; });
+            try {
+                await stopThis(stop);
+                if (stateManager.getSource(source.id)) await createWindow(activate);
+            } finally {
+                toggles.forEach(toggle => { toggle.disabled = false; });
+            }
+        }
+    }
+}
+
+async function syncLocalVideoFeeds(copyKey, showPlayer = false) {
     const sources = stateManager.getSources().filter(source =>
-        source.target === 'meshcast' && source.connectionMode === 'classic' && source.localVideoFeedKey
-    ).map(source => ({ key: source.localVideoFeedKey, url: source.url }));
+        source.localVideoFeedKey && !source.videoChatOnly && (getEffectiveConnectionMode(source) || source.connectionMode) === 'classic' &&
+        (source.target === 'meshcast' || getSocialVideoSource(source))
+    ).map(source => ({ key: source.localVideoFeedKey, url: source.url, target: source.target, sourceId: source.id, customSession: source.customSession }));
     try {
-        const running = await ipcRenderer.invoke('meshcast:sync-feeds', sources, copyKey);
-        if (copyKey) Toast.success('Local video feed', 'Stream URL copied.');
+        const running = await ipcRenderer.invoke('meshcast:sync-feeds', sources, copyKey, showPlayer);
+        if (copyKey && !showPlayer) Toast.success('Local video feed', 'Stream URL copied.');
         else if (!running && sources.length) Toast.warning('Local video feed', 'The local media server is stopped.');
     } catch (error) {
         if (copyKey || sources.length) Toast.error('Local video feed', error.message);
@@ -283,7 +318,7 @@ async function syncLocalVideoFeeds(copyKey) {
     }
 }
 
-function copyLocalVideoFeed(item) {
+function copyLocalVideoFeed(item, showPlayer = false) {
     const source = stateManager.getSource(item.closest('[data-source-id]').dataset.sourceId);
-    if (source?.localVideoFeedKey) return syncLocalVideoFeeds(source.localVideoFeedKey);
+    if (source?.localVideoFeedKey) return syncLocalVideoFeeds(source.localVideoFeedKey, showPlayer);
 }

@@ -362,6 +362,10 @@
                     <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
                 </label>
                 <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy stream URL</div>
+                <div class="settings-menu-item hidden" data-show-feed-player onclick="copyLocalVideoFeed(this, true)" title="Open YouTube's player if playback needs your attention.">Show feed player</div>
+                <label class="auto-activate-toggle hidden" data-video-chat-only title="Open the chat popout when available. On other pages, block audio and video playback in the source document.">
+                    <input type="checkbox" onchange="setSourceVideoMode(this, 'chat')"> Chat only
+                </label>
                 <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check TikTok directly when another source connects. Signing limits still apply.">
                     <input type="checkbox" onchange="stateManager.updateSource(this.closest('[data-source-id]').dataset.sourceId, { checkOnOtherSource: this.checked })"> Check when another source connects
                 </label>
@@ -6357,10 +6361,15 @@
             const darkModeItem = settingsMenu?.querySelector('[data-youtube-dark-mode]');
             const feedToggle = settingsMenu?.querySelector('[data-local-video-feed]');
             if (feedToggle) {
-                const supported = source?.target === 'meshcast' && activeMode === 'classic';
+                const social = activeMode === 'classic' && source && getSocialVideoSource(source);
+                const supported = social || (source?.target === 'meshcast' && activeMode === 'classic');
                 feedToggle.classList.toggle('hidden', !supported);
                 feedToggle.firstElementChild.checked = !!source?.localVideoFeedKey;
                 settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', social?.platform !== 'youtube' || !source.localVideoFeedKey);
+                const chatOnly = settingsMenu.querySelector('[data-video-chat-only]');
+                chatOnly.classList.toggle('hidden', !supportsSourceChatOnly(source, activeMode));
+                chatOnly.firstElementChild.checked = !!source?.videoChatOnly;
             }
             if (target === 'meshcast') {
                 settingsMenu?.querySelector('[data-reply-only]')?.classList.add('hidden');
@@ -10848,6 +10857,12 @@
 
             try {
                 console.log(`[CreateClassicWindow] Creating window for ${source.username || source.videoId}, visible: ${source.isVisible}, muted: ${source.isMuted}`);
+                const useVideoOptions = (getEffectiveConnectionMode(source) || 'classic') === 'classic' &&
+                    (source.videoChatOnly || source.localVideoFeedKey);
+                const videoSource = useVideoOptions && getSocialVideoSource({ ...source, url: urlToLoad });
+                if (videoSource) {
+                    urlToLoad = videoSource.chat;
+                }
                 urlToLoad = applyYouTubeChatTheme(source, urlToLoad);
                 console.log(`[CreateClassicWindow] FULL SOURCE STATE:`, JSON.stringify({ id: source.id, isVisible: source.isVisible, isMuted: source.isMuted, groupId: source.groupId }));
                 // For now, fall back to sync while we debug the async issue
@@ -10864,6 +10879,7 @@
                     tab: tabid,
                     sourceId: source.id,
                     connectionMode: source.connectionMode || 'classic',
+                    blockPageMedia: !!useVideoOptions && source.videoChatOnly === true && !videoSource,
                     youtubeOwnerSender: getYouTubeOwnerSenderForSource(source),
                     ...getYouTubeSourceSessionContext(source),
                     activeConnectionMode: source.activeConnectionMode || null,
@@ -13406,7 +13422,7 @@
             });
             stateManager.on('sourceUpdated', ({ updates, oldState }) => {
                 if ('localVideoFeedKey' in updates || (oldState.localVideoFeedKey &&
-                    ['url', 'connectionMode', 'target'].some(key => key in updates))) syncLocalVideoFeeds();
+                    ['url', 'connectionMode', 'activeConnectionMode', 'target', 'videoChatOnly', 'customSession'].some(key => key in updates))) syncLocalVideoFeeds();
             });
 
             if (pendingUserSessionImport) {

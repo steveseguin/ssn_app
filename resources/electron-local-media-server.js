@@ -150,7 +150,7 @@ class LocalMediaService {
 		this.runtimeRealRoot = '';
 		this.state = this.loadState();
 		this.audioReads = new Map();
-		this.videoFeeds = new MeshcastFeeds(options.fetchMedia);
+		this.videoFeeds = new MeshcastFeeds(options.fetchMedia, options.getSourceOwner);
 	}
 
 	loadState() {
@@ -233,6 +233,7 @@ class LocalMediaService {
 	async stop() {
 		const server = this.server;
 		this.server = null;
+		this.videoFeeds.stopPlayers();
 		if (!server) return;
 		await new Promise((resolve) => server.close(() => resolve()));
 	}

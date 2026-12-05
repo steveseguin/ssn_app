@@ -9523,7 +9523,7 @@ ipcMain.handle('getSessions', () => {
     };
 });
 
-ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey) => {
+ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey, showPlayer) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
         || event.senderFrame !== event.sender.mainFrame
         || fileURLToPath(event.senderFrame.url) !== path.join(__dirname, 'index.html')) {
@@ -9534,7 +9534,8 @@ ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey) => {
     if (copyKey) {
         if (!service.videoFeeds.feeds.has(copyKey)) throw new Error('Enable the local video feed first.');
         if (!service.isRunning()) throw new Error(service.lastError || 'Start the local media server to copy this feed.');
-        await clipboard.writeText(`http://${service.host}:${service.state.port}/video-feed/${copyKey}/index.m3u8`);
+        if (showPlayer) await service.videoFeeds.showPlayer(copyKey);
+        else await clipboard.writeText(`http://${service.host}:${service.state.port}/video-feed/${copyKey}/index.m3u8`);
     }
     return service.isRunning();
 });
@@ -14315,6 +14316,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         // Helper to load the URL after monitor setup (or if it is skipped/failed)
         const loadURL = () => {
           if (view.isDestroyed()) return;
+          if (args.blockPageMedia === true && args.sourceId && !args.wss &&
+              args.connectionMode === 'classic' && /^https?:\/\//i.test(args.url)) {
+            require('./resources/source-video-feed').blockSourceMedia(view.webContents, new URL(args.url).origin);
+          }
           log(`Loading regular window URL: ${args.url}`);
           log(`User agent config: ${args.config?.userAgent}`);
           const navigationOptions = {};
@@ -18492,6 +18497,17 @@ app.whenReady().then(async function () {
     localMediaService = setupElectronLocalMedia({
         ipcMain,
         fetchMedia: (url, options) => electron.net.fetch(url, options),
+        getSourceOwner: feed => {
+            const { getSocialVideoSource } = require('./resources/meshcast-playback');
+            for (const view of Object.values(browserViews)) {
+                const args = view?.args;
+                if (!args || args.sourceId !== feed.sourceId || args.wss || isBrowserViewDestroyed(view) ||
+                    (args.activeConnectionMode || args.connectionMode) !== 'classic') continue;
+                const video = getSocialVideoSource({ target: args.platform, url: args.url });
+                if (video?.watch === feed.watch) return view.webContents;
+            }
+            return null;
+        },
         dialog,
         shell,
         store,

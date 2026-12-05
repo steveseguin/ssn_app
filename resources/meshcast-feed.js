@@ -3,7 +3,8 @@
 const { createHash } = require('crypto');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const { getMeshcastPlayback } = require('./meshcast-playback');
+const { getMeshcastPlayback, getSocialVideoSource } = require('./meshcast-playback');
+const { allowedMedia, closeSocialFeed, prepareSocialFeed, serveYoutubeFeed, holdSocialFeed } = require('./source-video-feed');
 
 // Keep only recently advertised live segments and renditions. URLs can contain
 // Meshcast viewer tokens, so the local player receives opaque resource names.
@@ -11,36 +12,61 @@ const MAX_RESOURCES = 4096;
 const FEED_KEY = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
 class MeshcastFeeds {
-	constructor(fetchMedia) {
+	constructor(fetchMedia, getSourceOwner) {
 		this.fetchMedia = fetchMedia;
+		this.getSourceOwner = getSourceOwner;
 		this.feeds = new Map();
+	}
+
+	async showPlayer(key) {
+		const feed = this.feeds.get(key);
+		if (feed?.platform !== 'youtube') throw Error('Enable the YouTube local video feed first.');
+		await prepareSocialFeed(feed, this.getSourceOwner);
+		clearTimeout(feed.idle);
+		feed.window.setSkipTaskbar(false);
+		feed.window.show();
+		feed.window.focus();
+	}
+
+	stopPlayers() {
+		for (const feed of this.feeds.values()) {
+			if (feed.platform) closeSocialFeed(feed);
+		}
 	}
 
 	sync(sources) {
 		const next = new Map();
-		for (const { key, url } of sources) {
+		for (const { key, url, target, sourceId, customSession } of sources) {
 			if (!FEED_KEY.test(key)) continue;
-			const playback = getMeshcastPlayback(url);
+			const playback = (!target || target === 'meshcast') ? getMeshcastPlayback(url) : getSocialVideoSource({ target, url });
 			if (!playback) continue;
 			const previous = this.feeds.get(key);
-			next.set(key, previous?.playlist === playback.playlist ? previous : {
-				...playback, resources: new Map(), controller: new AbortController(),
+			const unchanged = playback.platform ? previous?.watch === playback.watch && previous.sourceId === sourceId &&
+				previous.customSession === customSession : previous?.playlist === playback.playlist;
+			next.set(key, unchanged ? previous : {
+				...playback, sourceId, customSession, resources: new Map(), controller: new AbortController(),
 			});
 		}
 		for (const [key, feed] of this.feeds) {
-			if (next.get(key) !== feed) feed.controller.abort();
+			if (next.get(key) !== feed) {
+				feed.controller.abort();
+				if (feed.platform) closeSocialFeed(feed);
+			}
 		}
 		this.feeds = next;
 	}
 
 	rewritePlaylist(feed, key, playlistUrl, text) {
-		const localUri = (value) => {
+		const socialMaster = feed.platform && playlistUrl === feed.playlist;
+		let audioIndex = 0;
+		const localUri = (value, rendition) => {
 			const url = new URL(value, playlistUrl);
-			if (url.username || url.password || !url.href.startsWith(feed.directory) || /%(?:25|2e|2f|5c)/i.test(url.pathname)) {
+			const allowed = feed.platform ? allowedMedia(feed.platform, url) : url.href.startsWith(feed.directory);
+			if (url.username || url.password || !allowed || (!feed.platform && /%(?:25|2e|2f|5c)/i.test(url.pathname))) {
 				throw new Error('Unexpected Meshcast media location.');
 			}
-			const ext = url.pathname.match(/\.[a-z0-9]{1,8}$/i)?.[0] || '';
-			const name = createHash('sha256').update(url.href).digest('hex') + ext;
+			const ext = url.pathname.match(/\.[a-z0-9]{1,8}$/i)?.[0] || (feed.platform ? '.ts' : '');
+			const name = rendition || createHash('sha256').update(url.href).digest('hex') + ext;
 			feed.resources.delete(name);
 			feed.resources.set(name, url.href);
 			if (feed.resources.size > MAX_RESOURCES) feed.resources.delete(feed.resources.keys().next().value);
@@ -48,14 +74,38 @@ class MeshcastFeeds {
 		};
 		return text.split(/\r?\n/).map(line => {
 			if (!line.trim()) return line;
-			if (!line.startsWith('#')) return localUri(line.trim());
-			return line.replace(/\bURI="([^"]+)"/g, (_, uri) => 'URI="' + localUri(uri) + '"');
+			if (!line.startsWith('#')) return localUri(line.trim(), socialMaster && 'stream.m3u8');
+			if (feed.platform && /^#EXT-X-(?:TWITCH-)?PREFETCH:/.test(line)) {
+				const prefix = line.indexOf(':') + 1;
+				return line.slice(0, prefix) + localUri(line.slice(prefix));
+			}
+			return line.replace(/\bURI="([^"]+)"/g, (_, uri) => {
+				const audio = socialMaster && line.startsWith('#EXT-X-MEDIA:TYPE=AUDIO,');
+				return 'URI="' + localUri(uri, audio && 'audio-' + audioIndex++ + '.m3u8') + '"';
+			});
 		}).join('\n');
 	}
 
-	async serve(req, res, localUrl, segments) {
+	async serve(req, res, localUrl, segments, canRefresh = true) {
 		const [, key, name] = segments;
 		const feed = this.feeds.get(key);
+		const socialRendition = feed?.platform && feed.platform !== 'youtube' && /^(stream|audio-\d+)\.m3u8$/.test(name);
+		if (feed?.platform && segments.length === 3) {
+			if (name !== 'index.m3u8' && !socialRendition && !feed.ready) return res.writeHead(404).end();
+			holdSocialFeed(feed, res);
+			try {
+				await prepareSocialFeed(feed, this.getSourceOwner);
+				if (res.destroyed) return;
+				if (feed.platform === 'youtube') return await serveYoutubeFeed(feed, name, req, res);
+				if (name === 'index.m3u8' || (socialRendition && !feed.resources.has(name))) {
+					const text = this.rewritePlaylist(feed, key, feed.playlist, feed.master);
+					if (name === 'index.m3u8') return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }).end(req.method === 'HEAD' ? undefined : text);
+				}
+			} catch (error) {
+				if (!res.destroyed) res.writeHead(503, { 'Retry-After': '2' }).end('Source video is unavailable. Activate the source and check playback.');
+				return;
+			}
+		}
 		const resource = name === 'index.m3u8' ? feed?.playlist : feed?.resources.get(name);
 		if (!resource || segments.length !== 3) {
 			res.writeHead(404).end();
@@ -67,7 +117,7 @@ class MeshcastFeeds {
 			feed.resources.set(name, resource);
 		}
 		const url = new URL(resource);
-		const playlist = url.pathname.endsWith('.m3u8');
+		const playlist = socialRendition || url.pathname.endsWith('.m3u8');
 		if (playlist) {
 			for (const param of ['_HLS_msn', '_HLS_part', '_HLS_skip']) {
 				if (localUrl.searchParams.has(param)) url.searchParams.set(param, localUrl.searchParams.get(param));
@@ -76,7 +126,10 @@ class MeshcastFeeds {
 		const client = new AbortController();
 		const cancel = () => client.abort();
 		res.once('close', cancel);
-		const signal = AbortSignal.any([client.signal, feed.controller.signal, AbortSignal.timeout(30000)]);
+		const run = feed.run;
+		const signals = [client.signal, feed.controller.signal, AbortSignal.timeout(30000)];
+		if (run) signals.push(run.signal);
+		const signal = AbortSignal.any(signals);
 		try {
 			const headers = {};
 			if (!playlist && req.headers.range) headers.Range = req.headers.range;
@@ -88,6 +141,12 @@ class MeshcastFeeds {
 			}
 			if (!upstream.ok) {
 				await upstream.body?.cancel();
+				// Live players keep reloading the same child playlist. Renew the
+				// upstream URL under that local name when its signature expires.
+				if (socialRendition && canRefresh && [401, 403, 410].includes(upstream.status) && !res.destroyed) {
+					if (feed.run === run) closeSocialFeed(feed);
+					return await this.serve(req, res, localUrl, segments, false);
+				}
 				res.writeHead(upstream.status).end();
 				return;
 			}
