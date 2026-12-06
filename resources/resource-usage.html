@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <title>Resource Usage</title>
+    <style>
+        :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+        body { margin: 16px; }
+        header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+        button { font: inherit; cursor: pointer; }
+        #refresh { padding: 4px 12px; }
+        table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        th, td { padding: 7px 8px; text-align: right; border-bottom: 1px solid color-mix(in srgb, CanvasText 20%, transparent); }
+        th:first-child, td:first-child { text-align: left; overflow-wrap: anywhere; }
+        th { position: sticky; top: 0; background: Canvas; white-space: nowrap; }
+        th button { border: 0; color: inherit; background: transparent; padding: 0; font-weight: inherit; }
+        [aria-sort="descending"] button::after { content: ' ↓'; }
+        [aria-sort="ascending"] button::after { content: ' ↑'; }
+    </style>
+</head>
+<body>
+    <header><span id="status" role="status"></span><button id="refresh" type="button">Refresh</button></header>
+    <table aria-label="Electron process usage">
+        <thead><tr>
+            <th scope="col">Process</th><th scope="col">PID</th>
+            <th scope="col"><button type="button" data-sort="cpu">CPU %</button></th>
+            <th scope="col" aria-sort="descending" title="Working set, including shared memory"><button type="button" data-sort="memory">Memory (MiB)</button></th>
+        </tr></thead>
+        <tbody></tbody>
+    </table>
+</body>
+</html>

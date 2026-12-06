@@ -11,6 +11,7 @@ const FALLBACK_AVATAR_URL = 'https://cache.socialstream.ninja/sources/images/unk
 let db;
 let messages = [];
 let isLoading = false;
+let filterRevision = 0;
 let newestTimestamp = null;
 let oldestTimestamp = null;
 let reachedOldest = false;
@@ -259,7 +260,7 @@ function compareMessagesNewestFirst(a, b) {
     return b.timestamp - a.timestamp || indexedDB.cmp(b.id, a.id);
 }
 
-function fetchMessages(direction = 'initial') {
+function fetchMessages(direction = 'initial', revision = filterRevision) {
     return new Promise((resolve, reject) => {
         const transaction = db.transaction([STORE_NAME], 'readonly');
         const store = transaction.objectStore(STORE_NAME);
@@ -277,6 +278,10 @@ function fetchMessages(direction = 'initial') {
         const results = [];
         const request = index.openCursor(range, cursorDirection);
         request.onsuccess = event => {
+            if (revision !== filterRevision) {
+                resolve([]);
+                return;
+            }
             const cursor = event.target.result;
             if (!cursor) {
                 resolve(results.sort(compareMessagesNewestFirst));
@@ -367,7 +372,7 @@ function mergeMessages(newMessages, direction) {
         return true;
     });
 
-    if (!fresh.length) return;
+    if (!fresh.length) return fresh;
 
     fresh.sort(compareMessagesNewestFirst);
 
@@ -382,6 +387,7 @@ function mergeMessages(newMessages, direction) {
     updateTypeOptions(fresh);
     trimMessages(direction);
     updateTimestampBoundaries();
+    return fresh;
 }
 
 function isSafeDataImageUrl(value) {
@@ -544,9 +550,10 @@ function sanitizeRichMessageHtml(value) {
     return container.innerHTML;
 }
 
-function renderMessages() {
-    messagesContainer.replaceChildren();
-
+function renderMessages(fresh, direction) {
+    if (direction === 'initial' || !messagesContainer.firstElementChild?.classList.contains('message-wrapper')) {
+        messagesContainer.replaceChildren();
+    }
     if (!messages.length) {
         const emptyMessage = document.createElement('p');
         emptyMessage.textContent = 'No messages match the current filters.';
@@ -554,9 +561,22 @@ function renderMessages() {
         return;
     }
 
+    // Keep rows that still belong to the page, including their loaded images.
+    const retained = messages.length - fresh.length;
+    while (messagesContainer.childElementCount > retained) {
+        const row = direction === 'up' ? messagesContainer.lastElementChild : messagesContainer.firstElementChild;
+        row.remove();
+    }
+    const offset = direction === 'up' ? fresh.length : 0;
+    for (let i = 0; i < retained; i++) {
+        const timestamp = messagesContainer.children[i].querySelector('.timestamp');
+        const label = formatTimestamp(messages[offset + i].timestamp);
+        if (timestamp && timestamp.textContent !== label) timestamp.textContent = label;
+    }
+
     const fragment = document.createDocumentFragment();
 
-    messages.forEach(message => {
+    fresh.forEach(message => {
         const wrapper = document.createElement('div');
         wrapper.className = 'message-wrapper';
         wrapper.id = `message-${String(message.id || '').replace(/[^a-z0-9_-]/gi, '_')}`;
@@ -626,7 +646,8 @@ function renderMessages() {
         fragment.appendChild(wrapper);
     });
 
-    messagesContainer.appendChild(fragment);
+    if (direction === 'up') messagesContainer.prepend(fragment);
+    else messagesContainer.append(fragment);
 }
 
 function ensureContentFillsContainer() {
@@ -639,6 +660,7 @@ function ensureContentFillsContainer() {
 
 async function resetAndLoadMessages() {
     if (!db) return;
+    const revision = ++filterRevision;
     isLoading = true;
     messagesContainer.scrollTop = 0;
 
@@ -649,14 +671,16 @@ async function resetAndLoadMessages() {
     reachedOldest = false;
 
     try {
-        const initialMessages = await fetchMessages('initial');
-        mergeMessages(initialMessages, 'initial');
-        renderMessages();
+        const initialMessages = await fetchMessages('initial', revision);
+        if (revision !== filterRevision) return;
+        renderMessages(mergeMessages(initialMessages, 'initial'), 'initial');
     } catch (error) {
         console.error('Error loading messages:', error);
     } finally {
-        isLoading = false;
-        ensureContentFillsContainer();
+        if (revision === filterRevision) {
+            isLoading = false;
+            ensureContentFillsContainer();
+        }
     }
 }
 
@@ -664,6 +688,7 @@ async function loadMoreMessages(direction) {
     if (isLoading) return;
     if (direction === 'down' && reachedOldest) return;
 
+    const revision = filterRevision;
     isLoading = true;
     // Preserve the visible row even when the 500-row limit removes rows
     // from the opposite end. Total scroll height alone cannot track that.
@@ -673,7 +698,8 @@ async function loadMoreMessages(direction) {
     const anchorTop = scrollAnchor ? scrollAnchor.getBoundingClientRect().top : 0;
 
     try {
-        const newMessages = await fetchMessages(direction);
+        const newMessages = await fetchMessages(direction, revision);
+        if (revision !== filterRevision) return;
         if (!newMessages.length) {
             if (direction === 'down') {
                 reachedOldest = true;
@@ -681,14 +707,10 @@ async function loadMoreMessages(direction) {
             return;
         }
 
-        mergeMessages(newMessages, direction);
-        renderMessages();
+        renderMessages(mergeMessages(newMessages, direction), direction);
 
-        if (scrollAnchor) {
-            const currentAnchor = document.getElementById(scrollAnchor.id);
-            if (currentAnchor) {
-                messagesContainer.scrollTop += currentAnchor.getBoundingClientRect().top - anchorTop;
-            }
+        if (scrollAnchor?.isConnected) {
+            messagesContainer.scrollTop += scrollAnchor.getBoundingClientRect().top - anchorTop;
         }
 
         if (direction === 'down') {
@@ -697,7 +719,7 @@ async function loadMoreMessages(direction) {
     } catch (error) {
         console.error('Error loading more messages:', error);
     } finally {
-        isLoading = false;
+        if (revision === filterRevision) isLoading = false;
     }
 }
 

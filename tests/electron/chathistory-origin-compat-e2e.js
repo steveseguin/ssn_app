@@ -305,10 +305,13 @@ async function openHistoryAndWait(page, popup, marker) {
 	await popup.evaluate(() => {
 		if (document.body.classList.contains("beginner-mode")) disablePopupBeginnerMode();
 	});
-	if (!await popup.locator("#wrapper-global-mechanics-options").isChecked()) {
-		await popup.locator('label[for="wrapper-global-mechanics-options"]').click();
-	}
 	const historyLink = popup.locator("#chathistory");
+	const settingsTab = popup.locator("#popup-tab-settings");
+	if (await settingsTab.isVisible()) await settingsTab.click();
+	const sectionId = await historyLink.evaluate(link => link.closest(".collapsible").querySelector(".collapsible-input").id);
+	if (!await popup.locator("#" + sectionId).isChecked()) {
+		await popup.locator('label[for="' + sectionId + '"]').click();
+	}
 	if (!await historyLink.isVisible()) {
 		const visibility = await historyLink.evaluate(element => {
 			const ancestors = [];
@@ -327,7 +330,7 @@ async function openHistoryAndWait(page, popup, marker) {
 			}
 			return ancestors;
 		});
-		throw new Error(`Chat history link is not visible after opening Mechanics: ${JSON.stringify(visibility)}`);
+		throw new Error(`Chat history link is not visible after opening its settings: ${JSON.stringify(visibility)}`);
 	}
 	await popup.waitForFunction(() => {
 		const link = document.getElementById("chathistory");

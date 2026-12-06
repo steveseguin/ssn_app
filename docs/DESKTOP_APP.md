@@ -32,6 +32,8 @@ The top navigation provides the app's normal working areas:
 
 The right-side panel is the embedded Social Stream settings interface. It contains links for OBS docks and overlays, chat behavior, Event Flow, bots, TTS, styling, and the wider Social Stream feature set.
 
+Open **Help > Resource Usage** to see CPU and memory by Electron process. Click **CPU %** or **Memory (MiB)** to sort. Click **Refresh** to take another measurement.
+
 In desktop text-entry prompts, press Enter in the text field to submit or Escape from any control to cancel. While composing text with an input method editor (IME), these keys remain available to the composition picker. Prompts with long instructions can be scrolled to reach all controls.
 
 ## Sources and connection modes

@@ -18,10 +18,6 @@ const {
     getBadgeImageUrl
 } = require('./tiktok-badges');
 const {
-    installTikTokSignServerFallback,
-    createTikTokEnvironment
-} = require('./tiktok/connection-manager');
-const {
     LOCAL_STORAGE_SETTING_KEYS,
     buildSettingsBackupPayload,
     readSettingsBackupFile,
@@ -2084,7 +2080,7 @@ setupMediaUploadHandler();
 
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
-let connectionStates = new Map();
+const connectionStates = new Map();
 let browserViews = {};
 
 const NATIVE_SOURCE_BACKGROUND_RELAY_RETRIES = 3;
@@ -3083,17 +3079,7 @@ const disableTikTokLogging = process.argv.includes('--disable-tiktok-logs') || p
 const shouldEnableTikTokLogging = !disableTikTokLogging && (forceTikTokLogging); // !disableTikTokLogging && (forceTikTokLogging || isDevMode);
 const DEFAULT_TIKTOK_SIGNING_URL = 'https://livecenter.tiktok.com/realtime';
 
-let TikTokLiveConnectionClass = null;
-let TikTokPollingFallbackClass = null;
-let usingLegacyTikTokConnector = false;
-let ConnectionManager = null;
-let cleanupConnection = () => { };
-let registerActiveTikTokSourceConnection = () => [];
-let getActiveTikTokWssIdForSource = () => null;
-let sendToBackground = () => { };
-let sendBatchToBackground = () => { };
-let logTikTokForwardedMessage = () => { };
-let sendToTikTok = () => { };
+let tikTokEnvironment;
 let wssID = 0;
 let tiktokSigningWindow = null;
 let detachSigningWindowHook = null;
@@ -3102,11 +3088,10 @@ const websocketConnections = {};
 const kickWsConnections = new Map();
 let kickWsNextId = 1;
 
-try {
-    const tiktokConnector = require('tiktok-live-connector');
-    installTikTokSignServerFallback(tiktokConnector);
+function loadTikTokEnvironment() {
+    if (tikTokEnvironment !== undefined) return tikTokEnvironment;
 
-	    const localSignerImplementation = {
+    const localSignerImplementation = {
 	        checkLiveStatus: async (username, signal, onDiagnostic = () => {}, fresh = false) => {
                 configureTikTokAuthPartition();
                 const fetchSession = session.fromPartition(TIKTOK_AUTH_PARTITION);
@@ -3242,46 +3227,36 @@ try {
         }
     };
 
-    const tikTokEnv = createTikTokEnvironment({
-        connector: tiktokConnector,
-        shouldEnableTikTokLogging,
-        signerHelper: tikTokSignerHelper,
-        localSigner: localSignerImplementation,
-        isDevMode: () => isDevMode,
-        resolveLogDirectory: () => app.getPath('userData'),
-        getMainWindow: () => mainWindow,
-        browserViews,
-        websocketConnections,
-        log,
-        getCachedSettings,
-        isCaptureEventsEnabled,
-        isCaptureJoinedEventEnabled,
-        isViewerUpdateAllowed,
-        isTextOnlyModeEnabled,
-        connectionStates
-    });
-
-    ConnectionManager = tikTokEnv.ConnectionManager;
-    cleanupConnection = tikTokEnv.cleanupConnection;
-    registerActiveTikTokSourceConnection = tikTokEnv.registerActiveTikTokSourceConnection;
-    getActiveTikTokWssIdForSource = tikTokEnv.getActiveTikTokWssIdForSource;
-    sendToBackground = tikTokEnv.sendToBackground;
-    sendBatchToBackground = tikTokEnv.sendBatchToBackground;
-    logTikTokForwardedMessage = tikTokEnv.logTikTokForwardedMessage;
-    sendToTikTok = tikTokEnv.sendToTikTok;
-    connectionStates = tikTokEnv.connectionStates;
-    usingLegacyTikTokConnector = tikTokEnv.usingLegacyConnector;
-    TikTokLiveConnectionClass = tikTokEnv.TikTokLiveConnectionClass;
-    TikTokPollingFallbackClass = tikTokEnv.TikTokPollingFallbackClass;
-
-    if (!usingLegacyTikTokConnector) {
-        console.info('[TikTok] TikTokLiveConnection available (tiktok-live-connector v2.x)');
+    try {
+        const { createTikTokEnvironment, installTikTokSignServerFallback } = require('./tiktok/connection-manager');
+        const tiktokConnector = require('tiktok-live-connector');
+        installTikTokSignServerFallback(tiktokConnector);
+        tikTokEnvironment = createTikTokEnvironment({
+            connector: tiktokConnector,
+            shouldEnableTikTokLogging,
+            signerHelper: tikTokSignerHelper,
+            localSigner: localSignerImplementation,
+            isDevMode: () => isDevMode,
+            resolveLogDirectory: () => app.getPath('userData'),
+            getMainWindow: () => mainWindow,
+            browserViews,
+            websocketConnections,
+            log,
+            getCachedSettings,
+            isCaptureEventsEnabled,
+            isCaptureJoinedEventEnabled,
+            isViewerUpdateAllowed,
+            isTextOnlyModeEnabled,
+            connectionStates
+        });
+        if (!tikTokEnvironment.usingLegacyConnector) {
+            console.info('[TikTok] TikTokLiveConnection available (tiktok-live-connector v2.x)');
+        }
+    } catch (error) {
+        console.warn('[TikTok] tiktok-live-connector not available:', error?.message || error);
+        tikTokEnvironment = null;
     }
-} catch (e) {
-    console.warn('[TikTok] tiktok-live-connector not available:', e && e.message ? e.message : e);
-    TikTokLiveConnectionClass = null; // Allow app to boot; TikTok features disabled until module present
-    ConnectionManager = null;
-    registerActiveTikTokSourceConnection = () => [];
+    return tikTokEnvironment;
 }
 
 // --- AUTOMATED TEST HARNESS ---
@@ -7208,6 +7183,53 @@ if (CLI_FORCE_TIKTOK_CLASSIC) {
     process.env.SSAPP_FORCE_TIKTOK_CLASSIC = storedForceTikTokClassic ? '1' : '0';
 }
 let runtimeForceTikTokClassic = CLI_FORCE_TIKTOK_CLASSIC || process.env.SSAPP_FORCE_TIKTOK_CLASSIC === '1';
+
+let resourceUsageWindow = null;
+
+function showResourceUsage() {
+    if (resourceUsageWindow && !resourceUsageWindow.isDestroyed()) {
+        if (resourceUsageWindow.isMinimized()) resourceUsageWindow.restore();
+        resourceUsageWindow.show();
+        resourceUsageWindow.focus();
+        return;
+    }
+
+    const pagePath = path.join(__dirname, 'resources', 'resource-usage.html');
+    const win = new BrowserWindow({
+        width: 690, height: 460, minWidth: 420, minHeight: 240,
+        title: 'Resource Usage', autoHideMenuBar: true,
+        webPreferences: {
+            preload: path.join(__dirname, 'resources', 'resource-usage-preload.js'),
+            nodeIntegration: false, contextIsolation: true, sandbox: true
+        }
+    });
+    resourceUsageWindow = win;
+    win.once('closed', () => { resourceUsageWindow = null; });
+    win.webContents.ipc.handle('resource-usage:snapshot', async event => {
+        if (event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== pathToFileURL(pagePath).href) return [];
+        // Electron reports CPU since the preceding sample. Only sample on request.
+        app.getAppMetrics();
+        await new Promise(resolve => setTimeout(resolve, 750));
+        if (win.isDestroyed()) return [];
+        const namesByPid = new Map();
+        for (const window of BrowserWindow.getAllWindows()) {
+            const pid = window.webContents.getOSProcessId();
+            const title = window === mainWindow ? 'Main window' : window.getTitle();
+            const name = window.args?.platform ? `${window.args.platform} - ${title}` : title;
+            if (!name || !pid) continue;
+            if (!namesByPid.has(pid)) namesByPid.set(pid, new Set());
+            namesByPid.get(pid).add(name);
+        }
+        return app.getAppMetrics().map(metric => ({
+            pid: metric.pid,
+            name: namesByPid.has(metric.pid) ? [...namesByPid.get(metric.pid)].join(', ')
+                : metric.name || (metric.type === 'Browser' ? 'Main process' : metric.type),
+            cpu: metric.cpu.percentCPUUsage,
+            memory: metric.memory?.workingSetSize ?? null
+        }));
+    });
+    win.loadFile(pagePath);
+}
 
 function showCommandLineArguments() {
 
@@ -12043,7 +12065,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
                 for (const wssId of targetWssIds) {
                     if (!Number.isFinite(wssId)) continue;
-                    sendToTikTok({ wssID: wssId, message: text }).catch(() => {});
+                    tikTokEnvironment.sendToTikTok({ wssID: wssId, message: text }).catch(() => {});
                     handled = true;
                 }
                 return handled;
@@ -14007,7 +14029,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 if (view.args && view.args.sourceId === args.sourceId && !isBrowserViewDestroyed(view)) {
                     // Standard fallback needs a real capture window, not the failed connector's virtual tab.
                     if (args.platform === 'tiktok' && !args.wss && view.isTikTokVirtual) {
-                        cleanupConnection(view.wssID);
+                        tikTokEnvironment.cleanupConnection(view.wssID);
                         continue;
                     }
                     log("Window already exists for source: " + args.sourceId);
@@ -15804,7 +15826,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
             if (view.isVirtualSource || view.isTikTokVirtual) {
                 if (view.isTikTokVirtual && view.wssID !== undefined) {
-                    cleanupConnection(view.wssID);
+                    tikTokEnvironment.cleanupConnection(view.wssID);
                 } else {
                     if (typeof view.close === 'function') view.close();
                     delete browserViews[args.vid];
@@ -21050,6 +21072,10 @@ function createMenu() {
             },
             { type: 'separator' },
             {
+                label: 'Resource Usage',
+                click: showResourceUsage
+            },
+            {
                 label: 'Report current issue to developer...',
                 click: async () => {
                     await promptAndSendManualIssueReport();
@@ -21603,13 +21629,13 @@ function updateEulerAutoBudget(apiKey, blockedUntil = 0) {
 
 ipcMain.on('setTikTokEulerAutoActivate', (event, sourceId, enabled) => {
     if (event.sender !== mainWindow?.webContents) return;
-    const manager = websocketConnections[getActiveTikTokWssIdForSource(sourceId)];
+    const manager = websocketConnections[tikTokEnvironment?.getActiveTikTokWssIdForSource(sourceId)];
     if (manager?.supportsEulerLiveWatch()) manager.autoActivate = enabled === true;
 });
 
 ipcMain.on('checkWaitingTikTokOnActivation', (event, sourceId) => {
     if (event.sender !== mainWindow?.webContents) return;
-    websocketConnections[getActiveTikTokWssIdForSource(sourceId)]?.checkOfflineEulerSourceEarly();
+    websocketConnections[tikTokEnvironment?.getActiveTikTokWssIdForSource(sourceId)]?.checkOfflineEulerSourceEarly();
 });
 
 ipcMain.handle("createTikTokConnection", async function (_event, args) {
@@ -21624,7 +21650,8 @@ ipcMain.handle("createTikTokConnection", async function (_event, args) {
         throw fallbackError;
     }
 
-    if (!ConnectionManager) {
+    const environment = loadTikTokEnvironment();
+    if (!environment?.ConnectionManager) {
         console.warn('[TikTok] ConnectionManager unavailable (tiktok-live-connector missing); falling back to classic mode');
         const fallbackError = new Error('SSAPP_TIKTOK_CONNECTOR_MISSING: TikTok WebSocket connector not installed');
         fallbackError.code = 'SSAPP_TIKTOK_CONNECTOR_MISSING';
@@ -21675,7 +21702,7 @@ ipcMain.handle("createTikTokConnection", async function (_event, args) {
         hasServiceUrl: !!(signing && signing.serviceUrl)
     });
 
-    const manager = new ConnectionManager(
+    const manager = new environment.ConnectionManager(
         username,
         wssID,
         sessionId,
@@ -21731,7 +21758,7 @@ ipcMain.handle("createTikTokConnection", async function (_event, args) {
     manager.customSession = args?.customSession || null;
     manager.sourceId = sourceIdFromRenderer || null;
     if (manager.sourceId) {
-        const retiredWssIds = registerActiveTikTokSourceConnection(manager, 'createTikTokConnection');
+        const retiredWssIds = environment.registerActiveTikTokSourceConnection(manager, 'createTikTokConnection');
         if (retiredWssIds && retiredWssIds.length) {
             console.info('[TikTok] Retired stale connection(s) for source before creating replacement:', {
                 sourceId: manager.sourceId,
@@ -21813,7 +21840,7 @@ ipcMain.handle("createTikTokConnection", async function (_event, args) {
     } catch (e) {
         console.error('Error creating TikTok connection:', e);
         try {
-            cleanupConnection(manager.wssID);
+            environment.cleanupConnection(manager.wssID);
         } catch (cleanupError) {
             console.warn('[TikTok] Failed to clean up failed connection:', cleanupError?.message || cleanupError);
         }
@@ -21836,7 +21863,7 @@ ipcMain.handle("createTikTokConnection", async function (_event, args) {
 });
 
 ipcMain.on("disconnectTikTokConnection", function (eventRet, args) {
-    const requestedWssID = args.wssID || getActiveTikTokWssIdForSource(args.sourceId);
+    const requestedWssID = args.wssID || tikTokEnvironment?.getActiveTikTokWssIdForSource(args.sourceId);
     if (!requestedWssID) {
         eventRet.returnValue = false;
         return;
@@ -21857,7 +21884,7 @@ ipcMain.on("disconnectTikTokConnection", function (eventRet, args) {
                 });
             }
         } catch (_) { }
-        cleanupConnection(normalizedWssID);
+        tikTokEnvironment?.cleanupConnection(normalizedWssID);
         eventRet.returnValue = true;
     } catch (e) {
         console.error('Error in disconnectTikTokConnection:', e);
