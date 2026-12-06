@@ -3581,6 +3581,21 @@ input:checked + .slider:before {
    ============================================================ */
 
 /* Modal sizing helpers */
+#video-restream [data-add] { margin-top: 16px; }
+#video-restream form { margin-top: 12px; }
+#video-restream input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+#video-restream .rtmp-input-controls { flex-wrap: wrap; }
+#video-restream .rtmp-input-toggle { display: flex; align-items: center; gap: 6px; }
+#video-restream input[data-rtmp-enable] { width: auto; margin: 0; }
+#video-restream input[data-rtmp-port] { width: 7em; }
+#video-restream [data-rtmp-connection] .field-hint { display: inline; margin-left: 6px; }
+#video-restream .rtmp-input-copy { flex-wrap: wrap; margin-top: 6px; }
+#video-restream .rtmp-input-copy button { margin: 0; }
+#video-restream [hidden] { display: none; }
+#video-restream .restream-destination-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#video-restream [data-flow-stats]:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px 0; margin-bottom: 10px; border-block: 1px solid var(--border-subtle); }
+#video-restream .restream-numbers { font-variant-numeric: tabular-nums; }
+#video-restream .modal-footer { flex-wrap: wrap; }
 .modal-sm { max-width: 380px; }
 .modal-md { max-width: 500px; }
 .modal-lg { max-width: 700px; }

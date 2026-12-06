@@ -9525,12 +9525,21 @@ ipcMain.handle('getSessions', () => {
     };
 });
 
-ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey, showPlayer) => {
+function isSourceListUrl(url) {
+    try { return fileURLToPath(url) === path.join(__dirname, 'index.html'); }
+    catch (_) { return false; }
+}
+
+function requireSourceListFrame(event) {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
         || event.senderFrame !== event.sender.mainFrame
-        || fileURLToPath(event.senderFrame.url) !== path.join(__dirname, 'index.html')) {
+        || !isSourceListUrl(event.senderFrame.url)) {
         throw new Error('Open the source settings in SSApp.');
     }
+}
+
+ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey, showPlayer) => {
+    requireSourceListFrame(event);
     const service = localMediaService;
     service.videoFeeds.sync(sources);
     if (copyKey) {
@@ -9540,6 +9549,50 @@ ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey, showPlayer
         else await clipboard.writeText(`http://${service.host}:${service.state.port}/video-feed/${copyKey}/index.m3u8`);
     }
     return service.isRunning();
+});
+
+ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
+    requireSourceListFrame(event);
+    const service = localMediaService;
+    const direct = key === 'rtmp-input';
+    if (!service || (!direct && !service.videoFeeds.feeds.has(key))) throw new Error('Enable the local video feed for this source first.');
+    if (!service.restream) {
+        const { VideoRestream } = require('./resources/video-restream');
+        service.restream = new VideoRestream(service, event.sender.session.storagePath, () => {
+            const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+            if (wc && !wc.isDestroyed() && isSourceListUrl(wc.getURL())) {
+                wc.send('restream:status', service.restream.status());
+            }
+        });
+        process.once('exit', () => service.restream.stopAll());
+    }
+    const relay = service.restream;
+    switch (action) {
+        case 'enable-rtmp':
+        case 'disable-rtmp':
+        case 'copy-rtmp-server':
+        case 'copy-rtmp-key':
+            if (!direct) throw new Error('Open RTMP Input in the File menu.');
+            if (action === 'enable-rtmp') await relay.enableRtmp(data.port);
+            else if (action === 'disable-rtmp') relay.disableRtmp();
+            else {
+                if (!relay.rtmp?.server?.listening) throw new Error('Enable RTMP input first.');
+                clipboard.writeText(action === 'copy-rtmp-key' ? relay.inputSecret : 'rtmp://127.0.0.1:' + relay.rtmpPort + '/live');
+            }
+            break;
+        case 'status': break;
+        case 'stats': return relay.stats(key);
+        case 'copy-log':
+            await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logEntries].join('\n'));
+            break;
+        case 'add': relay.add(data); break;
+        case 'remove': relay.remove(data.id); break;
+        case 'choose-ffmpeg': await relay.chooseFFmpeg(mainWindow); break;
+        case 'start': relay.start(key, data.id); break;
+        case 'stop': relay.stop(key, data.id); break;
+        default: throw new Error('Unknown restream action.');
+    }
+    return relay.status();
 });
 
 // Only the main source-list page can flush its own session's pending storage.
@@ -10478,6 +10531,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         wc.on('did-finish-load', () => {
             mainWindowReadyForInjectorToasts = true;
             flushInjectorToastQueue();
+            if (localMediaService?.restream && isSourceListUrl(wc.getURL())) {
+                wc.send('restream:status', localMediaService.restream.status());
+            }
         });
         wc.on('will-navigate', () => {
             mainWindowReadyForInjectorToasts = false;
@@ -17398,6 +17454,7 @@ app.on("before-quit", (event) => {
     thermalPrinter.stop();
     shutdownSttWorker();
     if (localMediaService) {
+        localMediaService.restream?.disableRtmp();
         localMediaService.stop().catch(() => { });
     }
     if (controlApiRouter) {
@@ -20491,6 +20548,16 @@ function createMenu() {
                             }
                         }
                     ]
+                },
+                {
+                    label: 'RTMP Input...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.show();
+                            mainWindow.focus();
+                            mainWindow.webContents.send('open-rtmp-input');
+                        }
+                    }
                 },
                 {
                     label: 'Set Up Stream Deck',

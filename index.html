@@ -313,6 +313,7 @@
                     <span data-sourcename></span>
                 </div>
                 <div class="badges" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                    <button data-restream-active class="badge-chip hidden" onclick="openVideoRestream(this)">Restreaming</button>
                     <span data-replyonly-badge class="badge-chip badge-warning" style="display: none;">
                         📨 Reply only
                     </span>
@@ -367,6 +368,7 @@
                     <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
                 </label>
                 <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy stream URL</div>
+                <div class="settings-menu-item hidden" data-restream onclick="openVideoRestream(this)">Restream...</div>
                 <div class="settings-menu-item hidden" data-show-feed-player onclick="copyLocalVideoFeed(this, true)" title="Open YouTube's player if playback needs your attention.">Show feed player</div>
                 <label class="auto-activate-toggle hidden" data-video-chat-only title="Open the chat popout when available. On other pages, block audio and video playback in the source document.">
                     <input type="checkbox" onchange="setSourceVideoMode(this, 'chat')"> Chat only
@@ -889,6 +891,7 @@
     <script type="text/javascript" src="seller-streams.js"></script>
     <script type="text/javascript" src="resources/meshcast-playback.js"></script>
     <script type="text/javascript" src="source-setup.js"></script>
+    <script type="text/javascript" src="resources/video-restream-ui.js"></script>
     <script type="text/javascript" src="discord.js"></script>
     <script type="text/javascript" src="resources/shareplay-ui.js"></script>
     <script type="text/javascript" src="resources/tiktok-troubleshooting.js"></script>
@@ -1482,6 +1485,8 @@
                 const { relativePath, fromBranch, toBranch } = payload;
                 recordFallbackAsset(relativePath, fromBranch, toBranch);
             });
+            ipcRenderer.on('restream:status', (_event, status) => updateVideoRestreamStatus(status));
+            ipcRenderer.on('open-rtmp-input', () => openVideoRestream());
             ipcRendererListenersBound = true;
         }
 
@@ -6371,6 +6376,8 @@
                 feedToggle.classList.toggle('hidden', !supported);
                 feedToggle.firstElementChild.checked = !!source?.localVideoFeedKey;
                 settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                settingsMenu.querySelector('[data-restream]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                updateVideoRestreamBadge(sourceElement, source?.localVideoFeedKey);
                 settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', social?.platform !== 'youtube' || !source.localVideoFeedKey);
                 const chatOnly = settingsMenu.querySelector('[data-video-chat-only]');
                 chatOnly.classList.toggle('hidden', !supportsSourceChatOnly(source, activeMode));

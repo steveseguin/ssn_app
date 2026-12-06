@@ -233,6 +233,7 @@ class LocalMediaService {
 	async stop() {
 		const server = this.server;
 		this.server = null;
+		this.restream?.stopAll(false);
 		this.videoFeeds.stopPlayers();
 		if (!server) return;
 		await new Promise((resolve) => server.close(() => resolve()));

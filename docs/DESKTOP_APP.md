@@ -142,6 +142,14 @@ The local media server:
 
 If port `3001` is already in use, Event Flow's local media features remain unavailable until the conflict is removed or the port is changed through the app interface that requested local media.
 
+## Restream from OBS
+
+1. In SSApp, open **File > RTMP Input** and turn on **Enable RTMP input**. Enable it each time you start SSApp.
+2. In OBS on the same computer, open **Settings > Stream**, select **Custom**, and paste the server URL and stream key from SSApp. Use H.264 video and AAC audio, then start streaming in OBS.
+3. When SSApp shows **Receiving**, choose **Add destination**, enter the destination's publishing details, and click **Start**. If prompted, choose your installed FFmpeg executable.
+
+Each destination receives the same encoded stream. You can stop individual destinations or turn off **Enable RTMP input** to disconnect OBS and stop all outputs using that input.
+
 ## Local voice features
 
 SSApp adds native local voice workers:

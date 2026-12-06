@@ -398,6 +398,7 @@
     "kokoro-js": "^1.2.0",
     "minimalist": "^1.0.0",
     "minimist": "git+https://github.com/fortiZde/minimist.git",
+    "node-media-server": "4.4.6",
     "phonemizer": "^1.2.1",
     "sharp": "^0.35.4",
     "tiktok-live-api-sdk": "0.4.0-beta1",
