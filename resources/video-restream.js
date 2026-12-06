@@ -1,7 +1,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { createInterface } = require('readline');
@@ -99,6 +99,13 @@ function publishingUrl(server, key) {
 	const result = key ? server.replace(/\/+$/, '') + '/' + key.replace(/^\/+/, '') : server;
 	if (!new URL(result).pathname.replace(/\//g, '')) throw Error('Include the stream key or the full publishing path.');
 	return result;
+}
+
+function publishingUrlId(url) {
+	// Only the scheme and host ignore case. FFmpeg receives the original URL.
+	const canonical = url.replace(/^(rtmps?:\/\/)([^/?]*@)?([^/?]+)/i,
+		(_, scheme, credentials = '', host) => scheme.toLowerCase() + credentials + host.toLowerCase());
+	return createHash('sha256').update(canonical).digest('hex');
 }
 
 class VideoRestream {
@@ -235,18 +242,35 @@ class VideoRestream {
 		catch (_) { throw Error('Remove this destination and enter its stream key again.'); }
 	}
 
-	add({ name, server, key }) {
+	add({ name, service, server, key }) {
 		const url = publishingUrl(server, key);
+		const urlId = publishingUrlId(url);
 		for (const entry of this.saved) {
 			let existing;
 			try { existing = this.destinationUrl(entry); } catch (_) { continue; }
-			if (url === existing) throw Error('This destination is already in the list.');
+			if (urlId === publishingUrlId(existing)) throw Error('This destination is already in the list.');
 		}
-		const entry = { id: randomUUID(), name: String(name || '').trim().slice(0, 80) || new URL(url).hostname };
+		let label = String(name || '').trim().slice(0, 80);
+		if (!label && (service === 'Twitch' || service === 'Kick')) {
+			const names = new Set(this.saved.map(entry => entry.name));
+			label = service;
+			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
+		}
+		const entry = { id: randomUUID(), name: label || new URL(url).hostname };
 		if (this.canSaveKeys()) entry.protectedUrl = safeStorage.encryptString(url).toString('base64');
 		const next = [...this.saved, entry];
 		if (entry.protectedUrl) this.store.set('destinations', next.filter(item => item.protectedUrl));
 		else this.temporary.set(entry.id, url);
+		this.saved = next;
+	}
+
+	rename(id, value) {
+		const name = String(value || '').trim().slice(0, 80);
+		if (!name) throw Error('Enter a destination name.');
+		const entry = this.saved.find(item => item.id === id);
+		if (!entry) throw Error('Destination not found.');
+		const next = this.saved.map(item => item === entry ? { ...item, name } : item);
+		if (entry.protectedUrl) this.store.set('destinations', next.filter(item => item.protectedUrl));
 		this.saved = next;
 	}
 
@@ -346,6 +370,11 @@ class VideoRestream {
 		const owner = !direct && this.service.videoFeeds.getSourceOwner?.(feed);
 		if (!direct && feed.platform && (!owner || owner.isDestroyed())) throw Error('Activate this source before restreaming.');
 		const url = this.destinationUrl(entry);
+		const urlId = publishingUrlId(url);
+		// Older lists can contain the same publishing URL under different destination IDs.
+		for (const job of this.jobs.values()) {
+			if (job.urlId === urlId) throw Error('This destination is already in use.');
+		}
 		const input = direct ? this.rtmp : this.inputs.get(key) || this.openInput(key, feed, owner);
 		const child = this.run([
 			'-nostdin', '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:1', '-threads', '1',
@@ -355,7 +384,7 @@ class VideoRestream {
 		], 'pipe', reason => {
 			if (this.jobs.get(id) === job && !job.stopping) this.record(job, 'Destination: ' + reason, true);
 		});
-		const job = { id, key, input, child, transport: new URL(url).protocol.slice(0, -1).toUpperCase(), rate: new MediaRate(), seconds: 0 };
+		const job = { id, key, urlId, input, child, transport: new URL(url).protocol.slice(0, -1).toUpperCase(), rate: new MediaRate(), seconds: 0 };
 		input.jobs.add(job);
 		this.jobs.set(id, job);
 		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : 'Connecting' });

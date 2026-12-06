@@ -98,11 +98,10 @@ async function run() {
 			{ node: 'undefined', bridge: 'undefined' });
 
 		async function startLogin() {
-			await main.locator(`[data-source-id="${sourceId}"]`).waitFor();
-			await main.evaluate(async id => {
-				const entry = document.querySelector(`[data-source-id="${id}"]`);
-				await openTwitchBotAccountSettings(entry.querySelector('[data-twitch-bot-account]'));
-			}, sourceId);
+			const entry = main.locator(`[data-source-id="${sourceId}"]`);
+			const settings = entry.locator('.settings-btn');
+			if (await settings.getAttribute('aria-expanded') !== 'true') await settings.click();
+			await entry.locator('[data-twitch-bot-account]').click();
 			await main.locator('#twitch-bot-account-connect').click();
 			return until(() => app.context().pages().find(page =>
 				page.url().startsWith('https://sso.socialstream.ninja/auth/twitch/start')), 'bot login window');

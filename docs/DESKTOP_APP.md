@@ -148,7 +148,7 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 1. In SSApp, open **File > RTMP Input** and turn on **Enable RTMP input**. If the port is already in use, choose another port and enable the input again.
 2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Use **Copy server URL** and **Copy stream key** in SSApp to fill in the two OBS fields. Set OBS to H.264 video and AAC audio, then start streaming. SSApp shows **Receiving** when the feed is ready.
-3. In SSApp, choose **Add destination** and enter the publishing details for the channel you want to broadcast to. Use that channel's stream key even if you're already signed in for chat.
+3. In SSApp, choose **Add destination** and enter the publishing details for the channel you want to broadcast to. Use that channel's stream key even if you're already signed in for chat. If you use multiple channels on one platform, enter a **Name** for each. Use **Rename** to label a saved destination.
 
    | Destination | What to enter |
    | --- | --- |

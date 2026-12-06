@@ -2085,6 +2085,9 @@ async function readWelcomeFrameFileContent(fileUrl) {
 
 async function loadWelcomeFrameContent(frame, url, options = {}) {
 	if (!frame) return;
+	frame._ssappWelcomeRequest?.abort();
+	const request = new AbortController();
+	frame._ssappWelcomeRequest = request;
 	const langCode = options.language || getWelcomeFrameLanguageCode();
 	const normalizedUrl = addWelcomeFrameLanguageParam(normalizeWelcomeFrameUrl(url), langCode);
 	frame.dataset.welcomeLanguage = langCode;
@@ -2104,6 +2107,7 @@ async function loadWelcomeFrameContent(frame, url, options = {}) {
 		try {
 			const resolvedUrl = new URL(normalizedUrl, window.location ? window.location.href : undefined);
 			let html = await readWelcomeFrameFileContent(normalizedUrl);
+			if (request.signal.aborted) return;
 			html = patchWelcomeFrameHtml(html, { useVideoFallback: true });
 			html = addWelcomeFrameBaseHref(html, resolvedUrl);
 			html = addWelcomeFrameLanguageScript(html, langCode);
@@ -2111,13 +2115,14 @@ async function loadWelcomeFrameContent(frame, url, options = {}) {
 			frame.srcdoc = html;
 			return;
 		} catch (err) {
+			if (request.signal.aborted) return;
 			console.warn('Failed to inline local welcome frame content; falling back to iframe src.', err);
 			resetToSrc(normalizedUrl);
 			return;
 		}
 	}
 	try {
-		const response = await fetch(normalizedUrl, { credentials: 'omit' });
+		const response = await fetch(normalizedUrl, { credentials: 'omit', signal: request.signal });
 		if (!response.ok) {
 			throw new Error(`Unexpected status ${response.status}`);
 		}
@@ -2129,12 +2134,14 @@ async function loadWelcomeFrameContent(frame, url, options = {}) {
 			}
 		})();
 		let html = await response.text();
+		if (request.signal.aborted) return;
 		html = patchWelcomeFrameHtml(html, { useVideoFallback: true });
 		html = addWelcomeFrameBaseHref(html, resolvedUrl);
 		html = addWelcomeFrameLanguageScript(html, langCode);
 		html = addWelcomeFrameScrollbarStyles(html);
 		frame.srcdoc = html;
 	} catch (err) {
+		if (request.signal.aborted) return;
 		console.warn('Failed to fetch welcome frame content; falling back to iframe src.', err);
 		resetToSrc(normalizedUrl);
 	}
@@ -2180,7 +2187,7 @@ function manageWelcomePage() {
 		  welcomeFrame.setAttribute("allowtransparency", "true");
 	  const welcomeURL =
 			sourcemode ?
-			`${sourcemode}/docs/ssapp.html` : devmode ?
+			`${sourcemode.replace(/\/$/, '')}/docs/ssapp.html` : devmode ?
 			`file:///C:/Users/steve/Code/social_stream/docs/ssapp.html` :
 			isBetaMode ?
 			`https://socialstream.ninja/beta/docs/ssapp.html` :
@@ -2199,6 +2206,7 @@ function manageWelcomePage() {
 	  setupWelcomeFrameSizing(welcomeFrame);
 	}
   } else if (welcomeFrame) {
+	welcomeFrame._ssappWelcomeRequest?.abort();
 	welcomeFrame.remove();
   }
 }

@@ -556,8 +556,8 @@ class StateManager {
             }
         }
         
-        this.emit('sourceAdded', { source });
-        this.persist();
+        // Listeners can update the saved display order. Flush both changes together.
+        this.batchPersistence(() => this.emit('sourceAdded', { source }));
         return id;
     }
 
@@ -637,8 +637,7 @@ class StateManager {
         };
         
         this.state.groups.set(id, group);
-        this.emit('groupAdded', { group });
-        this.persist();
+        this.batchPersistence(() => this.emit('groupAdded', { group }));
         return id;
     }
 

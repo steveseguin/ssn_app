@@ -11245,6 +11245,41 @@ class ConnectionManager {
         }
     }
 
+    getEulerReplyRoomId() {
+        if (this.signingProvider !== 'custom' || this.autoMode || !this.usesEulerForConnection() ||
+            !this.connection?.isConnected || this.isStopped) return null;
+        return normalizeTikTokRoomId(this.connection.roomId);
+    }
+
+    async sendEulerSourceReply(roomId, message) {
+        if (!roomId || roomId !== this.getEulerReplyRoomId() || !this.canForwardEvents('euler_source_reply')) {
+            return { success: false, error: 'The originating TikTok LIVE is no longer connected.' };
+        }
+        if (!this.sessionId || !this.ttTargetIdc) {
+            return { success: false, error: 'Sign into TikTok on the Euler Signing source to post replies.' };
+        }
+        if (!this.hasUserProvidedSigningApiKey() || this.signingConfig?.apiKey !== this.userProvidedSigningApiKey) {
+            return { success: false, error: 'TikTok command replies require your own Euler key with chat access.' };
+        }
+        if (typeof message !== 'string' || !message.trim()) return { success: false, error: 'The reply is empty.' };
+
+        // Authenticate this one post without changing the session used for reading chat.
+        const cookies = `sessionid=${this.sessionId}; tt-target-idc=${this.ttTargetIdc}`;
+        let status;
+        try {
+            const result = await this.connection.apiClient.rooms.sendRoomChat(roomId, { content: message }, undefined, cookies);
+            status = result.status;
+            if (status === 200 && result.data?.data?.status_code === 0) return { success: true };
+        } catch (error) {
+            status = error.response?.status;
+        }
+        if (status === 401 || status === 403) {
+            return { success: false, error: 'Check your TikTok sign-in and Euler chat posting permissions.' };
+        }
+        // An interrupted response can follow a successful post. Do not retry it.
+        return { success: false, error: 'Euler did not confirm the TikTok command reply.' };
+    }
+
     async sendChatMessageViaEuler(content) {
         if (this.shouldUseLocalSigner()) {
             return {

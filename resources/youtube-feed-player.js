@@ -52,6 +52,8 @@ module.exports = function installFeed(id) {
 	};
 
 	const tracks = { audio: [], video: [] };
+	const publishPending = { audio: null, video: null };
+	let ended = false;
 	// Keep old segment URLs distinct after a player is opened again.
 	const start = Date.now();
 	const sequence = { audio: start, video: start };
@@ -61,6 +63,7 @@ module.exports = function installFeed(id) {
 		for (const kind of ['audio', 'video']) {
 			if (tracks[kind].length) discontinuities[kind] += 1 + tracks[kind].filter(row => row.discontinuity).length;
 			tracks[kind].length = 0;
+			publishPending[kind] = null;
 		}
 	}
 	document.addEventListener('encrypted', event => {
@@ -73,9 +76,24 @@ module.exports = function installFeed(id) {
 		const video = player?.querySelector('video.html5-main-video');
 		const group = groups.get(video?.currentSrc);
 		const response = player?.getPlayerResponse?.();
-		const live = response?.videoDetails?.isLive || response?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails?.isLiveNow;
+		const broadcast = response?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails;
+		const live = response?.videoDetails?.isLive || broadcast?.isLiveNow;
 		if (!group || video.mediaKeys || protectedGroups.has(group) || player.classList.contains('ad-showing') ||
-			player.getVideoData?.().video_id !== id || !live) return null;
+			player.getVideoData?.().video_id !== id || !live) {
+			if (response?.videoDetails?.videoId === id && broadcast?.isLiveNow === false && broadcast.endTimestamp) {
+				if (group && group === currentGroup && video.mediaKeys) clearTracks();
+				if (!ended) {
+					// No next initialization segment will arrive to publish the final live fragments.
+					for (const kind of ['audio', 'video']) {
+						publishPending[kind]?.(true);
+						publishPending[kind] = null;
+					}
+					ended = true;
+				}
+			}
+			return null;
+		}
+		ended = false;
 		return { player, video, group };
 	}
 	function selectQuality(player) {
@@ -168,6 +186,27 @@ module.exports = function installFeed(id) {
 		if (!kind) return buffer;
 		const append = buffer.appendBuffer;
 		let parts = [], length = 0, offset = 0;
+		function publish(final = false) {
+			if (!parts.length) return;
+			try {
+				const segment = new Uint8Array(length);
+				let pos = 0;
+				for (const part of parts) { segment.set(part, pos); pos += part.length; }
+				const row = parseSegment(segment, kind, mime, offset), rows = tracks[kind], last = rows.at(-1);
+				if (!rows.some(r => r.pts === row.pts)) {
+					row.number = sequence[kind]++;
+					row.discontinuity = !!last && (Math.abs(last.pts + last.duration - row.pts) > 0.08 || row.codec !== last.codec || row.width !== last.width || row.height !== last.height);
+					rows.push(row);
+					// Keep the entire last advertised window available while clients drain the final segment.
+					const maxRows = final ? 11 : 10;
+					const maxMediaBytes = 48 * 1024 * 1024 + (final ? row.media.length : 0);
+					while (rows.length > maxRows || rows.reduce((n, r) => n + r.media.length, 0) > maxMediaBytes) {
+						if (rows.shift().discontinuity) discontinuities[kind]++;
+					}
+				}
+			} catch (_) { reason = 'Waiting for compatible H.264 and AAC fragments.'; }
+			parts = []; length = 0;
+		}
 		buffer.appendBuffer = function (input) {
 			const bytes = ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input);
 			const result = append.call(this, input);
@@ -176,27 +215,14 @@ module.exports = function installFeed(id) {
 				if (active?.group !== group || !selectQuality(active.player)) { parts = []; length = 0; return result; }
 				if (group !== currentGroup) { clearTracks(); currentGroup = group; }
 				if (typeAt(bytes, 4) === 'ftyp') {
-					const previous = parts, total = length, previousOffset = offset;
-					parts = []; length = 0; offset = buffer.timestampOffset;
-					if (previous.length) {
-						const segment = new Uint8Array(total);
-						let pos = 0;
-						for (const part of previous) { segment.set(part, pos); pos += part.length; }
-						try {
-							const row = parseSegment(segment, kind, mime, previousOffset), rows = tracks[kind], last = rows.at(-1);
-							if (!rows.some(r => r.pts === row.pts)) {
-								row.number = sequence[kind]++;
-								row.discontinuity = !!last && (Math.abs(last.pts + last.duration - row.pts) > 0.08 || row.codec !== last.codec || row.width !== last.width || row.height !== last.height);
-								rows.push(row);
-								while (rows.length > 10 || rows.reduce((n, r) => n + r.media.length, 0) > 48 * 1024 * 1024) {
-									if (rows.shift().discontinuity) discontinuities[kind]++;
-								}
-							}
-						} catch (_) { reason = 'Waiting for compatible H.264 and AAC fragments.'; }
-					}
+					publish();
+					offset = buffer.timestampOffset;
 				} else if (!parts.length) return result;
-				if (length + bytes.length <= maxBytes) { parts.push(bytes.slice()); length += bytes.length; }
-				else { parts = []; length = 0; }
+				if (length + bytes.length <= maxBytes) {
+					parts.push(bytes.slice());
+					length += bytes.length;
+					publishPending[kind] = publish;
+				} else { parts = []; length = 0; }
 			} catch (_) { parts = []; length = 0; }
 			return result;
 		};
@@ -205,15 +231,10 @@ module.exports = function installFeed(id) {
 	// Read by the main process only in this dedicated playback window.
 	window.ssappReadVideoFeed = name => {
 		const active = program();
-		if (!active) {
-			const player = document.getElementById('movie_player');
-			const response = player?.getPlayerResponse?.();
-			const broadcast = response?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails;
-			if (response?.videoDetails?.videoId === id && broadcast?.isLiveNow === false && broadcast.endTimestamp) {
-				return { ended: true };
-			}
-		}
-		if (!active || active.group !== currentGroup || !tracks.audio.length || !tracks.video.length) return { pending: reason };
+		if (ended) {
+			// New players still see an offline broadcast. Existing players can drain their rendition playlists.
+			if (name === 'index.m3u8' || !tracks.audio.length || !tracks.video.length) return { ended: true };
+		} else if (!active || active.group !== currentGroup || !tracks.audio.length || !tracks.video.length) return { pending: reason };
 		const video = tracks.video.at(-1), audio = tracks.audio.at(-1);
 		if (name === 'index.m3u8') {
 			const peak = rows => Math.ceil(Math.max(...rows.map(row => row.media.length * 8 / row.duration)));
@@ -228,6 +249,7 @@ module.exports = function installFeed(id) {
 					if (row.discontinuity) list.push('#EXT-X-DISCONTINUITY');
 					list.push('#EXT-X-MAP:URI="' + prefix + row.number + '.mp4"', '#EXTINF:' + row.duration.toFixed(6) + ',', prefix + row.number + '.m4s');
 				}
+				if (ended) list.push('#EXT-X-ENDLIST');
 				return { text: list.join('\n') + '\n' };
 			}
 			for (const row of rows) {

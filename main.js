@@ -9608,6 +9608,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logEntries].join('\n'));
             break;
         case 'add': relay.add(data); break;
+        case 'rename': relay.rename(data.id, data.name); break;
         case 'remove': relay.remove(data.id); break;
         case 'choose-ffmpeg': await relay.chooseFFmpeg(mainWindow); break;
         case 'start': relay.start(key, data.id); break;
@@ -14396,8 +14397,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         // Helper to load the URL after monitor setup (or if it is skipped/failed)
         const loadURL = () => {
           if (view.isDestroyed()) return;
+          const mediaMode = args.platform === 'tiktok' ? (args.activeConnectionMode || args.connectionMode) : args.connectionMode;
           if (args.blockPageMedia === true && args.sourceId && !args.wss &&
-              args.connectionMode === 'classic' && /^https?:\/\//i.test(args.url)) {
+              mediaMode === 'classic' && /^https?:\/\//i.test(args.url)) {
             require('./resources/source-video-feed').blockSourceMedia(view.webContents, new URL(args.url).origin);
           }
           log(`Loading regular window URL: ${args.url}`);
@@ -16166,6 +16168,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             if (url) {
                 const viewArgs = view.args || {};
                 const ownerSender = getYouTubeOwnerSender(view);
+                const eulerRoom = view.isTikTokVirtual && websocketConnections[view.wssID]?.getEulerReplyRoomId();
                 tabs.push({
                     id: parseInt(key),
                     url: url,
@@ -16173,6 +16176,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     accountRole: normalizeSourceAccountRole(viewArgs.accountRole),
                     sourceId: viewArgs.sourceId || view.sourceId || null,
                     customSession: viewArgs.customSession || null,
+                    ...(eulerRoom ? { tiktokEulerReplyRoom: eulerRoom } : {}),
                     ...(ownerSender ? { youtubeOwnerSender: { revision: ownerSender.revision, videoId: ownerSender.videoId } } : {})
                 });
             }
@@ -22275,6 +22279,16 @@ ipcMain.handle("tiktokGenerateSigningParameters", async (_event, args = {}) => {
             error: error && error.message ? error.message : 'Failed to generate signing parameters.'
         };
     }
+});
+
+ipcMain.handle("tiktok-euler-source-reply", async (event, { tabId, roomId, message } = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || !trustedVoicePage(event, ['background'], true)) {
+        return { success: false, error: 'TikTok command replies require the SSApp chat controller.' };
+    }
+    const view = getActiveBrowserView(tabId);
+    const manager = view?.isTikTokVirtual && websocketConnections[view.wssID];
+    if (!manager) return { success: false, error: 'The TikTok source is no longer active.' };
+    return manager.sendEulerSourceReply(roomId, message);
 });
 
 // Handler for sending TikTok chat messages

@@ -229,6 +229,12 @@
                 </span>
                 <div id="fallback-indicator" class="hidden fallback-indicator"></div>
                 <p class="sources-label" data-i18n="sources.added">Added Sources</p>
+                <form id="source-finder" role="search" hidden>
+                    <input type="search" class="modal-input" placeholder="Find a source" aria-label="Find a source"
+                        data-i18n="sources.find" data-i18n-aria-label="sources.find" autocomplete="off" aria-controls="source-find-results">
+                    <div id="source-find-results"></div>
+                    <span role="status" data-i18n="sources.noMatches" hidden>No matching sources</span>
+                </form>
             </div>
 
             <div id="link-overlay-page" style="min-width:400px;right:0;position:absolute;top:56px;bottom:0;width:35%">
@@ -361,79 +367,88 @@
         </div>
 
         <button title="Additional settings for this source" data-i18n-title="settings.title" data-i18n-aria-label="settings.title" class="settings-btn button">⚙️</button>
-        <div class="settings-menu">
-            <div class="settings-menu-section">
-                <div class="settings-menu-header" data-i18n="settings.header">Additional Controls</div>
-                <label class="auto-activate-toggle hidden" data-local-video-feed title="Make this stream available to media players on this computer while SSApp is open.">
-                    <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
-                </label>
-                <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy stream URL</div>
-                <div class="settings-menu-item hidden" data-restream onclick="openVideoRestream(this)">Restream...</div>
-                <div class="settings-menu-item hidden" data-show-feed-player onclick="copyLocalVideoFeed(this, true)" title="Open YouTube's player if playback needs your attention.">Show feed player</div>
-                <label class="auto-activate-toggle hidden" data-video-chat-only title="Open the chat popout when available. On other pages, block audio and video playback in the source document.">
-                    <input type="checkbox" onchange="setSourceVideoMode(this, 'chat')"> Chat only
-                </label>
-                <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check TikTok directly when another source connects. Signing limits still apply.">
-                    <input type="checkbox" onchange="stateManager.updateSource(this.closest('[data-source-id]').dataset.sourceId, { checkOnOtherSource: this.checked })"> Check when another source connects
-                </label>
-                <div class="settings-menu-item hidden" onclick="chooseEbaySourceStream(this)" data-ebay-choose-stream>
-                    Choose another eBay Live stream
-                </div>
-                <div class="settings-menu-item hidden" data-patreon-alerts onclick="openPatreonAlerts(this)">Set up Patreon alerts</div>
-                <div class="settings-menu-item" onclick="clearThis(this)" data-clearcache data-i18n="settings.clear">
-                    🧹 Clear cache & storage
-                </div>
-                <div class="settings-menu-item" onclick="toggleReplyOnly(this)" data-reply-only>
-                    🤖 Bot reply-only (no capture)
-                </div>
-                <div class="settings-menu-item" onclick="cycleAccountRole(this)" data-account-role>
-                    Account role: Normal
-                </div>
-                <div class="settings-menu-item" onclick="toggleTikTokAutoFallback(this)" data-tiktok-fallback>
-                    🔁 TikTok auto-fallback enabled
-                </div>
-                <div class="settings-menu-item hidden" onclick="toggleTikTokSigningTools(this)"
-                    data-tiktok-signing-tools>
-                    🛠️ Show TikTok signing tools
-                </div>
-                <div class="settings-menu-item youtube-type-toggle hidden" onclick="toggleYouTubeType(this)">
-                    🔄 Switch to <span class="toggle-type-text">YouTube</span>
-                </div>
-                <div class="settings-menu-item hidden" data-youtube-dark-mode onclick="toggleYouTubeDarkMode(this)"
-                    title="Use dark mode in the YouTube chat link and the next time the source opens.">
-                    Dark mode: Off
-                </div>
-                <div class="settings-menu-item" onclick="openUserAgentSettings(this)">
-                    🌐 <span data-i18n="useragent.title">User Agent Settings</span>
-                </div>
-                <div class="settings-menu-item" onclick="openSessionSettings(this)">
-                    🔐 <span data-i18n="session.title">Browser Session Settings</span>
-                </div>
-                <div class="settings-menu-item hidden" onclick="signinViaChrome(this)" data-signin-chrome>
-                    🌐 Sign in via Chrome (experimental)
-                </div>
+        <div class="settings-menu"></div>
+    </div>
+
+    <div id="sourceSettingsMenuContents" hidden>
+        <div class="settings-menu-section">
+            <div class="settings-menu-header" data-i18n="settings.header">Additional Controls</div>
+            <label class="auto-activate-toggle hidden" data-local-video-feed title="Make this stream available to media players on this computer while SSApp is open.">
+                <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
+            </label>
+            <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy stream URL</div>
+            <div class="settings-menu-item hidden" data-restream onclick="openVideoRestream(this)">Restream...</div>
+            <div class="settings-menu-item hidden" data-show-feed-player onclick="copyLocalVideoFeed(this, true)" title="Open YouTube's player if playback needs your attention.">Show feed player</div>
+            <label class="auto-activate-toggle hidden" data-video-chat-only title="Open the chat popout when available. On other pages, block audio and video playback in the source document.">
+                <input type="checkbox" onchange="setSourceVideoMode(this, 'chat')"> Chat only
+            </label>
+            <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check TikTok directly when another source connects. Signing limits still apply.">
+                <input type="checkbox" onchange="stateManager.updateSource(this.closest('[data-source-id]').dataset.sourceId, { checkOnOtherSource: this.checked })"> Check when another source connects
+            </label>
+            <div class="settings-menu-item hidden" onclick="chooseEbaySourceStream(this)" data-ebay-choose-stream>
+                Choose another eBay Live stream
             </div>
-            <div class="settings-menu-section hidden" data-twitch-websocket-sending>
-                <div class="settings-menu-header">Twitch WebSocket sending</div>
-                <div class="settings-menu-item" onclick="openTwitchBotAccountSettings(this)"
-                    data-twitch-bot-account>
-                    Automatic reply account: Main account
-                </div>
-                <div class="settings-menu-item danger hidden" onclick="disconnectTwitchBotAccountFromSource(this)"
-                    data-twitch-bot-disconnect>
-                    Disconnect automatic reply account
-                </div>
-                <div class="settings-menu-note error hidden" data-twitch-bot-status></div>
-                <div class="settings-menu-note">Uses this same source; it does not add another source.</div>
+            <div class="settings-menu-item hidden" data-patreon-alerts onclick="openPatreonAlerts(this)">Set up Patreon alerts</div>
+            <div class="settings-menu-item" onclick="clearThis(this)" data-clearcache data-i18n="settings.clear">
+                🧹 Clear cache & storage
             </div>
-            <div class="settings-menu-section">
-                <div class="settings-menu-header" data-i18n="settings.management">Source Management</div>
-                <div class="settings-menu-item" data-move="up" onclick="moveSourceUp(this)" data-i18n="settings.moveUp">⬆️ Move up</div>
-                <div class="settings-menu-item" data-move="down" onclick="moveSourceDown(this)" data-i18n="settings.moveDown">⬇️ Move down</div>
-                <div class="settings-menu-item" data-move="position" onclick="openMoveToPosition(this)" data-i18n="settings.moveToPosition">Move to position…</div>
-                <div class="settings-menu-item danger" onclick="deleteThis(this)" data-i18n="settings.remove">
-                    🗑️ Remove source
-                </div>
+            <div class="settings-menu-item" onclick="toggleReplyOnly(this)" data-reply-only>
+                🤖 Bot reply-only (no capture)
+            </div>
+            <div class="settings-menu-item" onclick="cycleAccountRole(this)" data-account-role>
+                Account role: Normal
+            </div>
+            <div class="settings-menu-item" onclick="toggleTikTokAutoFallback(this)" data-tiktok-fallback>
+                🔁 TikTok auto-fallback enabled
+            </div>
+            <div class="settings-menu-item hidden" onclick="toggleTikTokSigningTools(this)"
+                data-tiktok-signing-tools>
+                🛠️ Show TikTok signing tools
+            </div>
+            <div class="settings-menu-item youtube-type-toggle hidden" onclick="toggleYouTubeType(this)">
+                🔄 Switch to <span class="toggle-type-text">YouTube</span>
+            </div>
+            <div class="settings-menu-item hidden" data-youtube-dark-mode onclick="toggleYouTubeDarkMode(this)"
+                title="Use dark mode in the YouTube chat link and the next time the source opens.">
+                Dark mode: Off
+            </div>
+            <div class="settings-menu-item" onclick="openUserAgentSettings(this)">
+                🌐 <span data-i18n="useragent.title">User Agent Settings</span>
+            </div>
+            <div class="settings-menu-item" onclick="openSessionSettings(this)">
+                🔐 <span data-i18n="session.title">Browser Session Settings</span>
+            </div>
+            <div class="settings-menu-item hidden" onclick="signinViaChrome(this)" data-signin-chrome>
+                🌐 Sign in via Chrome (experimental)
+            </div>
+        </div>
+        <div class="settings-menu-section hidden" data-twitch-websocket-sending>
+            <div class="settings-menu-header">Twitch WebSocket sending</div>
+            <div class="settings-menu-item" onclick="openTwitchBotAccountSettings(this)"
+                data-twitch-bot-account>
+                Automatic reply account: Main account
+            </div>
+            <div class="settings-menu-item danger hidden" onclick="disconnectTwitchBotAccountFromSource(this)"
+                data-twitch-bot-disconnect>
+                Disconnect automatic reply account
+            </div>
+            <div class="settings-menu-note error hidden" data-twitch-bot-status></div>
+            <div class="settings-menu-note">Uses this same source; it does not add another source.</div>
+        </div>
+        <div class="settings-menu-section connection-modes">
+            <div class="settings-menu-header" data-i18n="header.connectionmodes">Connection Modes</div>
+            <div class="settings-menu-item" data-action="classic-mode" data-mode="classic" onclick="setClassicMode(this)"><span data-i18n="source.mode.standard">📄 Standard</span></div>
+            <div class="settings-menu-item" data-wss="true" data-mode="websocket" onclick="setSourceConnectionMode(this.closest('.entry'), 'websocket', this)"><span data-i18n="source.mode.websocket">🌐 WebSocket</span></div>
+            <div class="settings-menu-item hidden" data-tiktokwss="true" data-mode="tiktok-websocket" onclick="setSourceConnectionMode(this.closest('.entry'), 'tiktok-websocket', this)"><span data-i18n="source.mode.websocket">🌐 WebSocket</span></div>
+            <div class="settings-menu-item hidden" data-tiktoklegacy="true" data-mode="tiktok-legacy" onclick="setSourceConnectionMode(this.closest('.entry'), 'tiktok-legacy', this)"><span data-i18n="source.mode.legacy">🕰️ Compatibility (WebSocket)</span></div>
+        </div>
+        <div class="settings-menu-section">
+            <div class="settings-menu-header" data-i18n="settings.management">Source Management</div>
+            <div class="settings-menu-item" data-move="up" onclick="moveSourceUp(this)" data-i18n="settings.moveUp">⬆️ Move up</div>
+            <div class="settings-menu-item" data-move="down" onclick="moveSourceDown(this)" data-i18n="settings.moveDown">⬇️ Move down</div>
+            <div class="settings-menu-item" data-move="position" onclick="openMoveToPosition(this)" data-i18n="settings.moveToPosition">Move to position…</div>
+            <div class="settings-menu-item danger" onclick="deleteThis(this)" data-i18n="settings.remove">
+                🗑️ Remove source
             </div>
         </div>
     </div>
@@ -2210,7 +2225,6 @@
 
             // Update data-target attribute
             element.dataset.target = source.target;
-            element.querySelector('[data-ebay-choose-stream]')?.classList.toggle('hidden', source.target !== 'ebay' || !!source.groupId);
 
             element.querySelector("[data-sourceicon]").src = getSourceIconUrl(source.target);
             element.querySelector("[data-sourceicon]").title = source.target || "unknown";
@@ -2251,9 +2265,6 @@
                 }
 
             } catch (_) { }
-
-            const patreonAlerts = element.querySelector('[data-patreon-alerts]');
-            if (patreonAlerts) patreonAlerts.classList.toggle('hidden', source.target !== 'patreon');
 
             // Hide sign-in button when in websocket mode
             const effectiveMode = getEffectiveConnectionMode(source);
@@ -2513,19 +2524,6 @@
             }
             updateSourceUIAfterModeChange(element, source.connectionMode, (source.status === 'active' || hasYouTubeStandardWindow));
 
-            // Show/hide YouTube type toggle based on source type and status
-            const youtubeTypeToggle = element.querySelector('.youtube-type-toggle');
-            if (youtubeTypeToggle) {
-                if ((source.target === 'youtube' || source.target === 'youtubeshorts') && source.status !== 'active') {
-                    youtubeTypeToggle.classList.remove('hidden');
-                    const toggleText = youtubeTypeToggle.querySelector('.toggle-type-text');
-                    if (toggleText) {
-                        toggleText.textContent = source.target === 'youtube' ? 'YouTube Shorts' : 'YouTube';
-                    }
-                } else {
-                    youtubeTypeToggle.classList.add('hidden');
-                }
-            }
             if (source.discordNative && typeof window.applyDiscordNativeSourceUI === 'function') {
                 window.applyDiscordNativeSourceUI(element, source);
             }
@@ -2621,6 +2619,14 @@
 
 
         // --- Element Creation Functions ---
+        function removeSourceRow(element) {
+            if (!element) return;
+            for (const status of element.querySelectorAll('.ws-status')) {
+                clearTimeout(status._autoHideTimer);
+            }
+            element.remove();
+        }
+
         function createSourceElement(sourceId) {
             const source = stateManager.getSource(sourceId);
             if (!source) {
@@ -2635,6 +2641,9 @@
 
             ele.classList.remove("hidden");
 
+            if (source.discordNative || source.shareplayNative) {
+                populateSourceSettingsMenu(ele.querySelector('.settings-menu'), source);
+            }
             updateSourceUI(ele, source);
             setupSourceControls(ele);
             if (source.discordNative && typeof window.setupDiscordSourceControls === 'function') {
@@ -4820,9 +4829,7 @@
 
                             // Remove the source element from DOM if it exists
                             const sourceElement = document.querySelector(`[data-source-id="${source.id}"]`);
-                            if (sourceElement) {
-                                sourceElement.remove();
-                            }
+                            removeSourceRow(sourceElement);
 
                             // Remove from state
                             cancelSourceNavigationRecovery(source.id);
@@ -4960,11 +4967,6 @@
                         try { updateMoveMenuItemsForGroup(groupHeaderElement); } catch (e) { /* noop */ }
                     }
                 };
-                document.addEventListener('click', (e) => {
-                    if (settingsMenu.classList.contains('active') && !settingsMenu.contains(e.target) && !settingsBtn.contains(e.target)) {
-                        setSettingsMenuOpen(settingsBtn, settingsMenu, false);
-                    }
-                });
             }
         }
 
@@ -6368,36 +6370,8 @@
             const wsModePanelButton = controlPanel?.querySelector('.mode-option[data-mode="websocket"]');
 
             const settingsMenu = sourceElement.querySelector('.settings-menu');
-            const darkModeItem = settingsMenu?.querySelector('[data-youtube-dark-mode]');
-            const feedToggle = settingsMenu?.querySelector('[data-local-video-feed]');
-            if (feedToggle) {
-                const social = activeMode === 'classic' && source && getSocialVideoSource(source);
-                const supported = social || (source?.target === 'meshcast' && activeMode === 'classic');
-                feedToggle.classList.toggle('hidden', !supported);
-                feedToggle.firstElementChild.checked = !!source?.localVideoFeedKey;
-                settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
-                settingsMenu.querySelector('[data-restream]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
-                updateVideoRestreamBadge(sourceElement, source?.localVideoFeedKey);
-                settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', social?.platform !== 'youtube' || !source.localVideoFeedKey);
-                const chatOnly = settingsMenu.querySelector('[data-video-chat-only]');
-                chatOnly.classList.toggle('hidden', !supportsSourceChatOnly(source, activeMode));
-                chatOnly.firstElementChild.checked = !!source?.videoChatOnly;
-            }
-            if (target === 'meshcast') {
-                settingsMenu?.querySelector('[data-reply-only]')?.classList.add('hidden');
-                settingsMenu?.querySelector('[data-account-role]')?.classList.add('hidden');
-            }
-            const peerCheck = settingsMenu?.querySelector('[data-peer-check]');
-            if (peerCheck) {
-                peerCheck.classList.toggle('hidden', !usesTikTokEulerAutoWatch(source));
-                peerCheck.firstElementChild.checked = source?.checkOnOtherSource === true;
-            }
-            if (darkModeItem) {
-                darkModeItem.classList.toggle('hidden', !isYouTubeTarget(target) || (activeMode && activeMode !== 'classic'));
-                darkModeItem.classList.toggle('active', source?.youtubeDarkMode === true);
-                darkModeItem.textContent = source?.youtubeDarkMode === true ? 'Dark mode: On' : 'Dark mode: Off';
-                darkModeItem.setAttribute('aria-pressed', String(source?.youtubeDarkMode === true));
-            }
+            updateVideoRestreamBadge(sourceElement, source?.localVideoFeedKey);
+            updateSourceSettingsMenu(settingsMenu, source, activeMode);
             const classicMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-action="classic-mode"]');
             const wssMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-wss="true"]');
             const tiktokWssMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-tiktokwss="true"]');
@@ -6561,50 +6535,6 @@
                 }
             }
             updateExternalBrowserSigninButton(sourceElement, source, signinMode);
-
-            const fallbackMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-tiktok-fallback]');
-            if (fallbackMenuItem) {
-                if (source && target === 'tiktok') {
-                    const fallbackEnabled = !source.disableTikTokAutoFallback;
-                    fallbackMenuItem.classList.remove('hidden');
-                    fallbackMenuItem.classList.toggle('active', fallbackEnabled);
-                    fallbackMenuItem.textContent = fallbackEnabled
-                        ? '✅ TikTok auto-fallback enabled'
-                        : '🚫 TikTok auto-fallback disabled';
-                } else {
-                    fallbackMenuItem.classList.add('hidden');
-                }
-            }
-
-	            const signingToolsMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-tiktok-signing-tools]');
-	            if (signingToolsMenuItem) {
-	                if (source && target === 'tiktok') {
-	                    const providerRequiresTools = source.tiktokSigningProvider === 'custom'
-	                        || source.tiktokSigningProvider === 'local'
-	                        || source.tiktokSigningProvider === 'euler-ws';
-	                    const showTools = providerRequiresTools || !!source.showTikTokSigningTools;
-	                    signingToolsMenuItem.classList.remove('hidden');
-	                    signingToolsMenuItem.classList.toggle('active', showTools);
-		                    if (providerRequiresTools) {
-		                        const providerLabel = source.tiktokSigningProvider === 'custom'
-		                            ? 'Euler Signing'
-		                            : (source.tiktokSigningProvider === 'euler-ws'
-		                                ? 'Euler Proxy'
-		                                : 'Local Signer');
-		                        signingToolsMenuItem.textContent = `🧪 TikTok signing tools required (${providerLabel})`;
-		                        signingToolsMenuItem.dataset.disabled = 'true';
-		                        signingToolsMenuItem.title = 'Switch provider to Auto if you want to hide these tools.';
-		                    } else {
-	                        signingToolsMenuItem.textContent = showTools
-	                            ? '🙈 Hide TikTok signing tools'
-	                            : '🛠️ Show TikTok signing tools';
-                        delete signingToolsMenuItem.dataset.disabled;
-                        signingToolsMenuItem.title = '';
-                    }
-                } else {
-                    signingToolsMenuItem.classList.add('hidden');
-                }
-            }
 
             if (target === 'tiktok') {
                 applyTikTokClassicPreferenceToEntry(sourceElement, preferTikTokClassic || cliForcesTikTokClassic);
@@ -7059,7 +6989,7 @@
                             <strong>WebSocket keeps failing?</strong> → Try a different signing provider, or switch to Compatibility.<br>
                             <strong>Getting blocked/throttled?</strong> → Close other TikTok tabs/apps. Wait a few minutes and retry.<br>
                             <strong>Still missing chat?</strong> → Try a <strong>TikFinity OBS Dock</strong> URL in <strong>Add other source</strong> and keep TikFinity open.<br>
-                            <strong>Need replies but nothing works?</strong> → Standard (with sign-in) or Local Signer are your options.
+                            <strong>Need replies?</strong> → Use Standard or Local Signer with TikTok sign-in. For Event Flow command replies, Euler Signing also works with a TikTok login and an Euler key with chat access.
                         </div>
                     </div>
 
@@ -7156,12 +7086,14 @@
             }
         }
 
-        function closeOtherSettingsMenus(exceptMenu = null) {
+        function closeOtherSettingsMenus(target = null) {
             document.querySelectorAll('.settings-menu.active').forEach(menu => {
-                if (menu === exceptMenu) return;
-                setSettingsMenuOpen(menu._ssappSettingsTrigger, menu, false);
+                const trigger = menu._ssappSettingsTrigger;
+                if (menu.contains(target) || trigger?.contains(target)) return;
+                setSettingsMenuOpen(trigger, menu, false);
             });
         }
+        document.addEventListener('click', event => closeOtherSettingsMenus(event.target));
 
         function enhanceSettingsMenu(settingsBtn, settingsMenu, label) {
             if (!settingsBtn || !settingsMenu) return;
@@ -7192,6 +7124,110 @@
             });
         }
 
+        function populateSourceSettingsMenu(menu, source) {
+            const contents = document.getElementById('sourceSettingsMenuContents');
+            for (const section of contents.children) menu.appendChild(section.cloneNode(true));
+            const target = source.target;
+            const mode = source.connectionMode || 'classic';
+            for (const item of menu.querySelectorAll('.connection-modes .settings-menu-item')) {
+                item.dataset.selected = String(item.dataset.mode === mode);
+            }
+            menu.querySelector('[data-action="classic-mode"]').classList.toggle('hidden', target === 'tiktok');
+            menu.querySelector('[data-wss]').classList.toggle('hidden', target === 'tiktok' ||
+                !(target && (target.startsWith('youtube') || platformSupportsWebSocket(target))));
+        }
+
+        function updateTikTokAutoFallbackMenuItem(settingsMenu, source) {
+            const item = settingsMenu.querySelector('[data-tiktok-fallback]');
+            if (!item) return;
+            item.classList.toggle('hidden', source?.target !== 'tiktok');
+            if (source?.target !== 'tiktok') return;
+            const enabled = !source.disableTikTokAutoFallback;
+            item.classList.toggle('active', enabled);
+            item.textContent = enabled ? '✅ TikTok auto-fallback enabled' : '🚫 TikTok auto-fallback disabled';
+        }
+
+        function updateSourceSettingsMenu(settingsMenu, source, activeMode) {
+            if (!settingsMenu?.firstElementChild || !source) return;
+            const target = source.target;
+            settingsMenu.querySelector('[data-ebay-choose-stream]')?.classList.toggle('hidden', source.target !== 'ebay' || !!source.groupId);
+            const patreonAlerts = settingsMenu.querySelector('[data-patreon-alerts]');
+            if (patreonAlerts) patreonAlerts.classList.toggle('hidden', source.target !== 'patreon');
+            // Show/hide YouTube type toggle based on source type and status
+            const youtubeTypeToggle = settingsMenu.querySelector('.youtube-type-toggle');
+            if (youtubeTypeToggle) {
+                if ((source.target === 'youtube' || source.target === 'youtubeshorts') && source.status !== 'active') {
+                    youtubeTypeToggle.classList.remove('hidden');
+                    const toggleText = youtubeTypeToggle.querySelector('.toggle-type-text');
+                    if (toggleText) {
+                        toggleText.textContent = source.target === 'youtube' ? 'YouTube Shorts' : 'YouTube';
+                    }
+                } else {
+                    youtubeTypeToggle.classList.add('hidden');
+                }
+            }
+            const darkModeItem = settingsMenu.querySelector('[data-youtube-dark-mode]');
+            const feedToggle = settingsMenu.querySelector('[data-local-video-feed]');
+            if (feedToggle) {
+                const social = activeMode === 'classic' && getSocialVideoSource(source);
+                const supported = social || (source.target === 'meshcast' && activeMode === 'classic');
+                feedToggle.classList.toggle('hidden', !supported);
+                feedToggle.firstElementChild.checked = !!source.localVideoFeedKey;
+                settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                settingsMenu.querySelector('[data-restream]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', social?.platform !== 'youtube' || !source.localVideoFeedKey);
+                const chatOnly = settingsMenu.querySelector('[data-video-chat-only]');
+                chatOnly.classList.toggle('hidden', !supportsSourceChatOnly(source, activeMode));
+                chatOnly.firstElementChild.checked = !!source.videoChatOnly;
+            }
+            if (target === 'meshcast') {
+                settingsMenu.querySelector('[data-reply-only]')?.classList.add('hidden');
+                settingsMenu.querySelector('[data-account-role]')?.classList.add('hidden');
+            }
+            const peerCheck = settingsMenu.querySelector('[data-peer-check]');
+            if (peerCheck) {
+                peerCheck.classList.toggle('hidden', !usesTikTokEulerAutoWatch(source));
+                peerCheck.firstElementChild.checked = source.checkOnOtherSource === true;
+            }
+            if (darkModeItem) {
+                darkModeItem.classList.toggle('hidden', !isYouTubeTarget(target) || (activeMode && activeMode !== 'classic'));
+                darkModeItem.classList.toggle('active', source.youtubeDarkMode === true);
+                darkModeItem.textContent = source.youtubeDarkMode === true ? 'Dark mode: On' : 'Dark mode: Off';
+                darkModeItem.setAttribute('aria-pressed', String(source.youtubeDarkMode === true));
+            }
+            updateTikTokAutoFallbackMenuItem(settingsMenu, source);
+
+            const signingToolsMenuItem = settingsMenu.querySelector('.settings-menu-item[data-tiktok-signing-tools]');
+            if (signingToolsMenuItem) {
+                if (target === 'tiktok') {
+                    const providerRequiresTools = source.tiktokSigningProvider === 'custom'
+                        || source.tiktokSigningProvider === 'local'
+                        || source.tiktokSigningProvider === 'euler-ws';
+                    const showTools = providerRequiresTools || !!source.showTikTokSigningTools;
+                    signingToolsMenuItem.classList.remove('hidden');
+                    signingToolsMenuItem.classList.toggle('active', showTools);
+                    if (providerRequiresTools) {
+                        const providerLabel = source.tiktokSigningProvider === 'custom'
+                            ? 'Euler Signing'
+                            : (source.tiktokSigningProvider === 'euler-ws'
+                                ? 'Euler Proxy'
+                                : 'Local Signer');
+                        signingToolsMenuItem.textContent = `🧪 TikTok signing tools required (${providerLabel})`;
+                        signingToolsMenuItem.dataset.disabled = 'true';
+                        signingToolsMenuItem.title = 'Switch provider to Auto if you want to hide these tools.';
+                    } else {
+                        signingToolsMenuItem.textContent = showTools
+                            ? '🙈 Hide TikTok signing tools'
+                            : '🛠️ Show TikTok signing tools';
+                        delete signingToolsMenuItem.dataset.disabled;
+                        signingToolsMenuItem.title = '';
+                    }
+                } else {
+                    signingToolsMenuItem.classList.add('hidden');
+                }
+            }
+        }
+
         function setupSourceControls(sourceElement) {
             if (!sourceElement) return;
             const sourceId = sourceElement.dataset.sourceId;
@@ -7205,59 +7241,8 @@
             if (!settingsBtn || !settingsMenu) return;
 
             const target = source ? source.target : sourceElement.dataset.target;
-            const username = source ? source.username : sourceElement.dataset.username;
             const controlPanel = sourceElement.querySelector('.control-panel');
 
-
-            let connectionModesSection = settingsMenu?.querySelector('.connection-modes');
-            if (!connectionModesSection && settingsMenu) {
-                connectionModesSection = document.createElement('div');
-                connectionModesSection.className = 'settings-menu-section connection-modes';
-
-                const connectionHeader = document.createElement('div');
-                connectionHeader.className = 'settings-menu-header';
-                connectionHeader.textContent = translate('header.connectionmodes');
-                connectionModesSection.appendChild(connectionHeader);
-
-                const createConnectionItem = (label, dataset, handler) => {
-                    const item = document.createElement('div');
-                    item.className = 'settings-menu-item';
-                    Object.entries(dataset || {}).forEach(([key, value]) => {
-                        item.dataset[key] = value;
-                    });
-                    const labelSpan = document.createElement('span');
-                    labelSpan.textContent = label;
-                    item.appendChild(labelSpan);
-                    if (handler) {
-                        item.setAttribute('onclick', handler);
-                    }
-                    return item;
-                };
-
-                const classicItem = createConnectionItem(translate('source.mode.standard'), { action: 'classic-mode' }, 'setClassicMode(this)');
-                const genericWsItem = createConnectionItem(translate('source.mode.websocket'), { wss: 'true' }, "setSourceConnectionMode(this.closest('.entry'), 'websocket', this)");
-                const tiktokWsItem = createConnectionItem(translate('source.mode.websocket'), { tiktokwss: 'true' }, "setSourceConnectionMode(this.closest('.entry'), 'tiktok-websocket', this)");
-                const tiktokLegacyItem = createConnectionItem(translate('source.mode.legacy'), { tiktoklegacy: 'true' }, "setSourceConnectionMode(this.closest('.entry'), 'tiktok-legacy', this)");
-                tiktokWsItem.classList.add('hidden');
-                tiktokLegacyItem.classList.add('hidden');
-
-                connectionModesSection.appendChild(classicItem);
-                connectionModesSection.appendChild(genericWsItem);
-                connectionModesSection.appendChild(tiktokWsItem);
-                connectionModesSection.appendChild(tiktokLegacyItem);
-
-                const sourceManagementSection = settingsMenu.querySelector('.settings-menu-section:nth-last-child(1)');
-                if (sourceManagementSection) {
-                    settingsMenu.insertBefore(connectionModesSection, sourceManagementSection);
-                } else {
-                    settingsMenu.appendChild(connectionModesSection);
-                }
-            }
-
-            const classicMenuItem = settingsMenu.querySelector('.settings-menu-item[data-action="classic-mode"]');
-            const wssMenuItem = settingsMenu.querySelector('.settings-menu-item[data-wss="true"]');
-            const tiktokWssMenuItem = settingsMenu.querySelector('.settings-menu-item[data-tiktokwss="true"]');
-            const tiktokLegacyMenuItem = settingsMenu.querySelector('.settings-menu-item[data-tiktoklegacy="true"]');
 
             let isYouTube = target && target.startsWith('youtube');
             let isTikTok = target === 'tiktok';
@@ -7275,10 +7260,6 @@
             }
 
             if (isTikTok) {
-                classicMenuItem?.classList.add('hidden');
-                wssMenuItem?.classList.add('hidden');
-                tiktokWssMenuItem?.classList.add('hidden');
-                tiktokLegacyMenuItem?.classList.add('hidden');
 
                 // Add TikTok-specific mode selector
                 let modeSelector = controlPanel?.querySelector('.mode-selector');
@@ -7320,11 +7301,7 @@
                     }
                 }
             } else {
-                classicMenuItem?.classList.remove('hidden');
-                tiktokWssMenuItem?.classList.add('hidden');
-                tiktokLegacyMenuItem?.classList.add('hidden');
                 if (isYouTube || genericWsSupported) {
-                    wssMenuItem?.classList.remove('hidden');
                     let modeSelector = controlPanel?.querySelector('.mode-selector');
                     if (!modeSelector && controlPanel) {
                         modeSelector = document.createElement('div');
@@ -7360,9 +7337,6 @@
                             enhanceButtonLikeControl(opt, { pressed: opt.classList.contains('active') });
                         });
                     }
-                } else {
-                    wssMenuItem?.classList.add('hidden');
-                    // Don't remove the mode selector if it exists
                 }
             }
 
@@ -7381,20 +7355,6 @@
                 }
             }
 
-            const fallbackMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-tiktok-fallback]');
-            if (fallbackMenuItem) {
-                if (source && target === 'tiktok') {
-                    const fallbackDisabled = !!source.disableTikTokAutoFallback;
-                    fallbackMenuItem.classList.remove('hidden');
-                    fallbackMenuItem.classList.toggle('active', !fallbackDisabled);
-                    fallbackMenuItem.textContent = fallbackDisabled
-                        ? '🚫 TikTok auto-fallback disabled'
-                        : '✅ TikTok auto-fallback enabled';
-                } else {
-                    fallbackMenuItem.classList.add('hidden');
-                }
-            }
-
             const sourceSettingsLabel = target
                 ? `Additional settings for ${externalBrowserSigninLabels[target] || target}`
                 : 'Additional source settings';
@@ -7404,6 +7364,18 @@
                 e.stopPropagation();
                 closeOtherSettingsMenus(settingsMenu);
                 const shouldOpen = !settingsMenu.classList.contains('active');
+                if (shouldOpen && !settingsMenu.firstElementChild) {
+                    const current = stateManager.getSource(sourceId);
+                    if (!current) return;
+                    populateSourceSettingsMenu(settingsMenu, current);
+                    const mode = getEffectiveConnectionMode(current);
+                    updateSourceSettingsMenu(settingsMenu, current, mode);
+                    updateExternalBrowserSigninButton(sourceElement, current, mode);
+                    if (current.target === 'tiktok') {
+                        updateTikTokClassicMenuItems(sourceElement, preferTikTokClassic || cliForcesTikTokClassic, getTikTokClassicLockMessage());
+                    }
+                    enhanceSettingsMenu(settingsBtn, settingsMenu);
+                }
                 setSettingsMenuOpen(settingsBtn, settingsMenu, shouldOpen, { focusFirst: shouldOpen });
                 if (shouldOpen) {
                     try { updateMoveMenuItemsForSource(sourceElement); } catch (e) { /* noop */ }
@@ -7417,6 +7389,7 @@
                         const s = sourceId ? stateManager.getSource(sourceId) : null;
                         const roItem = settingsMenu.querySelector('.settings-menu-item[data-reply-only]');
                         const roleItem = settingsMenu.querySelector('.settings-menu-item[data-account-role]');
+                        updateTikTokAutoFallbackMenuItem(settingsMenu, s);
                         if (roItem && s) {
                             roItem.classList.toggle('active', !!s.replyOnly);
                             roItem.textContent = (s.replyOnly ? '✅ ' : '🤖 ') + 'Bot reply-only (no capture)';
@@ -7425,22 +7398,6 @@
                             const role = normalizeAccountRole(s.accountRole);
                             roleItem.classList.toggle('active', role !== 'normal');
                             roleItem.textContent = `Account role: ${getAccountRoleLabel(role)}`;
-                        }
-                    } catch (_) { }
-                    try {
-                        const s = sourceId ? stateManager.getSource(sourceId) : null;
-                        const fallbackItem = settingsMenu.querySelector('.settings-menu-item[data-tiktok-fallback]');
-                        if (fallbackItem) {
-                            if (s && s.target === 'tiktok') {
-                                const fallbackDisabled = !!s.disableTikTokAutoFallback;
-                                fallbackItem.classList.remove('hidden');
-                                fallbackItem.classList.toggle('active', !fallbackDisabled);
-                                fallbackItem.textContent = fallbackDisabled
-                                    ? '🚫 TikTok auto-fallback disabled'
-                                    : '✅ TikTok auto-fallback enabled';
-                            } else {
-                                fallbackItem.classList.add('hidden');
-                            }
                         }
                     } catch (_) { }
                 }
@@ -7453,10 +7410,7 @@
                 settingsMenu.querySelectorAll('.connection-modes .settings-menu-item').forEach(item => {
                     if (item.classList.contains('hidden')) return;
 
-                    const itemMode = item.dataset.action === 'classic-mode' ? 'classic' :
-                        item.dataset.wss === 'true' ? 'websocket' :
-                            item.dataset.tiktokwss === 'true' ? 'tiktok-websocket' :
-                                item.dataset.tiktoklegacy === 'true' ? 'tiktok-legacy' : null;
+                    const itemMode = item.dataset.mode;
 
                     const isSelected = itemMode === currentMode;
                     item.dataset.selected = isSelected.toString();
@@ -7517,12 +7471,6 @@
                     }
                 });
             };
-            document.addEventListener('click', (e) => {
-                if (!settingsMenu.classList.contains('active')) return;
-                if (!settingsMenu.contains(e.target) && !settingsBtn.contains(e.target)) {
-                    setSettingsMenuOpen(settingsBtn, settingsMenu, false);
-                }
-            });
 
             if (source) {
                 updateSourceUIAfterModeChange(sourceElement, source.connectionMode, (source.status === 'active'));
@@ -8060,6 +8008,106 @@
         }
 
 
+        function setupSourceFinder() {
+            const form = document.getElementById('source-finder');
+            const input = form.querySelector('input');
+            const results = document.getElementById('source-find-results');
+            const empty = form.querySelector('[role="status"]');
+            const hasEnoughSources = () => stateManager.state.sources.size > 5;
+
+            function clear() {
+                input.value = '';
+                results.replaceChildren();
+                empty.hidden = true;
+            }
+
+            function refresh() {
+                const available = hasEnoughSources();
+                if (!available && form.contains(document.activeElement)) {
+                    const next = document.querySelector('#sources [data-source-id] .settings-btn, #sources .group-actions .settings-btn')
+                        || document.querySelector('#streams-page [data-source-type]');
+                    next?.focus();
+                }
+                form.hidden = !available;
+                if (!available || !input.value.trim()) return clear();
+
+                const words = input.value.trim().toLowerCase().split(/\s+/);
+                const focusedId = document.activeElement.dataset.findId;
+                const matches = document.createDocumentFragment();
+                let restoreFocus;
+                for (const row of document.querySelectorAll('#sources .entry[data-source-id]')) {
+                    const source = stateManager.getSource(row.dataset.sourceId);
+                    if (!source) continue;
+                    const group = source.groupId && stateManager.getGroup(source.groupId);
+                    const name = [source.username, source.videoId].filter(Boolean).join(' ') || source.url;
+                    const label = [name, group?.channelTitle || group?.username, getSourcePlatformLabel(source.target)]
+                        .filter(Boolean).join(' · ');
+                    const searchable = label.toLowerCase();
+                    if (!words.every(word => searchable.includes(word))) continue;
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.dataset.findId = source.id;
+                    button.textContent = label;
+                    matches.appendChild(button);
+                    if (source.id === focusedId) restoreFocus = button;
+                }
+                if (focusedId) input.focus({ preventScroll: true });
+                results.replaceChildren(matches);
+                empty.hidden = !!results.firstElementChild;
+                restoreFocus?.focus({ preventScroll: true });
+            }
+
+            function jump(button) {
+                const row = button && document.getElementById('source-' + button.dataset.findId);
+                if (!row) return;
+                row.querySelector('.settings-btn').focus({ preventScroll: true });
+                row.scrollIntoView({ block: 'nearest' });
+            }
+
+            input.addEventListener('input', refresh);
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                jump(results.firstElementChild);
+            });
+            results.addEventListener('click', event => jump(event.target.closest('button')));
+            form.addEventListener('keydown', event => {
+                if (event.isComposing || event.keyCode === 229) return;
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    input.focus();
+                    clear();
+                } else if (event.key === 'ArrowDown' || (event.key === 'ArrowUp' && results.contains(event.target))) {
+                    const next = event.target === input ? results.firstElementChild : event.key === 'ArrowDown'
+                        ? event.target.nextElementSibling : event.target.previousElementSibling || input;
+                    if (next) {
+                        event.preventDefault();
+                        next.focus();
+                    }
+                }
+            });
+            form.addEventListener('focusout', event => {
+                if (!form.contains(event.relatedTarget)) clear();
+            });
+
+            let pending = false;
+            function scheduleRefresh() {
+                if (pending || (!input.value && form.hidden === !hasEnoughSources())) return;
+                pending = true;
+                queueMicrotask(() => {
+                    pending = false;
+                    refresh();
+                });
+            }
+            for (const event of ['sourceAdded', 'sourceRemoved', 'sourceMoved', 'stateImported']) stateManager.on(event, scheduleRefresh);
+            stateManager.on('sourceUpdated', ({ updates }) => {
+                if (input.value && ['username', 'videoId', 'url', 'target', 'groupId'].some(key => key in updates)) scheduleRefresh();
+            });
+            stateManager.on('groupUpdated', ({ updates }) => {
+                if (input.value && ('username' in updates || 'channelTitle' in updates || 'streams' in updates)) scheduleRefresh();
+            });
+            refresh();
+        }
+
         // ----- Reordering Helpers -----
         function openMoveToPosition(menuItem) {
             const entry = menuItem.closest('.entry');
@@ -8190,50 +8238,48 @@
             return null;
         }
 
-        function elementForTopLevelKey(key) {
-            if (!key || typeof key !== 'string') return null;
-            if (key.startsWith('g:')) {
-                const gid = key.slice(2);
-                return document.querySelector(`[data-group-id="${gid}"]`);
-            }
-            if (key.startsWith('s:')) {
-                const sid = key.slice(2);
-                // Only return standalone source if it's a direct child of #sources
-                const el = document.querySelector(`[data-source-id="${sid}"]`);
-                if (el && el.parentElement && el.parentElement.id === 'sources') return el;
-                return null;
-            }
-            return null;
+        function topLevelRowsByKey() {
+            const container = topLevelContainer();
+            const rows = new Map();
+            container?.querySelectorAll(':scope > .entry:not(#sourceTemplate):not(#groupTemplate)').forEach(row => {
+                const key = keyForTopLevelElement(row);
+                if (key && !rows.has(key)) rows.set(key, row);
+            });
+            return rows;
         }
 
         function buildTopLevelKeysFromDom() {
-            const container = topLevelContainer();
-            const keys = [];
-            if (!container) return keys;
-            const children = container.querySelectorAll(':scope > .entry:not(#sourceTemplate):not(#groupTemplate)');
-            children.forEach(el => {
-                const key = keyForTopLevelElement(el);
-                if (key) keys.push(key);
-            });
-            return keys;
+            return Array.from(topLevelRowsByKey().keys());
+        }
+
+        function placeSourceRows(container, rows) {
+            let next = null;
+            const placed = new Set();
+            for (let i = rows.length - 1; i >= 0; i--) {
+                const row = rows[i];
+                // Older saved lists can repeat an ID. The last occurrence determines its position.
+                if (!row || placed.has(row)) continue;
+                placed.add(row);
+                if (row.parentElement !== container || row.nextElementSibling !== next) {
+                    if (container.moveBefore && row.isConnected) container.moveBefore(row, next);
+                    else container.insertBefore(row, next);
+                }
+                next = row;
+            }
         }
 
         function reorderTopLevelDomAccordingToRootOrder() {
             const container = topLevelContainer();
             if (!container) return;
-            let order = getRootOrder();
-            const presentKeys = buildTopLevelKeysFromDom();
-            // Filter to only present keys
-            order = order.filter(k => presentKeys.includes(k));
-            // Append any missing present keys (new items) at the end
-            presentKeys.forEach(k => { if (!order.includes(k)) order.push(k); });
-            // Re-append children in specified order
-            order.forEach(k => {
-                const el = elementForTopLevelKey(k);
-                if (el) container.appendChild(el);
-            });
-            // Persist normalized order
-            setRootOrder(order);
+            const rows = topLevelRowsByKey();
+            const saved = getRootOrder();
+            const order = saved.filter(key => rows.has(key));
+            const listed = new Set(order);
+            for (const key of rows.keys()) {
+                if (!listed.has(key)) order.push(key);
+            }
+            placeSourceRows(container, order.map(key => rows.get(key)));
+            if (saved.length !== order.length || saved.some((key, i) => key !== order[i])) setRootOrder(order);
         }
 
         function applyRootOrder() {
@@ -8245,10 +8291,8 @@
             if (!group) return;
             const container = document.querySelector(`[data-group-id="${groupId}"] .stream-group`);
             if (!container) return;
-            (group.streams || []).forEach(sourceId => {
-                const el = document.querySelector(`[data-source-id="${sourceId}"]`);
-                if (el) container.appendChild(el);
-            });
+            const rows = (group.streams || []).map(sourceId => document.getElementById(`source-${sourceId}`));
+            placeSourceRows(container, rows);
         }
 
         function updateMoveMenuItemsForSource(sourceElement) {
@@ -11262,6 +11306,8 @@
 
             const backgroundState = Array.from(document.body.children)
                 .filter(element => element !== modal && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE')
+                // New source and group rows can be cloned while the dialog is open.
+                .filter(element => !element.matches('#sourceTemplate, #groupTemplate'))
                 .map(element => ({
                     element,
                     inert: !!element.inert,
@@ -11463,7 +11509,7 @@
                         ${credentialsDescription}
                     </p>
                     <p style="margin: 0 0 12px 0; font-size: 13px; color: #cbd5f5;">
-                        ${translate('tiktok.apiNotice')}
+                        ${translate(providerValue === 'custom' ? 'tiktok.eulerReplyNotice' : 'tiktok.apiNotice')}
                     </p>
                     <div style="background: rgba(245, 158, 11, 0.12); border-left: 3px solid #f59e0b; padding: 10px 12px; border-radius: 6px; margin: 10px 0 12px 0; font-size: 12px; color: #ffedd5;">
                         ${translate('tiktok.experimental')}
@@ -11478,6 +11524,10 @@
                         <button onclick="saveTikTokSigningConfig('${sourceId}')" class="button" style="background: #2563eb;">
                             ${translate('setup.save')}
                         </button>
+                        ${providerValue === 'custom' ? `
+                            <button onclick="tiktokSignIn('${sourceId}', { forceRefresh: ${hasSavedSession} })" class="button">
+                                ${translate(hasSavedSession && hasSavedIdc ? 'tiktok.session.saved' : 'tiktok.signin')}
+                            </button>` : ''}
                         ${(existingSigningApiKey || existingSigningServiceUrl) ? `
                             <button onclick="clearTikTokSigningConfig('${sourceId}')" class="button" style="background: #475569;">
                                 ${translate('setup.clear')}
@@ -12894,7 +12944,7 @@
             });
 
             const sourcesContainer = document.getElementById("sources");
-            sourcesContainer.querySelectorAll(".entry:not(#sourceTemplate):not(#groupTemplate)").forEach(el => el.remove());
+            sourcesContainer.querySelectorAll(".entry:not(#sourceTemplate):not(#groupTemplate)").forEach(removeSourceRow);
 
             const groups = stateManager.getGroups();
             groups.forEach(group => {
@@ -13192,11 +13242,7 @@
             const presetSelect = entry.querySelector('.tiktok-connection-select');
             const wsOption = entry.querySelector('.mode-option[data-mode="tiktok-websocket"]');
             const legacyOption = entry.querySelector('.mode-option[data-mode="tiktok-legacy"]');
-            const wsMenuItem = entry.querySelector('.settings-menu-item[data-tiktokwss="true"]');
-            const legacyMenuItem = entry.querySelector('.settings-menu-item[data-tiktoklegacy="true"]');
-            const lockMessage = cliForcesTikTokClassic
-                ? 'TikTok API connectors are disabled by launch flag.'
-                : 'Disable the global TikTok Classic preference to use API connectors.';
+            const lockMessage = getTikTokClassicLockMessage();
 
             if (presetSelect) {
                 const lockedPresets = new Set(['auto', 'local', 'polling', 'euler-ws', 'custom']);
@@ -13238,6 +13284,18 @@
                     ? lockMessage
                     : 'Signed WebSocket compatibility mode.';
             }
+            updateTikTokClassicMenuItems(entry, forcedValue, lockMessage);
+        }
+
+        function getTikTokClassicLockMessage() {
+            return cliForcesTikTokClassic
+                ? 'TikTok API connectors are disabled by launch flag.'
+                : 'Disable the global TikTok Classic preference to use API connectors.';
+        }
+
+        function updateTikTokClassicMenuItems(entry, forcedValue, lockMessage) {
+            const wsMenuItem = entry.querySelector('.settings-menu-item[data-tiktokwss="true"]');
+            const legacyMenuItem = entry.querySelector('.settings-menu-item[data-tiktoklegacy="true"]');
             if (wsMenuItem) {
                 setSettingsMenuItemDisabled(wsMenuItem, forcedValue);
                 wsMenuItem.style.opacity = forcedValue ? '0.6' : '';
@@ -13508,6 +13566,7 @@
 
                 const ACTIVE_STATUSES = new Set(['active', 'activating', 'connecting']);
                 let lastKey = null;
+                let sourcesReplaced = false;
 
                 function computeActiveSnapshot() {
                     try {
@@ -13525,6 +13584,7 @@
                 }
 
                 function notify(reason) {
+                    sourcesReplaced = false;
                     const snapshot = computeActiveSnapshot();
                     const key = `${snapshot.active}|${snapshot.activeCount}`;
                     if (key === lastKey) return;
@@ -13542,9 +13602,13 @@
                 notify('startup');
 
                 stateManager.on('sourceAdded', () => notify('sourceAdded'));
-                stateManager.on('sourceUpdated', () => notify('sourceUpdated'));
+                stateManager.on('sourceUpdated', ({ updates }) => {
+                    if (sourcesReplaced || 'status' in updates) notify('sourceUpdated');
+                });
                 stateManager.on('sourceRemoved', () => notify('sourceRemoved'));
                 stateManager.on('allSourcesCleared', () => notify('allSourcesCleared'));
+                // Imports replace the source map. Recheck on the next source event as before.
+                stateManager.on('stateImported', () => { sourcesReplaced = true; });
             })();
 
             // Listen for source updates to keep UI in sync
@@ -13815,7 +13879,7 @@
                 pendingSourceActivations.delete(sourceId);
                 cancelSourceNavigationRecovery(sourceId);
                 const element = document.querySelector(`[data-source-id="${sourceId}"]`);
-                element?.remove();
+                removeSourceRow(element);
                 const tikTokWssId = getTikTokWssId(source);
                 if (tikTokWssId) {
                     pendingTikTokStatusQueue.delete(tikTokWssId);
@@ -13945,7 +14009,7 @@
 
             stateManager.on('groupRemoved', ({ groupId, group }) => {
                 const element = document.querySelector(`[data-group-id="${groupId}"]`);
-                element?.remove();
+                removeSourceRow(element);
                 // Stop any YouTube group auto-check timers
                 try { stopYouTubeGroupAutoCheck(groupId); } catch (e) { /* noop */ }
                 cancelPublicYouTubeEndCheck(groupId);
@@ -13997,6 +14061,7 @@
                 Toast.error("Initialization Error", "App could not start correctly. Please check console or try restarting.");
                 try { manageWelcomePage(); } catch (e) { console.warn('Failed to render welcome page after init failure', e); }
             }
+            setupSourceFinder();
 
             if (!window.streamSelector) {
                 window.streamSelector = new YouTubeStreamSelector();
@@ -14115,7 +14180,7 @@
 
                 // Linux's hidden-capture workaround removes frame limiting, so keep this idle control static.
                 if (typeof process !== 'undefined' && process.platform === 'linux') {
-                    handle.style.animation = 'none';
+                    handle.classList.add('overlay-handle-static');
                 }
 
                 const compactLayout = window.matchMedia('(max-width: 900px)');
@@ -16403,6 +16468,7 @@
         // Translation system
         const translations = {
             'pl': {
+                "tiktok.eulerReplyNotice": "Aby wysyłać odpowiedzi z Event Flow ze swojego konta TikTok, zapisz klucz Euler z dostępem do czatu i zaloguj się. Podczas wysyłania odpowiedzi dane Twojej sesji TikTok są przekazywane do Euler.",
                 "btn.disconnect": "⏹️ Rozłącz",
                 "tiktok.connect.auto": "Połącz z TikTokiem automatycznie",
                 "tiktok.connect.legacy": "Połącz z TikTokiem w trybie zgodności",
@@ -16538,6 +16604,8 @@
                 "connection.error": "Błąd połączenia",
                 "connection.failed": "Nie udało się połączyć",
                 "sources.added": "Dodane źródła",
+                "sources.find": "Znajdź źródło",
+                "sources.noMatches": "Brak pasujących źródeł",
                 "beta.desktop": "Aplikacja desktopowa",
                 "beta.stable": "Rdzeń · Stabilny",
                 "beta.beta": "Rdzeń · Beta",
@@ -16660,6 +16728,7 @@
                 "source.manualTip": "W razie potrzeby zaloguj się w witrynie, a następnie włącz źródło i sprawdź, czy widać czat.",
             },
             'id': {
+                "tiktok.eulerReplyNotice": "Untuk mengirim balasan Event Flow dari akun TikTok Anda, simpan kunci Euler dengan akses chat lalu masuk. Saat Anda mengirim balasan, sesi TikTok Anda dikirim ke Euler.",
                 "btn.disconnect": "⏹️ Putuskan koneksi",
                 "tiktok.connect.auto": "Hubungkan ke TikTok secara otomatis",
                 "tiktok.connect.legacy": "Hubungkan ke TikTok dalam mode kompatibilitas",
@@ -16795,6 +16864,8 @@
                 "connection.error": "Kesalahan koneksi",
                 "connection.failed": "Gagal terhubung",
                 "sources.added": "Sumber yang ditambahkan",
+                "sources.find": "Cari sumber",
+                "sources.noMatches": "Tidak ada sumber yang cocok",
                 "beta.desktop": "Aplikasi desktop",
                 "beta.stable": "Inti bawaan · Stabil",
                 "beta.beta": "Inti bawaan · Beta",
@@ -16917,6 +16988,7 @@
                 "source.manualTip": "Masuk ke situs jika perlu, lalu aktifkan sumber dan pastikan chat terlihat.",
             },
             'vi': {
+                "tiktok.eulerReplyNotice": "Để gửi phản hồi từ Event Flow bằng tài khoản TikTok của bạn, hãy lưu khóa Euler có quyền truy cập trò chuyện rồi đăng nhập. Khi bạn gửi phản hồi, phiên đăng nhập TikTok của bạn sẽ được gửi đến Euler.",
                 "btn.disconnect": "⏹️ Ngắt kết nối",
                 "tiktok.connect.auto": "Kết nối TikTok tự động",
                 "tiktok.connect.legacy": "Kết nối TikTok ở chế độ tương thích",
@@ -17052,6 +17124,8 @@
                 "connection.error": "Lỗi kết nối",
                 "connection.failed": "Không kết nối được",
                 "sources.added": "Nguồn đã thêm",
+                "sources.find": "Tìm nguồn",
+                "sources.noMatches": "Không có nguồn phù hợp",
                 "beta.desktop": "Ứng dụng máy tính",
                 "beta.stable": "Lõi tích hợp · Ổn định",
                 "beta.beta": "Lõi tích hợp · Beta",
@@ -17174,6 +17248,7 @@
                 "source.manualTip": "Đăng nhập vào trang web nếu cần, sau đó bật nguồn và kiểm tra xem phần trò chuyện có hiển thị không.",
             },
             'et': {
+                "tiktok.eulerReplyNotice": "Et saata Event Flow vastuseid oma TikToki kontolt, salvesta vestlusele juurdepääsuga Euleri võti ja logi sisse. Vastuse saatmisel edastatakse sinu TikToki seanss Eulerile.",
                 'btn.disconnect': '⏹️ Katkesta ühendus',
                 'tiktok.connect.auto': 'Ühenda TikTokiga automaatselt',
                 'tiktok.connect.legacy': 'Ühenda TikTokiga ühilduvusrežiimis',
@@ -17309,6 +17384,8 @@
                 'connection.error': 'Ühenduse tõrge',
                 'connection.failed': 'Ühendamine ebaõnnestus',
                 'sources.added': 'Lisatud allikad',
+                'sources.find': 'Otsi allikat',
+                'sources.noMatches': 'Sobivaid allikaid ei leitud',
                 'beta.desktop': 'Töölauarakenduse mootor',
                 'beta.stable': 'Sisseehitatud tuum · Stabiilne',
                 'beta.beta': 'Sisseehitatud tuum · Beeta',
@@ -17431,6 +17508,19 @@
                 'source.manualTip': 'Logi vajaduse korral saidile sisse, seejärel aktiveeri allikas ja kontrolli, et vestlus oleks nähtav.'
             },
             'ar': {
+                "settings.moveToPosition": "نقل إلى موضع…",
+                "reorder.position": "الموضع",
+                "reorder.top": "البداية",
+                "reorder.bottom": "النهاية",
+                "reorder.move": "نقل",
+                "reorder.listHint": "الموضع الحالي: {position} من {count}. يشغل كل مصدر وكل مجموعة في القائمة الرئيسية موضعًا واحدًا.",
+                "reorder.groupHint": "الموضع داخل هذه المجموعة: {position} من {count}.",
+                "reorder.invalid": "أدخل عددًا صحيحًا من 1 إلى {count}.",
+                "reorder.unavailable": "لم يعد هذا العنصر في القائمة. أغلق مربع الحوار وحاول مرة أخرى.",
+                "signin.browserChromeHelp": "ميزة تجريبية. جرّب هذا الخيار إذا رفض الموقع تسجيل الدخول من نافذة SSApp.",
+                "tiktok.eulerReplyNotice": "لإرسال ردود Event Flow من حسابك على TikTok، احفظ مفتاح Euler الذي يتيح الوصول إلى الدردشة وسجّل الدخول. عند إرسال رد، تُرسل بيانات جلسة TikTok الخاصة بك إلى Euler.",
+                "sources.find": "البحث عن مصدر",
+                "sources.noMatches": "لا توجد مصادر مطابقة",
                 "btn.disconnect": "⏹️ قطع الاتصال",
                 "tiktok.connect.auto": "اتصال TikTok تلقائي",
                 "tiktok.connect.legacy": "اتصال TikTok المتوافق",
@@ -17455,6 +17545,19 @@
                 "session.default": "افتراضي",
             },
             'th': {
+                "settings.moveToPosition": "ย้ายไปยังตำแหน่ง…",
+                "reorder.position": "ตำแหน่ง",
+                "reorder.top": "บนสุด",
+                "reorder.bottom": "ล่างสุด",
+                "reorder.move": "ย้าย",
+                "reorder.listHint": "ตำแหน่งปัจจุบัน: {position} จาก {count} แต่ละแหล่งที่มาและแต่ละกลุ่มในรายการหลักใช้หนึ่งตำแหน่ง",
+                "reorder.groupHint": "ตำแหน่งในกลุ่มนี้: {position} จาก {count}",
+                "reorder.invalid": "ป้อนจำนวนเต็มตั้งแต่ 1 ถึง {count}",
+                "reorder.unavailable": "รายการนี้ไม่อยู่ในรายการแล้ว ปิดกล่องโต้ตอบแล้วลองอีกครั้ง",
+                "signin.browserChromeHelp": "ฟีเจอร์ทดลอง ลองใช้ตัวเลือกนี้หากเว็บไซต์ไม่อนุญาตให้เข้าสู่ระบบผ่านหน้าต่าง SSApp",
+                "tiktok.eulerReplyNotice": "หากต้องการส่งคำตอบจาก Event Flow ในนามบัญชี TikTok ของคุณ ให้บันทึกคีย์ Euler ที่มีสิทธิ์เข้าถึงแชตแล้วเข้าสู่ระบบ เมื่อส่งคำตอบ ระบบจะส่งข้อมูลเซสชัน TikTok ของคุณไปยัง Euler",
+                "sources.find": "ค้นหาแหล่งที่มา",
+                "sources.noMatches": "ไม่พบแหล่งที่มาที่ตรงกัน",
                 "btn.disconnect": "⏹️ ตัดการเชื่อมต่อ",
                 "tiktok.connect.auto": "เชื่อมต่อ TikTok อัตโนมัติ",
                 "tiktok.connect.legacy": "เชื่อมต่อ TikTok โหมดเข้ากันได้",
@@ -17479,6 +17582,8 @@
                 "session.default": "ค่าเริ่มต้น",
             },
             'en': {
+                "sources.find": "Find a source",
+                "sources.noMatches": "No matching sources",
                 "btn.disconnect": "⏹️ Disconnect",
                 "tiktok.connect.auto": "Connect TikTok Auto",
                 "tiktok.connect.legacy": "Connect TikTok Compatibility",
@@ -17605,6 +17710,19 @@
             },
 
             'pt-BR': {
+                "settings.moveToPosition": "Mover para a posição…",
+                "reorder.position": "Posição",
+                "reorder.top": "Início",
+                "reorder.bottom": "Fim",
+                "reorder.move": "Mover",
+                "reorder.listHint": "Posição atual: {position} de {count}. Cada fonte ou grupo na lista principal ocupa uma posição.",
+                "reorder.groupHint": "Posição neste grupo: {position} de {count}.",
+                "reorder.invalid": "Digite um número inteiro de 1 a {count}.",
+                "reorder.unavailable": "Este item não está mais na lista. Feche esta janela e tente novamente.",
+                "signin.browserChromeHelp": "Experimental. Tente esta opção se o site recusar o login pela janela do SSApp.",
+                "tiktok.eulerReplyNotice": "Para enviar respostas do Event Flow pela sua conta do TikTok, salve uma chave Euler com acesso ao chat e faça login. Ao enviar uma resposta, os dados da sua sessão do TikTok são enviados ao Euler.",
+                "sources.find": "Localizar uma fonte",
+                "sources.noMatches": "Nenhuma fonte encontrada",
                 "btn.disconnect": "⏹️ Desconectar",
                 "tiktok.connect.auto": "Conectar TikTok Auto",
                 "tiktok.connect.legacy": "Conectar TikTok Compatibilidade",
@@ -17712,6 +17830,19 @@
             },
 
             'es': {
+                "settings.moveToPosition": "Mover a la posición…",
+                "reorder.position": "Posición",
+                "reorder.top": "Principio",
+                "reorder.bottom": "Final",
+                "reorder.move": "Mover",
+                "reorder.listHint": "Posición actual: {position} de {count}. Cada fuente o grupo de la lista principal ocupa una posición.",
+                "reorder.groupHint": "Posición en este grupo: {position} de {count}.",
+                "reorder.invalid": "Introduce un número entero entre 1 y {count}.",
+                "reorder.unavailable": "Este elemento ya no está en la lista. Cierra este cuadro de diálogo y vuelve a intentarlo.",
+                "signin.browserChromeHelp": "Experimental. Prueba esta opción si el sitio rechaza el inicio de sesión desde la ventana de SSApp.",
+                "tiktok.eulerReplyNotice": "Para publicar respuestas de Event Flow desde tu cuenta de TikTok, guarda una clave de Euler con acceso al chat e inicia sesión. Al enviar una respuesta, se envían los datos de tu sesión de TikTok a Euler.",
+                "sources.find": "Buscar una fuente",
+                "sources.noMatches": "No se encontraron fuentes",
                 "btn.disconnect": "⏹️ Desconectar",
                 "tiktok.connect.auto": "Conectar TikTok Auto",
                 "tiktok.connect.legacy": "Conectar TikTok Compatibilidad",
@@ -17819,6 +17950,19 @@
             },
 
             'cs': {
+                "settings.moveToPosition": "Přesunout na pozici…",
+                "reorder.position": "Pozice",
+                "reorder.top": "Začátek",
+                "reorder.bottom": "Konec",
+                "reorder.move": "Přesunout",
+                "reorder.listHint": "Aktuální pozice: {position} z {count}. Každý zdroj i každá skupina v hlavním seznamu zabírá jednu pozici.",
+                "reorder.groupHint": "Pozice v této skupině: {position} z {count}.",
+                "reorder.invalid": "Zadejte celé číslo od 1 do {count}.",
+                "reorder.unavailable": "Tato položka už v seznamu není. Zavřete dialog a zkuste to znovu.",
+                "signin.browserChromeHelp": "Experimentální možnost. Vyzkoušejte ji, pokud web odmítá přihlášení přes okno SSApp.",
+                "tiktok.eulerReplyNotice": "Chcete-li odesílat odpovědi z Event Flow ze svého účtu TikTok, uložte klíč Euler s přístupem k chatu a přihlaste se. Při odeslání odpovědi se údaje o vaší relaci TikTok předají službě Euler.",
+                "sources.find": "Najít zdroj",
+                "sources.noMatches": "Žádné odpovídající zdroje",
                 "btn.disconnect": "⏹️ Odpojit",
                 "tiktok.connect.auto": "Připojit TikTok Auto",
                 "tiktok.connect.legacy": "Připojit TikTok Kompatibilita",
@@ -17919,6 +18063,19 @@
             },
 
             'fr': {
+                "settings.moveToPosition": "Déplacer à la position…",
+                "reorder.position": "Position",
+                "reorder.top": "Début",
+                "reorder.bottom": "Fin",
+                "reorder.move": "Déplacer",
+                "reorder.listHint": "Position actuelle : {position} sur {count}. Chaque source ou groupe de la liste principale occupe une position.",
+                "reorder.groupHint": "Position dans ce groupe : {position} sur {count}.",
+                "reorder.invalid": "Saisissez un nombre entier entre 1 et {count}.",
+                "reorder.unavailable": "Cet élément ne figure plus dans la liste. Fermez cette fenêtre et réessayez.",
+                "signin.browserChromeHelp": "Expérimental. Essayez cette option si le site refuse la connexion depuis la fenêtre de SSApp.",
+                "tiktok.eulerReplyNotice": "Pour publier des réponses Event Flow depuis votre compte TikTok, enregistrez une clé Euler avec accès au chat et connectez-vous. Lorsque vous envoyez une réponse, les données de votre session TikTok sont transmises à Euler.",
+                "sources.find": "Rechercher une source",
+                "sources.noMatches": "Aucune source correspondante",
                 "btn.disconnect": "⏹️ Déconnecter",
                 "tiktok.connect.auto": "Connecter TikTok Auto",
                 "tiktok.connect.legacy": "Connecter TikTok Compatibilité",
@@ -18020,6 +18177,19 @@
             },
 
             'de': {
+                "settings.moveToPosition": "An Position verschieben…",
+                "reorder.position": "Position",
+                "reorder.top": "Anfang",
+                "reorder.bottom": "Ende",
+                "reorder.move": "Verschieben",
+                "reorder.listHint": "Aktuelle Position: {position} von {count}. Jede Quelle und jede Gruppe in der Hauptliste belegt einen Platz.",
+                "reorder.groupHint": "Position in dieser Gruppe: {position} von {count}.",
+                "reorder.invalid": "Gib eine ganze Zahl von 1 bis {count} ein.",
+                "reorder.unavailable": "Dieser Eintrag ist nicht mehr in der Liste. Schließe den Dialog und versuche es erneut.",
+                "signin.browserChromeHelp": "Experimentell. Probiere diese Option, wenn die Website die Anmeldung über das SSApp-Fenster ablehnt.",
+                "tiktok.eulerReplyNotice": "Um mit deinem TikTok-Konto aus Event Flow zu antworten, speichere einen Euler-Schlüssel mit Chat-Zugriff und melde dich an. Beim Senden einer Antwort werden deine TikTok-Sitzungsdaten an Euler übermittelt.",
+                "sources.find": "Quelle suchen",
+                "sources.noMatches": "Keine passenden Quellen",
                 "btn.disconnect": "⏹️ Trennen",
                 "tiktok.connect.auto": "TikTok Auto verbinden",
                 "tiktok.connect.legacy": "TikTok Kompatibilität verbinden",
@@ -18120,6 +18290,7 @@
             },
 
             'it': {
+                "tiktok.eulerReplyNotice": "Per inviare risposte da Event Flow con il tuo account TikTok, salva una chiave Euler con accesso alla chat e accedi. Quando invii una risposta, i dati della tua sessione TikTok vengono trasmessi a Euler.",
                 "btn.disconnect": "⏹️ Disconnetti",
                 "tiktok.connect.auto": "Connetti a TikTok in modalità automatica",
                 "tiktok.connect.legacy": "Connetti a TikTok in modalità compatibilità",
@@ -18161,6 +18332,8 @@
                 "nav.menu": "Menu di navigazione",
                 "nav.language": "Lingua",
                 "sources.added": "Sorgenti aggiunte",
+                "sources.find": "Trova una sorgente",
+                "sources.noMatches": "Nessuna sorgente corrispondente",
                 "beta.desktop": "App desktop",
                 "beta.stable": "Core integrato · Stabile",
                 "beta.beta": "Core integrato · Beta",
@@ -18359,6 +18532,7 @@
             },
 
             'ja': {
+                "tiktok.eulerReplyNotice": "TikTok アカウントから Event Flow の返信を投稿するには、チャットへのアクセス権がある Euler キーを保存してログインしてください。返信を送信すると、TikTok のセッション情報が Euler に送られます。",
                 "btn.disconnect": "⏹️ 切断",
                 "tiktok.connect.auto": "TikTokに自動接続",
                 "tiktok.connect.legacy": "互換モードでTikTokに接続",
@@ -18400,6 +18574,8 @@
                 "nav.menu": "ナビゲーションメニュー",
                 "nav.language": "言語",
                 "sources.added": "追加済みのソース",
+                "sources.find": "ソースを検索",
+                "sources.noMatches": "一致するソースがありません",
                 "beta.desktop": "デスクトップアプリ",
                 "beta.stable": "内蔵コア · 安定版",
                 "beta.beta": "内蔵コア · ベータ版",
@@ -18598,6 +18774,19 @@
             },
 
             'zh-CN': {
+                "settings.moveToPosition": "移至指定位置…",
+                "reorder.position": "位置",
+                "reorder.top": "顶部",
+                "reorder.bottom": "底部",
+                "reorder.move": "移动",
+                "reorder.listHint": "当前位置：第 {position} 位，共 {count} 位。主列表中的每个来源和每个分组各占一个位置。",
+                "reorder.groupHint": "在本组中的位置：第 {position} 位，共 {count} 位。",
+                "reorder.invalid": "请输入 1 到 {count} 之间的整数。",
+                "reorder.unavailable": "此项已不在列表中。请关闭对话框后重试。",
+                "signin.browserChromeHelp": "实验性功能。如果网站拒绝通过 SSApp 窗口登录，请尝试此选项。",
+                "tiktok.eulerReplyNotice": "要使用你的 TikTok 账号发送 Event Flow 回复，请保存具有聊天访问权限的 Euler 密钥并登录。发送回复时，你的 TikTok 会话信息会发送给 Euler。",
+                "sources.find": "查找来源",
+                "sources.noMatches": "没有匹配的来源",
                 "btn.disconnect": "⏹️ 断开连接",
                 "tiktok.connect.auto": "连接 TikTok 自动模式",
                 "tiktok.connect.legacy": "连接 TikTok 兼容模式",
@@ -18698,6 +18887,19 @@
             },
 
             'zh-TW': {
+                "settings.moveToPosition": "移至指定位置…",
+                "reorder.position": "位置",
+                "reorder.top": "最上方",
+                "reorder.bottom": "最下方",
+                "reorder.move": "移動",
+                "reorder.listHint": "目前位置：第 {position} 位，共 {count} 位。主清單中的每個來源和每個群組各占一個位置。",
+                "reorder.groupHint": "在此群組中的位置：第 {position} 位，共 {count} 位。",
+                "reorder.invalid": "請輸入 1 到 {count} 之間的整數。",
+                "reorder.unavailable": "這個項目已不在清單中。請關閉對話框後再試一次。",
+                "signin.browserChromeHelp": "實驗性功能。如果網站拒絕透過 SSApp 視窗登入，請試試這個選項。",
+                "tiktok.eulerReplyNotice": "若要使用你的 TikTok 帳號傳送 Event Flow 回覆，請儲存具有聊天室存取權限的 Euler 金鑰並登入。傳送回覆時，你的 TikTok 工作階段資訊會傳給 Euler。",
+                "sources.find": "尋找來源",
+                "sources.noMatches": "沒有相符的來源",
                 "btn.disconnect": "⏹️ 中斷連線",
                 "tiktok.connect.auto": "連線 TikTok 自動模式",
                 "tiktok.connect.legacy": "連線 TikTok 相容模式",
@@ -18798,6 +19000,17 @@
             },
 
             'ko': {
+                "settings.moveToPosition": "지정한 위치로 이동…",
+                "reorder.position": "위치",
+                "reorder.top": "맨 위",
+                "reorder.bottom": "맨 아래",
+                "reorder.move": "이동",
+                "reorder.listHint": "현재 위치: 전체 {count}개 중 {position}번째. 기본 목록에서 각 소스와 그룹은 한 자리씩 차지합니다.",
+                "reorder.groupHint": "이 그룹 내 위치: 전체 {count}개 중 {position}번째.",
+                "reorder.invalid": "1부터 {count}까지의 정수를 입력하세요.",
+                "reorder.unavailable": "이 항목이 더 이상 목록에 없습니다. 대화 상자를 닫고 다시 시도하세요.",
+                "signin.browserChromeHelp": "실험적 기능입니다. 사이트에서 SSApp 창을 통한 로그인을 거부하면 이 옵션을 시도하세요.",
+                "tiktok.eulerReplyNotice": "TikTok 계정으로 Event Flow 답글을 보내려면 채팅 접근 권한이 있는 Euler 키를 저장하고 로그인하세요. 답글을 보낼 때 TikTok 세션 정보가 Euler에 전송됩니다.",
                 "btn.disconnect": "⏹️ 연결 해제",
                 "tiktok.connect.auto": "TikTok 자동 연결",
                 "tiktok.connect.legacy": "TikTok 호환 연결",
@@ -18924,6 +19137,8 @@
                 "rumble.discovery.checkingNow": "Rumble 라이브 방송 확인 중...",
                 "rumble.discovery.checkError": "Rumble 확인에 실패했습니다. 자동으로 다시 시도합니다.",
                 "sources.added": "추가된 소스",
+                "sources.find": "소스 찾기",
+                "sources.noMatches": "일치하는 소스가 없습니다",
                 "beta.desktop": "데스크톱 앱 엔진",
                 "beta.stable": "내장 코어 · 안정판",
                 "beta.beta": "내장 코어 · 베타",
@@ -19046,6 +19261,7 @@
             },
 
             'ru': {
+                "tiktok.eulerReplyNotice": "Чтобы отправлять ответы из Event Flow со своего аккаунта TikTok, сохраните ключ Euler с доступом к чату и войдите в аккаунт. При отправке ответа данные вашего сеанса TikTok передаются в Euler.",
                 'btn.disconnect': '⏹️ Отключиться',
                 'tiktok.connect.auto': 'Подключить TikTok автоматически',
                 'tiktok.connect.legacy': 'Подключить TikTok в режиме совместимости',
@@ -19087,6 +19303,8 @@
                 'nav.menu': 'Меню навигации',
                 'nav.language': 'Язык',
                 'sources.added': 'Добавленные источники',
+                'sources.find': 'Найти источник',
+                'sources.noMatches': 'Подходящих источников нет',
                 'beta.desktop': 'Ядро настольного приложения',
                 'beta.stable': 'Встроенное ядро · Стабильная версия',
                 'beta.beta': 'Встроенное ядро · Бета-версия',
@@ -19285,6 +19503,19 @@
             },
 
             'tr': {
+                "settings.moveToPosition": "Konuma taşı…",
+                "reorder.position": "Konum",
+                "reorder.top": "En üst",
+                "reorder.bottom": "En alt",
+                "reorder.move": "Taşı",
+                "reorder.listHint": "Geçerli konum: {position} / {count}. Ana listedeki her kaynak ve her grup bir yer kaplar.",
+                "reorder.groupHint": "Bu gruptaki konum: {position} / {count}.",
+                "reorder.invalid": "1 ile {count} arasında bir tam sayı girin.",
+                "reorder.unavailable": "Bu öğe artık listede yok. Pencereyi kapatıp yeniden deneyin.",
+                "signin.browserChromeHelp": "Deneysel. Site SSApp penceresinden oturum açmayı reddederse bu seçeneği deneyin.",
+                "tiktok.eulerReplyNotice": "TikTok hesabınızdan Event Flow yanıtları göndermek için sohbete erişimi olan bir Euler anahtarı kaydedip oturum açın. Yanıt gönderdiğinizde TikTok oturum bilgileriniz Euler'e iletilir.",
+                "sources.find": "Kaynak ara",
+                "sources.noMatches": "Eşleşen kaynak yok",
                 "btn.disconnect": "⏹️ Bağlantıyı kes",
                 "tiktok.connect.auto": "TikTok Otomatik bağlan",
                 "tiktok.connect.legacy": "TikTok Uyumluluk bağlan",
@@ -19385,6 +19616,19 @@
             },
 
             'uk': {
+                "settings.moveToPosition": "Перемістити на позицію…",
+                "reorder.position": "Позиція",
+                "reorder.top": "На початок",
+                "reorder.bottom": "У кінець",
+                "reorder.move": "Перемістити",
+                "reorder.listHint": "Поточна позиція: {position} з {count}. Кожне джерело та кожна група в головному списку займають одну позицію.",
+                "reorder.groupHint": "Позиція у цій групі: {position} з {count}.",
+                "reorder.invalid": "Введіть ціле число від 1 до {count}.",
+                "reorder.unavailable": "Цього елемента більше немає у списку. Закрийте вікно й спробуйте ще раз.",
+                "signin.browserChromeHelp": "Експериментальна функція. Спробуйте її, якщо сайт відхиляє вхід через вікно SSApp.",
+                "tiktok.eulerReplyNotice": "Щоб надсилати відповіді з Event Flow зі свого облікового запису TikTok, збережіть ключ Euler із доступом до чату й увійдіть у свій обліковий запис. Коли ви надсилаєте відповідь, дані вашого сеансу TikTok передаються до Euler.",
+                "sources.find": "Знайти джерело",
+                "sources.noMatches": "Відповідних джерел немає",
                 "btn.disconnect": "⏹️ Від’єднати",
                 "tiktok.connect.auto": "Підключити TikTok Авто",
                 "tiktok.connect.legacy": "Підключити TikTok Сумісність",
@@ -20141,6 +20385,7 @@
                 "tiktok.help.standard": "Reads chat from a browser window. Use it for manual sign-in and troubleshooting.",
                 "tiktok.help.euler-ws": "Requires an Euler API key. Uses Euler’s relay, not your saved TikTok login. No replies.",
                 "tiktok.help.custom": "Advanced: use your own Euler API key or signing URL.",
+                "tiktok.eulerReplyNotice": "To post Event Flow replies as your TikTok account, save an Euler key with chat access and sign in. Replies send your TikTok session to Euler.",
                 "tiktok.help.tikfinity": "Open TikFinity Desktop and connect your LIVE there. Reads the stream selected in TikFinity, regardless of the username here. Avoid capturing it twice.",
                 "setup.close": "Close",
                 "setup.save": "Save",

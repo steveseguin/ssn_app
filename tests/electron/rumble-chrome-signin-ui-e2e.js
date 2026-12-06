@@ -575,6 +575,8 @@ async function run() {
 							element = createSourceElement(sourceId);
 							if (element) sources.appendChild(element);
 						}
+						const trigger = element?.querySelector('.settings-btn');
+						if (trigger?.getAttribute('aria-expanded') === 'false') trigger.click();
 						return element;
 					}
 					const rumbleElement = ensureElement(rumbleId);

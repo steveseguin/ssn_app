@@ -115,6 +115,7 @@ function renderVideoDestinations(panel, status) {
         const action = actionButton(entry.active ? 'stop' : 'start', entry.active ? 'Stop' : 'Start');
         action.disabled = elsewhere || entry.message === 'Stopping' ||
             (!entry.active && (!status.hasFFmpeg || (direct && !status.rtmp.enabled)));
+        actionButton('rename', 'Rename').className = 'btn-secondary';
         if (!entry.active) actionButton('remove', 'Remove').className = 'btn-secondary';
         list.append(row);
         if (focused && focused.dataset.id === entry.id) {
@@ -171,7 +172,7 @@ async function openVideoRestream(item) {
             <button type="button" data-add aria-controls="restream-new-destination" aria-expanded="false" class="btn-secondary">Add destination...</button>
             <form class="modal-body hidden" id="restream-new-destination" autocomplete="off">
                 <label>Destination<select name="service" class="modal-input"><option>Twitch</option><option>Kick</option><option value="">Custom RTMP</option></select></label>
-                <label class="hidden">Name<input name="name" class="modal-input" placeholder="Destination name" maxlength="80"></label>
+                <label>Name<input name="name" class="modal-input" maxlength="80"></label>
                 <label>Server URL<input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
                 <label>Stream key<input name="key" type="password" class="modal-input" autocomplete="off"></label>
                 <span data-storage-help class="field-hint" hidden>Secure storage is unavailable. Destinations last until you quit SSApp.</span>
@@ -212,7 +213,7 @@ async function openVideoRestream(item) {
     function selectService() {
         const { service, name, server, key } = form.elements;
         const twitch = service.value === 'Twitch';
-        name.parentElement.classList.toggle('hidden', !!service.value);
+        name.placeholder = service.value ? 'Channel name (optional)' : 'Destination name';
         server.parentElement.classList.toggle('hidden', twitch);
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
@@ -268,12 +269,19 @@ async function openVideoRestream(item) {
         const button = event.target.closest('[data-action]');
         if (!button) return;
         if (button.dataset.action === 'close') return closeModal();
+        if (button.dataset.action === 'rename') {
+            const entry = videoRestreamStatus.destinations.find(item => item.id === button.dataset.id);
+            if (!entry || busy) return;
+            const name = window.prompt({ title: 'Rename destination', message: 'Name', value: entry.name });
+            if (name === null || name === entry.name) return;
+            return run('rename', { id: entry.id, name });
+        }
         run(button.dataset.action, { id: button.dataset.id });
     });
     form.addEventListener('submit', event => {
         event.preventDefault();
         const { name, service, server, key } = form.elements;
-        run('add', { name: service.value || name.value, server: server.value, key: key.value });
+        run('add', { name: name.value, service: service.value, server: server.value, key: key.value });
     });
     await run('status');
 }

@@ -3403,15 +3403,8 @@ input:checked + .slider:before {
 }
 
 @keyframes overlay-handle-pulse {
-  0% {
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), 0 0 0 0 rgba(37, 99, 235, 0.48);
-  }
-  70% {
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), 0 0 0 16px rgba(37, 99, 235, 0);
-  }
-  100% {
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), 0 0 0 0 rgba(37, 99, 235, 0);
-  }
+  from { transform: scale(1); opacity: 0.48; }
+  70%, to { transform: scale(1.55, 1.39); opacity: 0; }
 }
 
 /* Collapsed state: make overlay a thin handle; expand sources to full width */
@@ -3434,8 +3427,28 @@ input:checked + .slider:before {
   font-size: 32px;
   opacity: 1;
   pointer-events: auto;
-  animation: overlay-handle-pulse 1.8s ease-in-out infinite;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+
+@media (width > 900px) and (prefers-reduced-motion: no-preference) {
+  /* Animate the glow separately so the handle and its shadow aren't repainted each frame. */
+  .overlay-collapsed #link-overlay-page .overlay-handle:not(.overlay-handle-static)::before,
+  .overlay-collapsed #link-overlay-page .overlay-handle:not(.overlay-handle-static)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .overlay-collapsed #link-overlay-page .overlay-handle::before {
+    inset: -1px;
+    background: #2563eb;
+    animation: overlay-handle-pulse 1.8s ease-in-out infinite;
+  }
+  .overlay-collapsed #link-overlay-page .overlay-handle::after {
+    background: inherit;
+  }
 }
 
 .overlay-collapsed #link-overlay-page .overlay-handle:hover,
@@ -3473,12 +3486,6 @@ input:checked + .slider:before {
     width: 64px;
     height: 86px;
     border-radius: 16px 0 0 16px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .overlay-collapsed #link-overlay-page .overlay-handle {
-    animation: none;
   }
 }
 
@@ -3707,6 +3714,35 @@ input:checked + .slider:before {
   letter-spacing: 0.5px;
 }
 
+#source-finder {
+  margin: 0 10px 12px;
+  max-width: 22rem;
+}
+
+#source-finder input { width: 100%; box-sizing: border-box; }
+#source-finder [role="status"] { color: var(--text-muted); font-size: 13px; }
+
+#source-find-results:not(:empty) {
+  margin-top: 4px;
+  max-height: 10rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+
+#source-find-results button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+#source-find-results button:hover, #source-find-results button:focus { background: var(--bg-raised); }
+
 .fallback-indicator {
   margin: 0 0 10px 10px;
   color: #e88;
@@ -3930,7 +3966,7 @@ input:checked + .slider:before {
 @media (max-width: 900px) {
   .overlay-collapsed #link-overlay-page .overlay-handle {
     left: 0; width: 28px; height: 56px; font-size: 18px;
-    border-radius: 10px 0 0 10px; animation: none;
+    border-radius: 10px 0 0 10px;
   }
   .modal-content, .yt-stream-modal-content { margin: 0 auto; }
 }

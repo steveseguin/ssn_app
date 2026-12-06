@@ -280,6 +280,7 @@ async function createAndCheckSourceUi() {
 
 	const result = await execInMain(`(async () => {
 		const entry = document.querySelector('[data-source-id="${sourceId}"]');
+		entry.querySelector('.settings-btn').click();
 		const section = entry.querySelector('[data-twitch-websocket-sending]');
 		const replyOnly = entry.querySelector('[data-reply-only]');
 		const accountRole = entry.querySelector('[data-account-role]');
