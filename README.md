@@ -44,6 +44,7 @@ You can hide a source window while it keeps capturing. Stopping the source ends 
 
 - **Multiple sources and accounts.** Combine supported platforms, choose Standard or direct-connection modes where available, and keep browser sessions separate for different accounts. Native Discord bot sources can capture and send channel messages without an open Discord Web window.
 - **OBS docks and overlays.** Bring combined chat, highlighted messages, alerts, and other Social Stream outputs into your broadcast.
+- **Video restreaming.** Send one stream from OBS to Twitch, Kick, or custom RTMP destinations through the desktop app. [Restream from OBS](docs/DESKTOP_APP.md#restream-from-obs).
 - **Event Flow and local media.** Turn chat and platform events into actions, with local audio, images, and video selected from your computer.
 - **Voice and AI features.** Use local Kokoro or system text-to-speech, local speech recognition for the co-host workflow, and Social Stream's configurable AI providers.
 - **Desktop window controls.** Hide sources, work from the system tray, and use always-on-top or click-through windows. Saved sources and settings survive restarts.

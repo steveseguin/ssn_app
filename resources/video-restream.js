@@ -12,6 +12,7 @@ const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
 const MAX_OUTPUT_QUEUE = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 100;
 const STALL_MS = 15000;
+const TLS_CERTIFICATE_ERROR = 'TLS certificate verification failed';
 
 // Count bytes at each media pipe over the last five complete seconds.
 class MediaRate {
@@ -58,7 +59,7 @@ function mediaError(line) {
 	if (/AAC bitstream not in ADTS format|Error parsing ADTS frame header/i.test(line)) return 'Invalid AAC audio framing';
 	if (/timed out/i.test(line)) return 'Connection timed out';
 	if (/failed to resolve|cannot resolve|name or service not known|getaddrinfo/i.test(line)) return 'Could not resolve the server address';
-	if (/certificate (?:verification failed|verify failed)|untrusted root|SEC_E_UNTRUSTED_ROOT/i.test(line)) return 'TLS certificate verification failed';
+	if (/certificate (?:verification failed|verify failed)|untrusted root|SEC_E_UNTRUSTED_ROOT|Creating security context failed \(0x80090325\)/i.test(line)) return TLS_CERTIFICATE_ERROR;
 	if (/TLS handshake|InitializeSecurityContext failed/i.test(line)) return 'TLS handshake failed';
 	if (/NetStream\.Publish\.BadName/i.test(line)) return 'The server rejected the stream name';
 	if (/invalid stream key|authentication failed|not authorized/i.test(line)) return 'The server rejected the publishing credentials';
@@ -359,8 +360,13 @@ class VideoRestream {
 		this.jobs.set(id, job);
 		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : 'Connecting' });
 		this.record(job, 'Connecting');
-		const failed = code => job.stopping ? this.finish(job, 'Stopped') :
-			this.finish(job, 'Upload failed. Check the server and stream key, then start again.', true, child, code);
+		const failed = code => {
+			if (job.stopping) return this.finish(job, 'Stopped');
+			const message = child.mediaError === TLS_CERTIFICATE_ERROR
+				? 'Upload failed. Check the RTMPS server address and its certificate, then start again.'
+				: 'Upload failed. Check the server and stream key, then start again.';
+			this.finish(job, message, true, child, code);
+		};
 		child.once('error', error => failed(error.code));
 		child.stdin.on('error', error => {
 			// A rejected upload can close stdin before its diagnostic and exit

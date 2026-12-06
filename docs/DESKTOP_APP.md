@@ -144,11 +144,31 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 ## Restream from OBS
 
-1. In SSApp, open **File > RTMP Input** and turn on **Enable RTMP input**. Enable it each time you start SSApp.
-2. In OBS on the same computer, open **Settings > Stream**, select **Custom**, and paste the server URL and stream key from SSApp. Use H.264 video and AAC audio, then start streaming in OBS.
-3. When SSApp shows **Receiving**, choose **Add destination**, enter the destination's publishing details, and click **Start**. If prompted, choose your installed FFmpeg executable.
+1. In SSApp, open **File > RTMP Input** and turn on **Enable RTMP input**. If the port is already in use, choose another port and enable the input again.
+2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Use **Copy server URL** and **Copy stream key** in SSApp to fill in the two OBS fields. Set OBS to H.264 video and AAC audio, then start streaming. SSApp shows **Receiving** when the feed is ready.
+3. In SSApp, choose **Add destination** and enter the publishing details for the channel you want to broadcast to. Use that channel's stream key even if you're already signed in for chat.
 
-Each destination receives the same encoded stream. You can stop individual destinations or turn off **Enable RTMP input** to disconnect OBS and stop all outputs using that input.
+   | Destination | What to enter |
+   | --- | --- |
+   | Twitch | Your Twitch stream key. SSApp fills in the server. |
+   | Kick | The server URL and stream key from your Kick broadcaster dashboard. |
+   | Custom RTMP | A name, an RTMP or RTMPS server URL, and its key. If the service gives you a complete publishing URL, paste it into **Server URL** and leave **Stream key** empty. |
+
+4. If SSApp asks for FFmpeg, click **Choose FFmpeg...** and select the installed executable. Click **Start** beside each destination you want live and look for **Streaming** on its row. **Incoming** shows the feed from OBS. **Outgoing** shows the combined bitrate sent to all running destinations.
+
+SSApp forwards the same encoded video and audio to each destination. Choose a resolution and bitrate they all accept, and allow upload bandwidth for each copy. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+
+### Go live again
+
+After restarting SSApp, enable **RTMP input** again. SSApp remembers the input key and destinations when secure storage is available. If SSApp reports that secure storage is unavailable, copy the new key into OBS and add the destinations again.
+
+If OBS disconnects, reconnect it, wait for **Receiving**, then click **Start** beside the destinations you want to resume. If only one destination fails, check its status and use **Copy log** for the error. The other destinations can keep streaming.
+
+### Restream a live source
+
+For a YouTube, Twitch, or Kick broadcast, add the live source in **Standard** mode. Open the source's gear menu, enable **Local video feed**, and activate the source. Open **Restream...** from the same menu to choose destinations. For Meshcast, use **Add other source** with the Meshcast viewer link, then enable **Local video feed** and open **Restream...**.
+
+If YouTube stops supplying video, choose **Show feed player** to see the playback message. For your own broadcast, sending OBS directly to **RTMP Input** lets you keep streaming independently of YouTube playback.
 
 ## Local voice features
 
