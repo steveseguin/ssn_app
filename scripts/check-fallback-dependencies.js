@@ -17,6 +17,16 @@ function matchesPattern(file, pattern) {
 function findReferences(text, file, inventory) {
     const references = new Set();
     const directory = path.posix.dirname(file);
+    if (file === 'popup.html') {
+        // Game picker values are paths for generated overlay links, not local resources.
+        text = text.replace(/(<option\s+value=["'])games\/[\w-]+\.html(?=["'])/gi, '$1');
+    }
+    if (file === 'popup.js') {
+        // The popup also compares these link values and lists their supported server modes.
+        text = text.replace(/const FULL_SERVER_GAME_PATHS = new Set\(\[[^\]]*\]\);/, paths =>
+            paths.replace(/["']games\/[\w-]+\.html["']/g, ''))
+            .replace(/(?:buildGeneratedUrl\(\s*|===\s*)["']games\/[\w-]+\.html["']/g, '');
+    }
     const add = raw => {
         if (/^(?:[a-z]+:|\/\/|#)/i.test(raw) || /[${}\\]/.test(raw)) return;
         const clean = raw.split(/[?#]/)[0];

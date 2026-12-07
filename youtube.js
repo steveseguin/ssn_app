@@ -463,6 +463,7 @@ class YouTubeStreamSelector {
             messageElement.textContent = message;
             this.streamList.appendChild(messageElement);
         }
+        const selectableRows = [];
         for (const stream of streams) {
             const isExisting = this.isStreamAdded(stream.videoId);
             if (isExisting) {
@@ -599,19 +600,18 @@ class YouTubeStreamSelector {
             this.streamList.appendChild(element);
 
             if (selectable && autoSelect) {
-                const selectableStreams = streams.filter(s => !this.isStreamAdded(s.videoId) && isSelectableYouTubeStreamStatus(this.getVideoStatus(s.status, s.viewers)));
-                if (selectableStreams.length === 1) {
+                selectableRows.push({ stream, element, status });
+            }
+        }
+
+        // A lone eligible stream is selected regardless of its scheduled time.
+        for (const { stream, element, status } of selectableRows) {
+            if (selectableRows.length === 1 || status === 'live') {
+                this.toggleStreamSelection(stream.videoId, element);
+            } else if (status === 'upcoming' && stream.scheduledStartTime) {
+                const diffMins = (new Date(stream.scheduledStartTime) - new Date()) / 60000;
+                if (diffMins <= 60 && diffMins >= -15) {
                     this.toggleStreamSelection(stream.videoId, element);
-                } else if (status === 'live') {
-                    this.toggleStreamSelection(stream.videoId, element);
-                } else if (status === 'upcoming' && stream.scheduledStartTime) {
-                    const startTime = new Date(stream.scheduledStartTime);
-                    const now = new Date();
-                    const diffMs = startTime - now;
-                    const diffMins = diffMs / (1000 * 60);
-                    if (diffMins <= 60 && diffMins >= -15) { // Looser range for "soon"
-                        this.toggleStreamSelection(stream.videoId, element);
-                    }
                 }
             }
         }
@@ -634,11 +634,13 @@ class YouTubeStreamSelector {
             this.selectedStreams.add(videoId);
             element.classList.add('selected');
         }
+        const disableActivate = this.selectedStreams.size === 0;
         if (this.options?.target) {
             element.setAttribute('aria-checked', String(this.selectedStreams.has(videoId)));
-            this.activateButton.disabled = this.selectedStreams.size === 0;
+            this.activateButton.disabled = disableActivate;
+        } else if (this.activateButton.disabled !== disableActivate && this.streams.some(isOwnerDiscoveredYouTubeStream)) {
+            this.activateButton.disabled = disableActivate;
         }
-        if (this.streams.some(isOwnerDiscoveredYouTubeStream)) this.activateButton.disabled = this.selectedStreams.size === 0;
     }
 
     handleActivation() {

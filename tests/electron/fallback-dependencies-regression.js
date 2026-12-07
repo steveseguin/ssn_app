@@ -17,6 +17,15 @@ try {
     fs.writeFileSync(path.join(root, 'thirdparty/new-library.js'), 'window.library = true;');
     assert.throws(() => checkFallbackDependencies(root, ['/*.html', '/js/**']), /loader.js -> thirdparty\/new-library.js/);
     checkFallbackDependencies(root, ['/*.html', '/js/**', '/thirdparty/new-library.js']);
+    fs.mkdirSync(path.join(root, 'games'));
+    fs.writeFileSync(path.join(root, 'games/example.html'), '<p>Example</p>');
+    fs.writeFileSync(path.join(root, 'popup.html'), '<option value="games/example.html">Example</option>');
+    fs.writeFileSync(path.join(root, 'popup.js'), 'buildGeneratedUrl("games/example.html", params);');
+    checkFallbackDependencies(root, ['/popup.html', '/popup.js']);
+    fs.appendFileSync(path.join(root, 'popup.html'), '<iframe src="games/example.html"></iframe>');
+    assert.throws(() => checkFallbackDependencies(root, ['/popup.html']), /popup.html -> games\/example.html/);
+    fs.appendFileSync(path.join(root, 'popup.js'), 'const preview = new URL("games/example.html", location.href);');
+    assert.throws(() => checkFallbackDependencies(root, ['/popup.js']), /popup.js -> games\/example.html/);
     // A sparse checkout must still flag a tracked dependency that is not present on disk.
     execFileSync('git', ['-C', root, 'add', '.']);
     fs.unlinkSync(path.join(root, 'thirdparty/new-library.js'));

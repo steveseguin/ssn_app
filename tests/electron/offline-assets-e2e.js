@@ -51,6 +51,12 @@ async function run() {
 		const main = await app.firstWindow();
 		await main.waitForFunction(() => typeof configReady !== 'undefined' && configReady);
 		report.version = await main.evaluate(() => ipcRenderer.sendSync('getVersion'));
+		for (const file of ['overlays/index.html', 'overlays/scenery/previews/nightqueue-1.mp4', 'themes/compact-glass.html', 'games/chatchess.html', 'docs/animated-stream-backgrounds.html']) {
+			const bundled = packaged
+				? await main.evaluate(file => window.ssappFallback.resolveUrl(file, { branch: 'main' }), file)
+				: fs.existsSync(path.join(profile, 'site', file));
+			assert.ok(!bundled, 'hosted page or media found in desktop fallback: ' + file);
+		}
 		await app.context().routeWebSocket('**/*', socket => socket.close());
 		await app.context().route('**/*', route => {
 			if (/^https?:/.test(route.request().url())) {
@@ -60,6 +66,18 @@ async function run() {
 			return route.continue();
 		});
 		const cases = [
+			['dock.html', '', async (page, evaluate) => {
+				await evaluate(() => processData({ contents: { id: Date.now(), type: 'twitch', chatname: 'Offline viewer', chatmessage: 'Offline dock message' } }));
+				await until(() => evaluate(() => Array.from(document.querySelectorAll('.highlight-chat')).some(row => row.textContent.includes('Offline dock message'))), 'Dock message');
+			}],
+			['featured.html', '', async (page, evaluate) => {
+				await evaluate(() => processData({ contents: { type: 'twitch', chatname: 'Offline viewer', chatmessage: 'Offline featured message' } }));
+				await until(() => evaluate(() => document.body.innerText.includes('Offline featured message')), 'Featured message');
+			}],
+			['multi-alerts.html', 'preview', async (page, evaluate) => {
+				await evaluate(() => window.postMessage({ multiAlertsPreview: { type: 'twitch', chatname: 'Offline supporter', hasDonation: '$5.00', donoValue: 5 } }, '*'));
+				await until(() => evaluate(() => Array.from(document.querySelectorAll('.alert-card')).some(card => card.textContent.includes('Offline supporter'))), 'Multi-alert donation');
+			}],
 			['monetization.html', 'demo&mode=wishlist', async (page, evaluate) => {
 				await until(() => evaluate(() => !!document.querySelector('#qr canvas') && !document.querySelector('#qr').hidden), 'rendered QR code');
 				assert.ok(await evaluate(() => {
@@ -123,7 +141,12 @@ async function run() {
 				} else scriptErrors.push(stack);
 			});
 			const missing = [];
-			page.on('requestfailed', request => { if (request.url().startsWith('file:') && request.failure()?.errorText.includes('FILE_NOT_FOUND')) missing.push(request.url()); });
+			page.on('requestfailed', request => {
+				if (!request.url().startsWith('file:') || !request.failure()?.errorText.includes('FILE_NOT_FOUND')) return;
+				// Local Dock and Featured pages probe for a user-provided custom actions script.
+				if (['dock.html', 'featured.html'].includes(file) && request.url() === new URL('custom.js', url).href) return;
+				missing.push(request.url());
+			});
 			await page.waitForLoadState('load');
 			const cdp = await page.context().newCDPSession(page);
 			const evaluate = async (fn, arg) => {

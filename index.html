@@ -7541,8 +7541,6 @@
             const nextRole = roles[(currentIndex + 1) % roles.length];
             stateManager.updateSource(sourceId, { accountRole: nextRole });
 
-            const latest = stateManager.getSource(sourceId);
-            updateSourceUI(entry, latest);
             menuItem.classList.toggle('active', nextRole !== 'normal');
             menuItem.textContent = `Account role: ${getAccountRoleLabel(nextRole)}`;
 

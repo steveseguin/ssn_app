@@ -816,7 +816,10 @@ class StateManager {
 
     // Check if a video ID is already added
     isVideoIdAdded(videoId) {
-        return this.getSources({ videoId }).length > 0;
+        for (const source of this.state.sources.values()) {
+            if (source.videoId === videoId) return true;
+        }
+        return false;
     }
     
     // Move source to a different group
