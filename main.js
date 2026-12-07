@@ -16561,6 +16561,8 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             return;
         }
         if (minimized) {
+            // The window starts hidden. Minimizing it before hiding to tray can leave a blank taskbar window on Windows.
+            if (mainApp && process.platform === "win32" && minimizeToTrayEnabled) return;
             mainWindow.minimize();
             //+ KravchenkoAndrey 08.01.2022
 		} else if (UNCLICKABLE) {
