@@ -115,11 +115,13 @@ async function run() {
 		await page.waitForFunction(() => window.stateManager?.initialized && JSON.parse(localStorage.getItem('customSessions'))?.length === 1);
 		assert.deepStrictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('customSessions'))), JSON.parse(exported.localStorage.customSessions));
 		assert.deepStrictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('customUserAgents'))), JSON.parse(exported.localStorage.customUserAgents));
-		await page.locator(`[data-source-id="${originalId}"] [onclick="openUserAgentSettings(this)"]`).waitFor({state: 'attached'});
-		await page.evaluate(id => openUserAgentSettings(document.querySelector(`[data-source-id="${id}"] [onclick="openUserAgentSettings(this)"]`)), originalId);
+		const importedRow = page.locator(`[data-source-id="${originalId}"]`);
+		await importedRow.locator('.settings-btn').click();
+		await importedRow.locator('[onclick="openUserAgentSettings(this)"]').click();
 		assert.strictEqual(await page.locator('#userAgentSelect option[value="Backup fixture/1.0"]').count(), 1);
-		await page.evaluate(() => closeUserAgentModal());
-		await page.evaluate(id => openSessionSettings(document.querySelector(`[data-source-id="${id}"] [onclick="openSessionSettings(this)"]`)), originalId);
+		await page.locator('#userAgentModal button[onclick="closeUserAgentModal()"]').click();
+		await importedRow.locator('.settings-btn').click();
+		await importedRow.locator('[onclick="openSessionSettings(this)"]').click();
 		assert.strictEqual(await page.locator('#sessionsList [data-session-value="backup-session"]').count(), 1);
 		await page.evaluate(() => closeSessionModal());
 		for (const invalid of ['not-json', JSON.stringify({ sources: [['bad', null]], groups: [], global: {} })]) {
