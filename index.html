@@ -373,6 +373,7 @@
     <div id="sourceSettingsMenuContents" hidden>
         <div class="settings-menu-section">
             <div class="settings-menu-header" data-i18n="settings.header">Additional Controls</div>
+            <div class="settings-menu-item hidden" data-restream-video onclick="openStreamVideo(this)">Restream video...</div>
             <label class="auto-activate-toggle hidden" data-local-video-feed title="Make this stream available to media players on this computer while SSApp is open.">
                 <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
             </label>
@@ -490,6 +491,7 @@
             <div class="settings-menu">
                 <div class="settings-menu-section">
                     <div class="settings-menu-header">Group Management</div>
+                    <div class="settings-menu-item hidden" data-restream-group onclick="chooseRestreamInput(stateManager.getGroup(this.closest('[data-group-id]').dataset.groupId))">Restream video...</div>
                     <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check the public YouTube channel when another source connects.">
                         <input type="checkbox" onchange="stateManager.updateGroup(this.closest('[data-group-id]').dataset.groupId, { checkOnOtherSource: this.checked })"> Check when another source connects
                     </label>
@@ -1502,6 +1504,7 @@
             });
             ipcRenderer.on('restream:status', (_event, status) => updateVideoRestreamStatus(status));
             ipcRenderer.on('open-rtmp-input', () => openVideoRestream());
+            ipcRenderer.on('open-restream-video', () => chooseRestreamInput());
             ipcRendererListenersBound = true;
         }
 
@@ -4945,6 +4948,7 @@
             const settingsMenu = groupHeaderElement.querySelector('.settings-menu');
             if (settingsBtn && settingsMenu) {
                 if (isYouTubeTarget(target)) {
+                    settingsMenu.querySelector('[data-restream-group]')?.classList.remove('hidden');
                     let checkbox = settingsMenu.querySelector('[data-cleanup-ended]');
                     if (!checkbox) {
                         const label = document.createElement('label');
@@ -6370,7 +6374,7 @@
             const wsModePanelButton = controlPanel?.querySelector('.mode-option[data-mode="websocket"]');
 
             const settingsMenu = sourceElement.querySelector('.settings-menu');
-            updateVideoRestreamBadge(sourceElement, source?.localVideoFeedKey);
+            updateVideoRestreamBadge(sourceElement, source);
             updateSourceSettingsMenu(settingsMenu, source, activeMode);
             const classicMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-action="classic-mode"]');
             const wssMenuItem = settingsMenu?.querySelector('.settings-menu-item[data-wss="true"]');
@@ -7072,13 +7076,41 @@
 
         function setSettingsMenuOpen(settingsBtn, settingsMenu, open, options = {}) {
             if (!settingsBtn || !settingsMenu) return;
+            settingsMenu._stopPositioning?.();
             settingsMenu.classList.toggle('active', !!open);
             settingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            if (open) {
+                settingsMenu.setAttribute('popover', 'manual');
+                settingsMenu.showPopover();
+                const position = () => {
+                    if (!settingsBtn.isConnected || !settingsMenu.isConnected) {
+                        settingsMenu._stopPositioning?.();
+                        return;
+                    }
+                    const box = settingsBtn.getBoundingClientRect();
+                    const below = innerHeight - box.bottom - 8;
+                    const above = box.top - 8;
+                    const up = below < settingsMenu.scrollHeight && above > below;
+                    settingsMenu.style.maxHeight = Math.max(48, up ? above : below) + 'px';
+                    settingsMenu.style.left = Math.max(4, Math.min(innerWidth - settingsMenu.offsetWidth - 4, box.right - settingsMenu.offsetWidth)) + 'px';
+                    settingsMenu.style.top = (up ? box.top - settingsMenu.offsetHeight - 3 : box.bottom + 3) + 'px';
+                };
+                const onScroll = event => { if (!settingsMenu.contains(event.target)) position(); };
+                position();
+                window.addEventListener('resize', position);
+                document.addEventListener('scroll', onScroll, true);
+                settingsMenu._stopPositioning = () => {
+                    window.removeEventListener('resize', position);
+                    document.removeEventListener('scroll', onScroll, true);
+                    settingsMenu.hidePopover();
+                    delete settingsMenu._stopPositioning;
+                };
+            }
             if (open && options.focusFirst) {
                 queueMicrotask(() => {
-                    const firstItem = Array.from(settingsMenu.querySelectorAll('.settings-menu-item'))
-                        .find(item => !item.classList.contains('hidden') && item.getAttribute('aria-disabled') !== 'true');
-                    firstItem?.focus();
+                    const firstItem = Array.from(settingsMenu.querySelectorAll('.settings-menu-item, input'))
+                        .find(item => item.getClientRects().length && !item.disabled && item.getAttribute('aria-disabled') !== 'true');
+                    firstItem?.focus({ preventScroll: true });
                     setVisibleFocusElement(firstItem);
                 });
             } else if (!open && options.restoreFocus && settingsBtn.isConnected) {
@@ -7174,7 +7206,10 @@
                 feedToggle.classList.toggle('hidden', !supported);
                 feedToggle.firstElementChild.checked = !!source.localVideoFeedKey;
                 settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
-                settingsMenu.querySelector('[data-restream]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                settingsMenu.querySelector('[data-restream-video]').classList.toggle('hidden', !getRestreamSource(source));
+                const localRestream = settingsMenu.querySelector('[data-restream]');
+                localRestream.classList.toggle('hidden', !supported || !source.localVideoFeedKey);
+                localRestream.textContent = source.target === 'meshcast' ? 'Restream...' : 'Restream local feed...';
                 settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', social?.platform !== 'youtube' || !source.localVideoFeedKey);
                 const chatOnly = settingsMenu.querySelector('[data-video-chat-only]');
                 chatOnly.classList.toggle('hidden', !supportsSourceChatOnly(source, activeMode));
@@ -11360,6 +11395,7 @@
         function closeModal(options = {}) {
             const modal = document.getElementById('tiktok-auth-modal');
             if (!modal) return;
+            modal.releaseRestreamPreview?.();
             modal.remove();
             deactivateModal(modal, options);
         }

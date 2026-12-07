@@ -49,6 +49,8 @@ const BASE_PATTERNS = [
     '/sampleoverlay.html',
     '/shareplay-callback.html',
     '/spotify.html',
+    '/stream-chat.html',
+    '/themes/spotlight-compact.css',
     '/streamelements-importer.html',
     '/streamerbot.html',
     '/tipjar.html',

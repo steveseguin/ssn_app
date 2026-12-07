@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHash } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { getMeshcastPlayback, getSocialVideoSource } = require('./meshcast-playback');
@@ -28,6 +28,38 @@ class MeshcastFeeds {
 		feed.window.focus();
 	}
 
+	selectInput(source, session, userAgent, token) {
+		const video = getSocialVideoSource(source);
+		if (!video) throw Error('Choose a YouTube, Twitch or Kick stream or chat popout.');
+		for (const [key, feed] of this.feeds) {
+			if (feed.session === session && feed.watch === video.watch) {
+				feed.previewToken = token;
+				return key;
+			}
+		}
+		const key = randomUUID();
+		this.feeds.set(key, { ...video, session, userAgent, previewToken: token,
+			label: source.title || video.id, customSession: source.customSession || 'AUTO',
+			resources: new Map(), controller: new AbortController() });
+		return key;
+	}
+
+	releaseInput(key) {
+		const feed = this.feeds.get(key);
+		if (!feed?.session || feed.previewToken || feed.publishing) return;
+		this.feeds.delete(key);
+		feed.controller.abort();
+		closeSocialFeed(feed);
+	}
+
+	releasePreviews() {
+		for (const [key, feed] of this.feeds) {
+			if (!feed.previewToken) continue;
+			feed.previewToken = null;
+			this.releaseInput(key);
+		}
+	}
+
 	stopPlayers() {
 		for (const feed of this.feeds.values()) {
 			if (feed.platform) closeSocialFeed(feed);
@@ -48,6 +80,10 @@ class MeshcastFeeds {
 			});
 		}
 		for (const [key, feed] of this.feeds) {
+			if (feed.session) {
+				next.set(key, feed);
+				continue;
+			}
 			if (next.get(key) !== feed) {
 				feed.controller.abort();
 				if (feed.platform) closeSocialFeed(feed);

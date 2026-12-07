@@ -9573,6 +9573,58 @@ ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey, showPlayer
     return service.isRunning();
 });
 
+ipcMain.handle('video-feed:select', (event, source, token) => {
+    requireSourceListFrame(event);
+    const { getSocialVideoSource } = require('./resources/meshcast-playback');
+    const video = getSocialVideoSource(source);
+    if (!video || typeof token !== 'string' || !token) throw Error('Choose a live stream or chat popout.');
+    const name = String(source.customSession || 'AUTO').trim();
+    const partition = name === 'AUTO' ? video.platform : name.startsWith('default-')
+        ? name.slice(8).trim() || video.platform : 'custom-' + name;
+    const ses = session.fromPartition('persist:' + partition);
+    const userAgent = source.userAgent && source.userAgent !== 'AUTO' && source.userAgent.includes('/')
+        ? source.userAgent : ses.getUserAgent();
+    return localMediaService.videoFeeds.selectInput(source, ses, userAgent, token);
+});
+
+ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
+    requireSourceListFrame(event);
+    const feeds = localMediaService.videoFeeds;
+    if (action === 'list') {
+        const active = Array.from(feeds.feeds, ([key, feed]) => ({ key, feed })).filter(({ feed }) => feed.publishing)
+            .map(({ key, feed }) => ({ key, target: feed.platform, url: feed.watch, title: feed.label,
+                customSession: feed.customSession, userAgent: feed.userAgent }));
+        if (localMediaService.restream?.rtmp?.jobs.size) active.push({ key: 'rtmp-input' });
+        return active;
+    }
+    const feed = feeds.feeds.get(key);
+    if (!feed?.session || feed.previewToken !== token) return;
+    const { closeSocialFeed, prepareSocialFeed } = require('./resources/source-video-feed');
+    if (action === 'release') {
+        feed.previewToken = null;
+        feeds.releaseInput(key);
+        return;
+    }
+    if (action === 'player') return feeds.showPlayer(key);
+    if (action !== 'check' && action !== 'retry') throw Error('Unknown playback action.');
+    if (action === 'retry' && !feed.publishing) closeSocialFeed(feed);
+    await prepareSocialFeed(feed);
+    if (feed.previewToken !== token) return;
+    if (feed.platform !== 'youtube') return 'Ready to restream';
+    const wc = feed.window?.webContents;
+    if (!wc || wc.isDestroyed()) throw Error('Open the stream again to check playback.');
+    return wc.executeJavaScript(`(() => {
+        const media = window.ssappReadVideoFeed?.('index.m3u8');
+        if (media?.ended) return 'Broadcast ended';
+        if (media?.text) return 'Ready to restream';
+        const state = document.getElementById('movie_player')?.getPlayerResponse?.()?.playabilityStatus?.status;
+        if (state === 'LIVE_STREAM_OFFLINE') return 'Broadcast is offline';
+        if (state === 'LOGIN_REQUIRED') return 'Sign in to watch this broadcast';
+        if (['ERROR', 'UNPLAYABLE', 'AGE_CHECK_REQUIRED', 'CONTENT_CHECK_REQUIRED'].includes(state)) return 'Open the player to check playback';
+        return 'Waiting for video';
+    })()`);
+});
+
 ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
     requireSourceListFrame(event);
     const service = localMediaService;
@@ -9611,7 +9663,10 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         case 'rename': relay.rename(data.id, data.name); break;
         case 'remove': relay.remove(data.id); break;
         case 'choose-ffmpeg': await relay.chooseFFmpeg(mainWindow); break;
-        case 'start': relay.start(key, data.id); break;
+        case 'start':
+            if (service.videoFeeds.feeds.get(key)?.session && !service.isRunning()) await service.start();
+            relay.start(key, data.id);
+            break;
         case 'stop': relay.stop(key, data.id); break;
         default: throw new Error('Unknown restream action.');
     }
@@ -10563,10 +10618,12 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         });
         wc.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
             if (isMainFrame === false) return;
+            if (!_isInPlace) localMediaService?.videoFeeds.releasePreviews();
             mainWindowReadyForInjectorToasts = false;
         });
         wc.on('destroyed', () => {
             if (localMediaService && (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents === wc)) {
+                localMediaService.videoFeeds.releasePreviews();
                 localMediaService.videoFeeds.sync([]);
             }
             mainWindowReadyForInjectorToasts = false;
@@ -20574,6 +20631,16 @@ function createMenu() {
                             }
                         }
                     ]
+                },
+                {
+                    label: 'Restream video...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.show();
+                            mainWindow.focus();
+                            mainWindow.webContents.send('open-restream-video');
+                        }
+                    }
                 },
                 {
                     label: 'RTMP Input...',

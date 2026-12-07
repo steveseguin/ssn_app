@@ -142,6 +142,7 @@ class VideoRestream {
 			},
 			destinations: this.saved.map(({ id, name }) => ({
 				id, name, ...this.results.get(id),
+				...(this.jobs.get(id)?.websiteInput),
 				active: this.jobs.has(id),
 			})),
 		};
@@ -367,8 +368,8 @@ class VideoRestream {
 		if (this.jobs.has(id)) throw Error('This destination is already in use.');
 		if (!this.executable) throw Error('Choose FFmpeg before starting a restream.');
 		if (!direct && !this.service.isRunning()) throw Error('Start the local media server before restreaming.');
-		const owner = !direct && this.service.videoFeeds.getSourceOwner?.(feed);
-		if (!direct && feed.platform && (!owner || owner.isDestroyed())) throw Error('Activate this source before restreaming.');
+		const owner = !direct && !feed.session ? this.service.videoFeeds.getSourceOwner?.(feed) : null;
+		if (!direct && !feed.session && feed.platform && (!owner || owner.isDestroyed())) throw Error('Activate this source before restreaming.');
 		const url = this.destinationUrl(entry);
 		const urlId = publishingUrlId(url);
 		// Older lists can contain the same publishing URL under different destination IDs.
@@ -385,8 +386,10 @@ class VideoRestream {
 			if (this.jobs.get(id) === job && !job.stopping) this.record(job, 'Destination: ' + reason, true);
 		});
 		const job = { id, key, urlId, input, child, transport: new URL(url).protocol.slice(0, -1).toUpperCase(), rate: new MediaRate(), seconds: 0 };
+		if (feed.session) job.websiteInput = { watch: feed.watch, customSession: feed.customSession };
 		input.jobs.add(job);
 		this.jobs.set(id, job);
+		if (feed.session) feed.publishing = true;
 		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : 'Connecting' });
 		this.record(job, 'Connecting');
 		const failed = code => {
@@ -475,6 +478,11 @@ class VideoRestream {
 		job.input.jobs.delete(job);
 		job.child.kill('SIGKILL');
 		if (!job.input.jobs.size && this.inputs.get(job.key) === job.input) this.releaseInput(job.input);
+		const feed = this.service.videoFeeds.feeds.get(job.key);
+		if (feed?.session && !Array.from(this.jobs.values()).some(other => other.key === job.key)) {
+			feed.publishing = false;
+			this.service.videoFeeds.releaseInput(job.key);
+		}
 		if (child?.mediaError && Date.now() - child.mediaErrorTime < 30000) message = child.mediaError + '. ' + message;
 		const transfer = { bytes: job.rate.bytes, seconds: job.seconds };
 		const summary = transfer.bytes ? ' | ' + transfer.bytes + ' output bytes, ' + transfer.seconds + ' s' : '';

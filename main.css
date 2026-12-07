@@ -874,6 +874,30 @@ button {
   animation: menuAppear 0.2s ease-out;
 }
 
+.settings-menu[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(265px, calc(100vw - 8px));
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: inherit;
+}
+
+.settings-menu label.auto-activate-toggle:not(.hidden) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px;
+  box-sizing: border-box;
+  width: 100%;
+  font-size: 14px;
+  cursor: pointer;
+}
+
 @keyframes menuAppear {
   from {
     opacity: 0;
@@ -3589,6 +3613,17 @@ input:checked + .slider:before {
 
 /* Modal sizing helpers */
 #video-restream [data-add] { margin-top: 16px; }
+#video-restream [hidden], #restream-picker [hidden] { display: none !important; }
+#restream-picker form, #restream-picker label { display: grid; gap: 6px; }
+#restream-picker form button, #restream-picker [data-refresh] { justify-self: start; }
+#restream-picker .modal-body { display: grid; gap: 14px; }
+#video-restream .restream-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+#video-restream .restream-heading h2 { margin: 0; }
+#video-restream [data-source-session] { display: block; margin: 2px 0 6px; }
+#video-restream [data-input-info] { overflow-wrap: anywhere; }
+#video-restream[data-playback-ready="true"] [data-preview-status] { color: var(--success, #76d8a1); }
+#video-restream .restream-destinations-title { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+#video-restream .field-row { flex-wrap: wrap; }
 #video-restream form { margin-top: 12px; }
 #video-restream input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 #video-restream .rtmp-input-controls { flex-wrap: wrap; }
@@ -3598,7 +3633,6 @@ input:checked + .slider:before {
 #video-restream [data-rtmp-connection] .field-hint { display: inline; margin-left: 6px; }
 #video-restream .rtmp-input-copy { flex-wrap: wrap; margin-top: 6px; }
 #video-restream .rtmp-input-copy button { margin: 0; }
-#video-restream [hidden] { display: none; }
 #video-restream .restream-destination-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #video-restream [data-flow-stats]:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px 0; margin-bottom: 10px; border-block: 1px solid var(--border-subtle); }
 #video-restream .restream-numbers { font-variant-numeric: tabular-nums; }

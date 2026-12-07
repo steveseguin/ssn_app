@@ -148,7 +148,7 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 1. In SSApp, open **File > RTMP Input** and turn on **Enable RTMP input**. If the port is already in use, choose another port and enable the input again.
 2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Use **Copy server URL** and **Copy stream key** in SSApp to fill in the two OBS fields. Set OBS to H.264 video and AAC audio, then start streaming. SSApp shows **Receiving** when the feed is ready.
-3. In SSApp, choose **Add destination** and enter the publishing details for the channel you want to broadcast to. Use that channel's stream key even if you're already signed in for chat. If you use multiple channels on one platform, enter a **Name** for each. Use **Rename** to label a saved destination.
+3. Fill in the first destination and click **Save destination**. Click **Add destination...** for another channel. Use each channel's publishing key even if you're signed in for chat. If you use multiple channels on one platform, enter a **Name** for each. Use **Rename** to label a saved destination.
 
    | Destination | What to enter |
    | --- | --- |
@@ -168,7 +168,9 @@ If OBS disconnects, reconnect it, wait for **Receiving**, then click **Start** b
 
 ### Restream a live source
 
-For a YouTube, Twitch, or Kick broadcast, add the live source in **Standard** mode. Open the source's gear menu, enable **Local video feed**, and activate the source. Open **Restream...** from the same menu to choose destinations. For Meshcast, use **Add other source** with the Meshcast viewer link, then enable **Local video feed** and open **Restream...**.
+Open **File > Restream video...**, paste a YouTube, Twitch, or Kick watch or chat popout link, and click **Open stream**. For a saved source, choose **Restream video...** from its gear. A YouTube channel with several live broadcasts lets you choose one. If the broadcast requires an account, click **Sign in** and finish in the browser window. When playback is ready, save a destination and click **Start**.
+
+Chat can continue in its current mode. Closing the panel or stopping chat leaves active destinations running. Reopen **File > Restream video...** to manage an active input. For Meshcast, use **Add other source** with the Meshcast viewer link, enable **Local video feed** and open **Restream...**.
 
 If YouTube stops supplying video, choose **Show feed player** to see the playback message. For your own broadcast, sending OBS directly to **RTMP Input** lets you keep streaming independently of YouTube playback.
 

@@ -74,6 +74,11 @@ async function run() {
 				await evaluate(() => processData({ contents: { type: 'twitch', chatname: 'Offline viewer', chatmessage: 'Offline featured message' } }));
 				await until(() => evaluate(() => document.body.innerText.includes('Offline featured message')), 'Featured message');
 			}],
+			['stream-chat.html', 'preview=1', async (page, evaluate) => {
+				await until(() => evaluate(() => document.body.classList.contains('preview') &&
+					document.querySelector('#chat')?.textContent.includes('Rowan') &&
+					Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/themes/spotlight-compact.css'))), 'Spotlight preview with sample chat and styles');
+			}],
 			['multi-alerts.html', 'preview', async (page, evaluate) => {
 				await evaluate(() => window.postMessage({ multiAlertsPreview: { type: 'twitch', chatname: 'Offline supporter', hasDonation: '$5.00', donoValue: 5 } }, '*'));
 				await until(() => evaluate(() => Array.from(document.querySelectorAll('.alert-card')).some(card => card.textContent.includes('Offline supporter'))), 'Multi-alert donation');

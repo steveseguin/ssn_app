@@ -106,14 +106,14 @@ function closeSocialFeed(feed) {
 	feed.resources.clear();
 }
 
-async function openSocialFeed(feed, owner, signal) {
+async function openSocialFeed(feed, session, userAgent, signal) {
 	const { app, BrowserWindow } = require('electron');
 	const youtube = feed.platform === 'youtube';
-	if (signal.aborted || owner.isDestroyed()) throw Error('Activate the source to open this feed.');
+	if (signal.aborted) throw Error('The video feed was stopped.');
 	const win = new BrowserWindow({
 		show: false, width: 1280, height: 720, skipTaskbar: true,
 		webPreferences: {
-			session: owner.session, sandbox: true, contextIsolation: true, nodeIntegration: false,
+			session, sandbox: true, contextIsolation: true, nodeIntegration: false,
 			backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required'
 		}
 	});
@@ -131,7 +131,7 @@ async function openSocialFeed(feed, owner, signal) {
 		win.on('hide', () => scheduleIdleClose(feed));
 	}
 	wc.setAudioMuted(true);
-	wc.setUserAgent(owner.getUserAgent());
+	wc.setUserAgent(userAgent);
 	wc.setWindowOpenHandler(() => ({ action: 'deny' }));
 	const guardNavigation = (event, destination) => {
 		const url = new URL(typeof destination === 'string' ? destination : destination.url);
@@ -176,7 +176,7 @@ async function openSocialFeed(feed, owner, signal) {
 	for (let attempt = 0; attempt < 90; attempt++) {
 		for (const candidate of candidates) {
 			candidates.delete(candidate);
-			const response = await owner.session.fetch(candidate, { credentials: 'omit', redirect: 'error', signal });
+			const response = await session.fetch(candidate, { credentials: 'omit', redirect: 'error', signal });
 			if (!response.ok) { await response.body?.cancel(); continue; }
 			const master = selectVariant(await response.text(), candidate, feed.platform);
 			if (!master) continue;
@@ -193,16 +193,16 @@ async function openSocialFeed(feed, owner, signal) {
 }
 
 async function prepareSocialFeed(feed, getOwner) {
-	const owner = getOwner?.(feed);
-	if (!owner || owner.isDestroyed()) throw Error('Activate the source to open this feed.');
+	const owner = feed.session ? null : getOwner?.(feed);
+	if (!feed.session && (!owner || owner.isDestroyed())) throw Error('Activate the source to open this feed.');
 	if (feed.owner && feed.owner !== owner) closeSocialFeed(feed);
 	if (!feed.ready) {
 		feed.owner = owner;
 		feed.onOwnerClosed = () => closeSocialFeed(feed);
-		owner.once('destroyed', feed.onOwnerClosed);
+		owner?.once('destroyed', feed.onOwnerClosed);
 		const run = new AbortController();
 		feed.run = run;
-		feed.ready = openSocialFeed(feed, owner, run.signal).catch(error => {
+		feed.ready = openSocialFeed(feed, feed.session || owner.session, feed.userAgent || owner.getUserAgent(), run.signal).catch(error => {
 			if (feed.run === run) closeSocialFeed(feed);
 			throw error;
 		});
@@ -213,7 +213,7 @@ async function prepareSocialFeed(feed, getOwner) {
 // Release a producer after the last player stops reloading its live playlist.
 // Concurrent startup requests share the same producer.
 function scheduleIdleClose(feed) {
-	if (feed.readers || !feed.ready || feed.window?.isVisible()) return;
+	if (feed.readers || feed.previewToken || feed.publishing || !feed.ready || feed.window?.isVisible()) return;
 	clearTimeout(feed.idle);
 	feed.idle = setTimeout(() => closeSocialFeed(feed), 45000);
 	feed.idle.unref();
