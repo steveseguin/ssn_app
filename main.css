@@ -743,6 +743,10 @@ body {
   vertical-align: middle;
 }
 
+.entry[data-source-id][data-target="ebay"] [data-sourcename]:not(:empty)::before {
+  content: var(--ebay-event-id-label, 'Event ID');
+}
+
 .button {
   cursor: pointer;
   display: inline-block;

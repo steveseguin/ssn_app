@@ -384,10 +384,20 @@ async function postGoogleTokenRequest(params) {
     const response = await fetch(GOOGLE_TOKEN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(params).toString()
+        body: new URLSearchParams(params).toString(),
+        signal: params.grant_type === "refresh_token" ? AbortSignal.timeout(YOUTUBE_API_TIMEOUT_MS) : undefined
     });
     const payload = await readJsonResponse(response);
     if (!response.ok) {
+        // Electron IPC only preserves the message of errors thrown during custom-project refresh.
+        if (params.grant_type === "refresh_token") {
+            if (response.status === 408 || response.status === 429 || response.status >= 500) {
+                throw new Error(`YouTube token refresh temporarily unavailable (HTTP ${response.status}).`);
+            }
+            if (response.status === 400 && payload?.error === "invalid_grant") {
+                throw new Error("invalid_grant: " + (payload.error_description || "YouTube authorization expired."));
+            }
+        }
         throw createTokenExchangeError("Google token request failed", response, payload);
     }
     return payload;
@@ -887,7 +897,9 @@ async function refreshStoredOwnerAuth(record) {
         client_id: DEFAULT_YT_CLIENT_ID
     });
     if (!tokens || !tokens.access_token) {
-        throw new Error("YouTube owner token refresh did not return an access token.");
+        const error = new Error("YouTube owner token refresh did not return an access token.");
+        error.code = "SSAPP_YOUTUBE_AUTH_TEMPORARY";
+        throw error;
     }
     const expiresIn = Number(tokens.expires_in || 3600);
     const auths = getStoredOwnerAuths();
@@ -903,11 +915,12 @@ async function refreshStoredOwnerAuth(record) {
     return record;
 }
 
-async function getOwnerAccessToken(authRef) {
+async function getOwnerAccessToken(authRef, rejectedToken) {
     const auths = getStoredOwnerAuths();
     let record = auths[authRef];
     if (!record) throw new Error("YouTube owner sign-in was not found. Please sign in again.");
-    if (!record.expiresAt || record.expiresAt <= Date.now() + 60000) {
+    if (!record.expiresAt || record.expiresAt <= Date.now() + 60000 ||
+        (rejectedToken && revealSecret(record.accessToken) === rejectedToken)) {
         let refresh = ownerTokenRefreshes.get(authRef);
         if (!refresh) {
             refresh = refreshStoredOwnerAuth(record);
@@ -999,10 +1012,9 @@ async function sendYouTubeOwnerMessage(binding, message, isCurrent) {
     } catch (error) {
         if (writing) return failure("youtube_send_uncertain", "The YouTube send could not be confirmed. Check YouTube chat before retrying.");
         if (!(await isCurrent())) return changed();
-        const status = Number(error?.status);
         const reasons = (error?.payload?.error?.errors || []).map(item => item.reason);
         if (reasons.includes("quotaExceeded")) return failure("youtube_quota_exceeded", "YouTube's shared API quota is exhausted. Try again later.");
-        if (status === 400 || status === 401 || /invalid_grant|sign.in|refresh token/i.test(error?.message || "")) {
+        if (normalizeYouTubeOwnerError(error).code === "SSAPP_YOUTUBE_OWNER_AUTH_REQUIRED") {
             return failure("youtube_signin_required", "YouTube authorization expired. Reconnect under Manage Sign-In.");
         }
         return failure("youtube_send_not_ready", "Could not prepare the YouTube send. Check your connection and try again.");
@@ -1099,9 +1111,19 @@ async function checkOwnerBroadcastEndTimes(broadcasts, accessToken) {
 
 async function fetchYouTubeOwnerBroadcasts(payload = {}) {
     const authRef = String(payload.authRef || "").trim();
-    const channelId = String(payload.channelId || "").trim();
     if (!authRef) throw new Error("Missing YouTube owner auth reference.");
-    const { accessToken, record } = await getOwnerAccessToken(authRef);
+    const auth = await getOwnerAccessToken(authRef);
+    try {
+        return await listYouTubeOwnerBroadcasts(payload, auth);
+    } catch (error) {
+        if (error.status !== 401) throw error;
+        // A cached access token can stop working before its saved expiration time.
+        return listYouTubeOwnerBroadcasts(payload, await getOwnerAccessToken(authRef, auth.accessToken));
+    }
+}
+
+async function listYouTubeOwnerBroadcasts(payload, { accessToken, record }) {
+    const channelId = String(payload.channelId || "").trim();
     const statuses = Array.isArray(payload.statuses) && payload.statuses.length
         ? payload.statuses
         : OWNER_BROADCAST_STATUSES;
@@ -1139,7 +1161,7 @@ async function fetchYouTubeOwnerBroadcasts(payload = {}) {
     };
 }
 
-function normalizeYouTubeOwnerDiscoveryError(error) {
+function normalizeYouTubeOwnerError(error) {
     const message = String(error?.message || error || "YouTube owner discovery failed.");
     const status = Number.isFinite(Number(error?.status)) ? Number(error.status) : null;
     const reasons = Array.isArray(error?.payload?.error?.errors)
@@ -1156,9 +1178,10 @@ function normalizeYouTubeOwnerDiscoveryError(error) {
     ];
 
     let code = "SSAPP_YOUTUBE_OWNER_DISCOVERY_FAILED";
-    if (error?.code === "SSAPP_YOUTUBE_API_TIMEOUT" || networkTokens.some(token => searchable.includes(token))) {
+    if (error?.code === "SSAPP_YOUTUBE_API_TIMEOUT" || error?.code === "SSAPP_YOUTUBE_AUTH_TEMPORARY" ||
+        status === 408 || status === 429 || status >= 500 || networkTokens.some(token => searchable.includes(token))) {
         code = "SSAPP_YOUTUBE_DISCOVERY_NETWORK";
-    } else if (status === 401 || authTokens.some(token => searchable.includes(token))) {
+    } else if (status === 401 || error?.payload?.error === "invalid_grant" || authTokens.some(token => searchable.includes(token))) {
         code = "SSAPP_YOUTUBE_OWNER_AUTH_REQUIRED";
     }
 
@@ -1328,7 +1351,7 @@ function setupYouTubeOAuthHandler(options = {}) {
             } catch (error) {
                 return {
                     success: false,
-                    error: normalizeYouTubeOwnerDiscoveryError(error)
+                    error: normalizeYouTubeOwnerError(error)
                 };
             }
         });
@@ -1346,7 +1369,7 @@ module.exports = {
     clearYouTubeOwnerAuthStore,
     sendYouTubeOwnerMessage,
     __test: {
-        normalizeYouTubeOwnerDiscoveryError,
+        normalizeYouTubeOwnerDiscoveryError: normalizeYouTubeOwnerError,
         runLoopbackOAuthSession
     }
 };

@@ -184,7 +184,7 @@ async function chooseSellerStreams(group, existingSourceId = null) {
             const streams = await discoverSellerStreams(group, current);
             if (!current()) { if (picker.resolvePromise === resolver) picker.hide(); return; }
             picker.streams = streams;
-            if (!streams.length) message(translate('setup.empty'));
+            if (!streams.length) message(translate(group.target === 'ebay' ? 'setup.ebayEmpty' : 'setup.empty'));
             else { picker.streamList.replaceChildren(); await picker.createStreamElements(streams, group.username, false); }
         } catch (error) {
             if (current()) message(error.message || 'Could not load streams. Try Refresh.');
