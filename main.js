@@ -9582,7 +9582,7 @@ ipcMain.handle('video-feed:select', (event, source, token) => {
     const partition = name === 'AUTO' ? video.platform : name.startsWith('default-')
         ? name.slice(8).trim() || video.platform : 'custom-' + name;
     const ses = session.fromPartition('persist:' + partition);
-    const userAgent = source.userAgent && source.userAgent !== 'AUTO' && source.userAgent.includes('/')
+    const userAgent = typeof source.userAgent === 'string' && source.userAgent.trim() && source.userAgent !== 'AUTO'
         ? source.userAgent : ses.getUserAgent();
     return localMediaService.videoFeeds.selectInput(source, ses, userAgent, token);
 });
@@ -9591,10 +9591,15 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     requireSourceListFrame(event);
     const feeds = localMediaService.videoFeeds;
     if (action === 'list') {
-        const active = Array.from(feeds.feeds, ([key, feed]) => ({ key, feed })).filter(({ feed }) => feed.publishing)
-            .map(({ key, feed }) => ({ key, target: feed.platform, url: feed.watch, title: feed.label,
-                customSession: feed.customSession, userAgent: feed.userAgent }));
-        if (localMediaService.restream?.rtmp?.jobs.size) active.push({ key: 'rtmp-input' });
+        const active = [];
+        const keys = new Set(Array.from(localMediaService.restream?.jobs.values() || [], job => job.key));
+        for (const key of keys) {
+            const feed = feeds.feeds.get(key);
+            if (key === 'rtmp-input') active.push({ key });
+            else if (feed?.sourceId) active.push({ key, sourceId: feed.sourceId });
+            else if (feed?.session) active.push({ key, target: feed.platform, url: feed.watch, title: feed.label,
+                customSession: feed.customSession, userAgent: feed.userAgent });
+        }
         return active;
     }
     const feed = feeds.feeds.get(key);
@@ -22350,8 +22355,24 @@ ipcMain.handle("tiktokGenerateSigningParameters", async (_event, args = {}) => {
     }
 });
 
+async function isTikTokReplyController(event) {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false;
+    if (trustedVoicePage(event, ['background'], true)) return true;
+
+    // The source list selects the local controller from the development, cache or bundled assets.
+    const frame = event.senderFrame;
+    const root = event.sender.mainFrame;
+    if (!frame || frame.parent !== root || !isSourceListUrl(root.url) || !frame.url.startsWith('file:')) return false;
+    try {
+        const file = fileURLToPath(frame.url);
+        if (path.basename(file) !== 'background.html') return false;
+        const selected = await root.executeJavaScript("document.getElementById('frame2')?.src");
+        return file === fileURLToPath(selected);
+    } catch (_) { return false; }
+}
+
 ipcMain.handle("tiktok-euler-source-reply", async (event, { tabId, roomId, message } = {}) => {
-    if (!mainWindow || event.sender !== mainWindow.webContents || !trustedVoicePage(event, ['background'], true)) {
+    if (!await isTikTokReplyController(event)) {
         return { success: false, error: 'TikTok command replies require the SSApp chat controller.' };
     }
     const view = getActiveBrowserView(tabId);

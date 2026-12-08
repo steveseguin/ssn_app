@@ -6222,6 +6222,9 @@
             let source = sourceId ? stateManager.getSource(sourceId) : null;
             if (!source) return;
 
+            const settingsMenu = menuItem.closest('.settings-menu');
+            if (settingsMenu) setSettingsMenuOpen(settingsMenu._ssappSettingsTrigger, settingsMenu, false, { restoreFocus: true });
+
             if (typeof source.twitchMainBotAuthorizationReady !== 'boolean') {
                 await refreshTwitchBotAccountStatus(entry);
                 source = stateManager.getSource(sourceId) || source;

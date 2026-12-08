@@ -103,8 +103,14 @@ function publishingUrl(server, key) {
 
 function publishingUrlId(url) {
 	// Only the scheme and host ignore case. FFmpeg receives the original URL.
-	const canonical = url.replace(/^(rtmps?:\/\/)([^/?]*@)?([^/?]+)/i,
-		(_, scheme, credentials = '', host) => scheme.toLowerCase() + credentials + host.toLowerCase());
+	const canonical = url.replace(/^(rtmps?:\/\/)([^/?]*@)?([^/?]+)/i, (_, scheme, credentials = '', host) => {
+		scheme = scheme.toLowerCase();
+		const parsed = new URL(url);
+		const hostname = host.startsWith('[') ? parsed.hostname : host.replace(/:[0-9]+$/, '').toLowerCase();
+		const defaultPort = scheme === 'rtmp://' ? '1935' : '443';
+		const port = parsed.port && parsed.port !== defaultPort ? ':' + parsed.port : '';
+		return scheme + credentials + hostname + port;
+	});
 	return createHash('sha256').update(canonical).digest('hex');
 }
 

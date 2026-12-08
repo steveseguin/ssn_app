@@ -1,7 +1,7 @@
 'use strict';
 
 let videoRestreamStatus;
-const restreamPlatforms = { youtube: 'YouTube', twitch: 'Twitch', kick: 'Kick' };
+const restreamPlatforms = { youtube: 'YouTube', youtubeshorts: 'YouTube Shorts', twitch: 'Twitch', kick: 'Kick', meshcast: 'Meshcast' };
 
 function restreamSessionLabel(source) {
     return source.customSession === 'default' ? 'default (custom)' : getSessionDisplayNameForSource(source);
@@ -60,10 +60,14 @@ async function chooseRestreamInput(group) {
     const open = source => openVideoRestream(null, source);
     const sources = stateManager.getSources().map(getRestreamSource).filter(Boolean);
     const form = panel.querySelector('form');
+    const input = form.querySelector('input');
+    const status = panel.querySelector('[data-discovery]');
+    const refresh = panel.querySelector('[data-refresh]');
+    let choosingSession = false;
     if (!group) label.before(form);
     form.onsubmit = event => {
         event.preventDefault();
-        const url = form.querySelector('input').value.trim();
+        const url = input.value.trim();
         const source = ['youtube', 'twitch', 'kick'].map(target => getRestreamSource({ target, url })).find(Boolean);
         const error = panel.querySelector('[data-link-error]');
         error.hidden = !!source;
@@ -74,14 +78,15 @@ async function chooseRestreamInput(group) {
             matches.set(session, saved);
         }
         if (matches.size <= 1) return open(matches.values().next().value || source);
+        choosingSession = true;
+        status.hidden = true;
+        refresh.hidden = !group;
         options('Browser session', Array.from(matches.values(), saved => ({
             label: restreamSessionLabel(saved), open: () => open(saved)
         })));
         select.focus();
     };
     if (group) {
-        const status = panel.querySelector('[data-discovery]');
-        const refresh = panel.querySelector('[data-refresh]');
         refresh.onclick = () => chooseRestreamInput(group);
         status.hidden = false;
         status.textContent = 'Checking live broadcasts...';
@@ -93,33 +98,45 @@ async function chooseRestreamInput(group) {
                     ? await resolvePublicYouTubeIdentifier(group.username) : group.username;
                 streams = id ? await fetchPublicYouTubeGroupStreams(id, group.target === 'youtubeshorts', 0) : [];
             }
-            if (!modal.isConnected) return;
+            if (!modal.isConnected || choosingSession) return;
             const live = streams.filter(stream => stream.status === 'live' && !stream.actualEndTime)
                 .map(stream => getRestreamSource({ ...group, ...stream, target: group.target,
                     customSession: stateManager.getSources({ groupId: group.id }).find(s => s.videoId === stream.videoId)?.customSession || group.customSession,
                     url: 'https://www.youtube.com/watch?v=' + stream.videoId })).filter(Boolean);
-            if (live.length === 1) return open(live[0]);
+            if (live.length === 1 && !input.value.trim()) return open(live[0]);
             options('Live broadcast', live.map(source => ({ label: source.title, open: () => open(source) })));
             status.hidden = !!live.length;
             status.textContent = 'No live broadcasts found.';
-        } catch (error) { status.textContent = error.message || 'Could not check this channel.'; }
+        } catch (error) {
+            if (!modal.isConnected || choosingSession) return;
+            status.textContent = error.message || 'Could not check this channel.';
+        }
         refresh.hidden = false;
     } else {
         const groups = stateManager.getGroups().filter(g => isYouTubeTarget(g.target));
         options('Saved source', [...groups.map(g => ({ label: 'YouTube / ' + (g.channelTitle || g.username), open: () => chooseRestreamInput(g) })),
             ...sources.map(s => ({ label: restreamPlatforms[s.target] + ' / ' + s.title + ' (' + restreamSessionLabel(s) + ')', open: () => open(s) }))]);
-        form.querySelector('input').focus();
+        input.focus();
         const active = await ipcRenderer.invoke('video-feed:preview', 'list');
         if (!modal.isConnected) return;
         const list = panel.querySelector('[data-active-inputs]');
         for (const source of active) {
             const button = document.createElement('button');
-            button.textContent = source.key === 'rtmp-input' ? 'OBS / RTMP input' :
-                restreamPlatforms[source.target] + ' / ' + source.title + ' (' + restreamSessionLabel(source) + ')';
-            button.onclick = () => source.key === 'rtmp-input' ? openVideoRestream() : open(source);
+            if (source.sourceId) {
+                const saved = stateManager.getSource(source.sourceId);
+                const row = document.querySelector('#sources [data-source-id="' + CSS.escape(source.sourceId) + '"]');
+                if (!row || saved?.localVideoFeedKey !== source.key) continue;
+                button.textContent = restreamPlatforms[saved.target] +
+                    ' / ' + (saved.title || saved.username || saved.url) + ' (' + restreamSessionLabel(saved) + ')';
+                button.onclick = () => openVideoRestream(row);
+            } else {
+                button.textContent = source.key === 'rtmp-input' ? 'OBS / RTMP input' :
+                    restreamPlatforms[source.target] + ' / ' + source.title + ' (' + restreamSessionLabel(source) + ')';
+                button.onclick = () => source.key === 'rtmp-input' ? openVideoRestream() : open(source);
+            }
             list.append(button);
         }
-        list.hidden = !active.length;
+        list.hidden = !list.querySelector('button');
     }
 }
 
