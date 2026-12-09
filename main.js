@@ -9621,11 +9621,14 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     return wc.executeJavaScript(`(() => {
         const media = window.ssappReadVideoFeed?.('index.m3u8');
         if (media?.ended) return 'Broadcast ended';
-        if (media?.text) return 'Ready to restream';
-        const state = document.getElementById('movie_player')?.getPlayerResponse?.()?.playabilityStatus?.status;
+        const player = document.getElementById('movie_player');
+        const state = player?.getPlayerResponse?.()?.playabilityStatus?.status;
         if (state === 'LIVE_STREAM_OFFLINE') return 'Broadcast is offline';
         if (state === 'LOGIN_REQUIRED') return 'Sign in to watch this broadcast';
         if (['ERROR', 'UNPLAYABLE', 'AGE_CHECK_REQUIRED', 'CONTENT_CHECK_REQUIRED'].includes(state)) return 'Open the player to check playback';
+        if (media?.playerError) return 'YouTube stopped playback';
+        if (media?.text) return 'Ready to restream';
+        if (player?.classList.contains('ad-showing')) return 'Waiting for the YouTube ad to finish';
         return 'Waiting for video';
     })()`);
 });

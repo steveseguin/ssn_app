@@ -158,7 +158,7 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 4. If SSApp asks for FFmpeg, click **Choose FFmpeg...** and select the installed executable. Click **Start** beside each destination you want live and look for **Streaming** on its row. **Incoming** shows the feed from OBS. **Outgoing** shows the combined bitrate sent to all running destinations.
 
-SSApp forwards the same encoded video and audio to each destination. Choose a resolution and bitrate they all accept, and allow upload bandwidth for each copy. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+Passthrough is automatic. SSApp forwards the same encoded video and audio to each destination. Choose a resolution and bitrate they all accept, and allow upload bandwidth for each copy. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
 
 ### Go live again
 
@@ -172,7 +172,7 @@ Open **File > Restream video...**, paste a YouTube, Twitch, or Kick watch or cha
 
 Chat can continue in its current mode. Closing the panel or stopping chat leaves active destinations running. Reopen **File > Restream video...** to manage an active input. For Meshcast, use **Add other source** with the Meshcast viewer link, enable **Local video feed** and open **Restream...**.
 
-If YouTube stops supplying video, choose **Show feed player** to see the playback message. For your own broadcast, sending OBS directly to **RTMP Input** lets you keep streaming independently of YouTube playback.
+If YouTube stops playback, choose **Show feed player** to see its message. Choose **Retry playback**, wait for **Ready to restream**, then start the destinations again. If YouTube keeps stopping during your own broadcast, send OBS directly to **RTMP Input**.
 
 ## Local voice features
 

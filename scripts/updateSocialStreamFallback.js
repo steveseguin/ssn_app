@@ -109,6 +109,7 @@ const BASE_PATTERNS = [
     '/games/stream-packs.js',
     '/themes/previews/chat/*.webp',
     '/themes/collections.css',
+    '/themes/illustrated-packs/**',
     '/themes/alert-styles/motion.css',
     '/themes/alert-styles/*.webp',
     '/themes/featured-styles/artwork.css',

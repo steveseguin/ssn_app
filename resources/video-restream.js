@@ -9,7 +9,9 @@ const { dialog, safeStorage } = require('electron');
 const Store = require('electron-store');
 
 const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
-const MAX_OUTPUT_QUEUE = 4 * 1024 * 1024;
+const BASE_OUTPUT_QUEUE = 4 * 1024 * 1024;
+const MAX_OUTPUT_QUEUE = 12 * 1024 * 1024;
+const UPLOAD_TIMEOUT_SECONDS = 10;
 const MAX_LOG_ENTRIES = 100;
 const STALL_MS = 15000;
 const TLS_CERTIFICATE_ERROR = 'TLS certificate verification failed';
@@ -112,6 +114,12 @@ function publishingUrlId(url) {
 		return scheme + credentials + hostname + port;
 	});
 	return createHash('sha256').update(canonical).digest('hex');
+}
+
+// Kick can supply just the IVS host. FFmpeg needs the RTMP application
+// between that host and the stream key, even though OBS accepts them separately.
+function kickPublishingUrl(url) {
+	return url.replace(/^(rtmps:\/\/[a-z0-9-]+\.global-contribute\.live-video\.net(?::443)?)(\/sk_[\w-]+)$/i, '$1/app$2');
 }
 
 class VideoRestream {
@@ -244,13 +252,18 @@ class VideoRestream {
 	}
 
 	destinationUrl(entry) {
-		if (this.temporary.has(entry.id)) return this.temporary.get(entry.id);
-		try { return safeStorage.decryptString(Buffer.from(entry.protectedUrl, 'base64')); }
-		catch (_) { throw Error('Remove this destination and enter its stream key again.'); }
+		let url = this.temporary.get(entry.id);
+		if (!url) {
+			try { url = safeStorage.decryptString(Buffer.from(entry.protectedUrl, 'base64')); }
+			catch (_) { throw Error('Remove this destination and enter its stream key again.'); }
+		}
+		// Older presets stored only the URL and a user-editable destination name.
+		return entry.service === undefined ? kickPublishingUrl(url) : url;
 	}
 
 	add({ name, service, server, key }) {
-		const url = publishingUrl(server, key);
+		let url = publishingUrl(server, key);
+		if (service === 'Kick') url = kickPublishingUrl(url);
 		const urlId = publishingUrlId(url);
 		for (const entry of this.saved) {
 			let existing;
@@ -263,7 +276,7 @@ class VideoRestream {
 			label = service;
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
 		}
-		const entry = { id: randomUUID(), name: label || new URL(url).hostname };
+		const entry = { id: randomUUID(), name: label || new URL(url).hostname, service: service || '' };
 		if (this.canSaveKeys()) entry.protectedUrl = safeStorage.encryptString(url).toString('base64');
 		const next = [...this.saved, entry];
 		if (entry.protectedUrl) this.store.set('destinations', next.filter(item => item.protectedUrl));
@@ -293,6 +306,7 @@ class VideoRestream {
 	// A single HLS reader copies the encoded tracks into a transport stream.
 	// A blocked publisher has its own bounded pipe and cannot stall another.
 	openInput(key, feed, owner) {
+		feed.playbackError = null;
 		const inputUrl = 'http://' + this.service.host + ':' + this.service.state.port + '/video-feed/' + key + '/index.m3u8';
 		// Twitch and Kick transport streams carry AAC headers needed by the shared MPEG-TS pipe.
 		// Each publisher converts the audio for FLV after reading that pipe.
@@ -328,10 +342,11 @@ class VideoRestream {
 		child.once('error', error => this.stopInput(input, 'Could not run FFmpeg. Choose its executable again.', true, child, error.code));
 		child.once('close', (code, signal) => {
 			if (this.inputs.get(key) !== input) return;
-			if (code !== 0) return this.stopInput(input, 'Could not read H.264 video and AAC audio. Check the source player and start again.', true, child, code ?? signal);
+			if (code !== 0) return this.stopInput(input, feed.playbackError || 'Could not read H.264 video and AAC audio. Check the source player and start again.', true, child, code ?? signal);
 			// Let publishers flush their final packets on a normal end of stream.
 			for (const job of input.jobs) {
 				job.ended = true;
+				job.sourceError = feed.playbackError;
 				job.child.stdin.end();
 			}
 			this.releaseInput(input);
@@ -341,8 +356,15 @@ class VideoRestream {
 
 	writeInput(job, chunk) {
 		const pipe = job.child.stdin;
-		if (pipe.writableLength + chunk.length > MAX_OUTPUT_QUEUE) this.finish(job, 'Upload fell behind. Check the connection and start again.', true);
-		else if (pipe.writable) pipe.write(chunk);
+		const queued = pipe.writableLength + chunk.length;
+		if (queued > BASE_OUTPUT_QUEUE) {
+			// At 8 Mbps, 4 MiB fills in about four seconds. Allow an established
+			// upload time to drain the pipe, with a separate hard cap per destination.
+			if (queued > MAX_OUTPUT_QUEUE || !job.rate.last || performance.now() - job.rate.last >= UPLOAD_TIMEOUT_SECONDS * 1000) {
+				return this.finish(job, 'Upload fell behind. Check the connection and start this destination again.', true);
+			}
+		}
+		if (pipe.writable) pipe.write(chunk);
 	}
 
 	run(args, stdin, reportError, readHeader) {
@@ -386,7 +408,7 @@ class VideoRestream {
 		const child = this.run([
 			'-nostdin', '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:1', '-threads', '1',
 			'-f', direct ? 'flv' : 'mpegts', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy',
-			'-bsf:a', 'aac_adtstoasc', '-flvflags', 'no_duration_filesize', '-rw_timeout', '10000000',
+			'-bsf:a', 'aac_adtstoasc', '-flvflags', 'no_duration_filesize', '-rw_timeout', String(UPLOAD_TIMEOUT_SECONDS * 1000000),
 			...(url.toLowerCase().startsWith('rtmps:') ? ['-tls_verify', '1'] : []), '-f', 'flv', url,
 		], 'pipe', reason => {
 			if (this.jobs.get(id) === job && !job.stopping) this.record(job, 'Destination: ' + reason, true);
@@ -400,9 +422,9 @@ class VideoRestream {
 		this.record(job, 'Connecting');
 		const failed = code => {
 			if (job.stopping) return this.finish(job, 'Stopped');
-			const message = child.mediaError === TLS_CERTIFICATE_ERROR
-				? 'Upload failed. Check the RTMPS server address and its certificate, then start again.'
-				: 'Upload failed. Check the server and stream key, then start again.';
+			let message = 'Upload failed. Check the server and stream key, then start again.';
+			if (child.mediaError === TLS_CERTIFICATE_ERROR) message = 'Upload failed. Check the RTMPS server address and its certificate, then start again.';
+			else if (job.seconds > 0) message = 'Upload interrupted. Check the connection and start this destination again.';
 			this.finish(job, message, true, child, code);
 		};
 		child.once('error', error => failed(error.code));

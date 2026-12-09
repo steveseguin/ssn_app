@@ -231,9 +231,17 @@ module.exports = function installFeed(id) {
 	// Read by the main process only in this dedicated playback window.
 	window.ssappReadVideoFeed = name => {
 		const active = program();
-		if (ended) {
-			// New players still see an offline broadcast. Existing players can drain their rendition playlists.
-			if (name === 'index.m3u8' || !tracks.audio.length || !tracks.video.length) return { ended: true };
+		const player = document.getElementById('movie_player');
+		const playerError = !ended && player?.getPlayerState?.() === -1 && !!player.getVideoData?.()?.errorCode &&
+			!player.classList.contains('ad-showing');
+		if (playerError) {
+			const current = player.querySelector('video.html5-main-video');
+			if (player.getPlayerResponse?.()?.videoDetails?.videoId !== id || current?.mediaKeys ||
+				protectedGroups.has(currentGroup) || protectedGroups.has(groups.get(current?.currentSrc))) return { playerError: true };
+		}
+		if (ended || playerError) {
+			// Let existing readers drain the advertised audio and video after a terminal player error, too.
+			if (name === 'index.m3u8' || !tracks.audio.length || !tracks.video.length) return { ended, playerError };
 		} else if (!active || active.group !== currentGroup || !tracks.audio.length || !tracks.video.length) return { pending: reason };
 		const video = tracks.video.at(-1), audio = tracks.audio.at(-1);
 		if (name === 'index.m3u8') {
@@ -249,8 +257,8 @@ module.exports = function installFeed(id) {
 					if (row.discontinuity) list.push('#EXT-X-DISCONTINUITY');
 					list.push('#EXT-X-MAP:URI="' + prefix + row.number + '.mp4"', '#EXTINF:' + row.duration.toFixed(6) + ',', prefix + row.number + '.m4s');
 				}
-				if (ended) list.push('#EXT-X-ENDLIST');
-				return { text: list.join('\n') + '\n' };
+				if (ended || playerError) list.push('#EXT-X-ENDLIST');
+				return { text: list.join('\n') + '\n', playerError };
 			}
 			for (const row of rows) {
 				if (name === prefix + row.number + '.mp4') return { bytes: row.init.slice().buffer };

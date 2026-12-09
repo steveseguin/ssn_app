@@ -101,6 +101,7 @@ function closeSocialFeed(feed) {
 	feed.owner?.removeListener('destroyed', feed.onOwnerClosed);
 	feed.owner = null;
 	feed.ready = null;
+	feed.playbackError = null;
 	feed.playlist = null;
 	feed.master = null;
 	feed.resources.clear();
@@ -240,6 +241,10 @@ async function serveYoutubeFeed(feed, name, req, res) {
 		const media = await wc.executeJavaScript('window.ssappReadVideoFeed?.(' + JSON.stringify(name) + ')');
 		if (media === null) return res.writeHead(404).end();
 		if (media?.ended) return res.writeHead(410).end('This live broadcast has ended.');
+		if (media?.playerError) {
+			feed.playbackError = 'YouTube stopped playback. Open the feed player and retry playback.';
+			if (!media.text) return res.writeHead(503).end(feed.playbackError);
+		}
 		if (media && !media.pending) {
 			const body = media.text ? Buffer.from(media.text) : Buffer.from(media.bytes);
 			res.writeHead(200, { 'Content-Type': media.text ? 'application/vnd.apple.mpegurl' : name.startsWith('audio') ? 'audio/mp4' : 'video/mp4', 'Content-Length': body.length, 'Cache-Control': 'no-store' });

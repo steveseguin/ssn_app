@@ -38,11 +38,11 @@ async function chooseRestreamInput(group) {
                 <label data-picker-label hidden><span></span><select class="modal-input"></select></label>
                 <p class="field-hint" role="status" data-discovery hidden></p>
                 <button type="button" class="btn-secondary" data-refresh hidden>Check again</button>
-                <form><label>Stream or chat popout link<input class="modal-input" type="url" required placeholder="YouTube, Twitch or Kick"></label>
+                <form><label>Live video link<input class="modal-input" type="url" required placeholder="YouTube, Twitch or Kick" title="A watch link or chat popout link opens the same video."></label>
                     <button type="submit">Open stream</button></form>
                 <p class="field-hint" role="alert" data-link-error hidden></p>
             </div>
-            <div class="modal-footer"><button type="button" class="btn-secondary" data-obs>OBS / RTMP input...</button>
+            <div class="modal-footer"><button type="button" class="btn-secondary" data-obs>Use video from OBS...</button>
                 <button type="button" class="btn-secondary" data-close>Close</button></div>
         </div>`);
     const panel = modal.querySelector('#restream-picker');
@@ -71,7 +71,7 @@ async function chooseRestreamInput(group) {
         const source = ['youtube', 'twitch', 'kick'].map(target => getRestreamSource({ target, url })).find(Boolean);
         const error = panel.querySelector('[data-link-error]');
         error.hidden = !!source;
-        if (!source) { error.textContent = 'Paste a live stream or chat popout link from YouTube, Twitch or Kick.'; return; }
+        if (!source) { error.textContent = 'Paste a YouTube, Twitch or Kick watch link. A chat popout link also works.'; return; }
         const matches = new Map();
         for (const saved of sources.filter(saved => saved.url === source.url)) {
             const session = saved.customSession === 'default-' + saved.target ? 'AUTO' : saved.customSession;
@@ -162,13 +162,13 @@ function updateVideoRestreamBadge(row, source) {
 
 function updateVideoRestreamStatus(status) {
     const panel = document.getElementById('video-restream');
+    let checkPlayback = false;
     for (const entry of status.destinations) {
-        if (entry.message === 'Source ended' && panel?.dataset.key === entry.key &&
-            videoRestreamStatus?.destinations.some(previous => previous.id === entry.id && previous.active)) {
-            panel.onBroadcastEnded?.();
-        }
-        if (entry.failed && panel?.dataset.key !== entry.key &&
-            videoRestreamStatus?.destinations.some(previous => previous.id === entry.id && previous.active)) {
+        if (!videoRestreamStatus?.destinations.some(previous => previous.id === entry.id && previous.active)) continue;
+        if (panel?.dataset.key === entry.key) {
+            if (entry.message === 'Source ended') panel.onBroadcastEnded?.();
+            else if (entry.failed) checkPlayback = true;
+        } else if (entry.failed) {
             Toast.error(entry.name, entry.message);
         }
     }
@@ -178,6 +178,7 @@ function updateVideoRestreamStatus(status) {
         updateVideoRestreamBadge(row, stateManager.getSource(row.dataset.sourceId));
     });
     if (panel?.dataset.key) renderVideoDestinations(panel, status);
+    if (checkPlayback) panel.checkYoutubePlayback?.();
 }
 
 function restreamTransfer({ bytes, seconds }) {
@@ -200,7 +201,8 @@ function showVideoRestreamStats(panel, stats) {
     panel.querySelector('[data-input-format]').textContent = formatParts.join(' · ');
     const measured = stats.outputs.filter(output => output.kbps != null);
     panel.querySelector('[data-output-rate]').textContent = measured.length ?
-        rate(measured.reduce((sum, output) => sum + output.kbps, 0)) : stats.outputs.length ? 'Measuring' : 'Idle';
+        rate(measured.reduce((sum, output) => sum + output.kbps, 0)) : stats.outputs.length ? 'Measuring' :
+        input?.bytes ? 'No active destinations' : 'Idle';
     const outputById = new Map(stats.outputs.map(output => [output.id, output]));
     for (const row of panel.querySelectorAll('[data-destination-id]')) {
         const output = outputById.get(row.dataset.destinationId);
@@ -274,6 +276,7 @@ function renderVideoDestinations(panel, status) {
     panel.querySelector('[data-storage-help]').hidden = status.canSave;
     panel.querySelector('[data-action="copy-log"]').disabled = !status.hasLog;
     const active = status.destinations.some(entry => entry.active && entry.key === panel.dataset.key);
+    panel.querySelector('[data-retry]').textContent = active ? 'Check playback' : 'Retry playback';
     const showStats = active || (direct && status.rtmp.enabled);
     panel.querySelector('[data-flow-stats]').hidden = !showStats;
     if (showStats) panel.refreshStats?.();
@@ -288,7 +291,7 @@ async function openVideoRestream(item, video) {
     closeOtherSettingsMenus();
     const modal = showModal(`
         <div class="modal-content modal-md" id="video-restream">
-            <div class="restream-heading"><h2>${direct ? 'RTMP Input' : 'Restream video'}</h2>
+            <div class="restream-heading"><h2>${direct ? 'RTMP Input from OBS' : 'Restream video'}</h2>
                 <button type="button" class="btn-secondary" data-choose-input>Choose input...</button></div>
             ${direct ? `<div class="modal-body">
                 <div class="field-row rtmp-input-controls">
@@ -314,21 +317,21 @@ async function openVideoRestream(item, video) {
                 <button type="button" class="btn-secondary" data-retry hidden>Retry playback</button></div>
             <div data-flow-stats hidden>
                 <div title="Encoded media received from the local feed, averaged over five seconds.">
-                    <span class="field-hint">Incoming</span><strong data-input-rate class="restream-numbers">Waiting for media</strong>
+                    <span class="field-hint" data-input-label>Incoming</span><strong data-input-rate class="restream-numbers">Waiting for media</strong>
                     <small data-input-format class="field-hint" title="Video format reported when FFmpeg opened the feed."></small>
                 </div>
                 <div title="Media bytes written by FFmpeg across this source's destinations, averaged over five seconds.">
                     <span class="field-hint">Outgoing</span><strong data-output-rate class="restream-numbers">Measuring</strong>
                 </div>
             </div>
-            <h3 class="restream-destinations-title">Destinations</h3>
+            <h3 class="restream-destinations-title">Destinations <small class="field-hint" title="Each destination receives the original encoded video and audio.">Automatic passthrough</small></h3>
             <div data-destinations class="modal-body"></div>
             <button type="button" data-add aria-controls="restream-new-destination" aria-expanded="false" class="btn-secondary">Add destination...</button>
             <form class="modal-body hidden" id="restream-new-destination" autocomplete="off">
                 <label>Destination<select name="service" class="modal-input"><option>Twitch</option><option>Kick</option><option value="">Custom RTMP</option></select></label>
                 <label>Name<input name="name" class="modal-input" maxlength="80"></label>
-                <label>Server URL<input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
-                <label>Stream key<input name="key" type="password" class="modal-input" autocomplete="off"></label>
+                <label><span data-server-label>Server URL</span><input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
+                <label><span data-key-label>Stream key</span><input name="key" type="password" class="modal-input" autocomplete="off"></label>
                 <span data-storage-help class="field-hint" hidden>Secure storage is unavailable. Destinations last until you quit SSApp.</span>
                 <button type="submit">Save destination</button>
                 <button type="button" data-cancel-add class="btn-secondary" hidden>Cancel</button>
@@ -369,18 +372,25 @@ async function openVideoRestream(item, video) {
         const check = async (action = 'check', started = Date.now()) => {
             clearTimeout(timer);
             const id = ++checkId;
+            const previousReady = panel.dataset.playbackReady;
             retry.hidden = true;
             try {
                 const message = await preview(action);
                 if (!modal.isConnected || id !== checkId) return;
-                status.textContent = message || 'Playback unavailable';
+                const label = message || 'Playback unavailable';
+                if (status.textContent !== label) status.textContent = label;
                 panel.dataset.playbackReady = String(message === 'Ready to restream');
-                if (message === 'Waiting for video' && Date.now() - started < 120000) {
+                const waitingForAd = message === 'Waiting for the YouTube ad to finish';
+                if (message === 'Ready to restream' && video.target === 'youtube') {
+                    timer = setTimeout(() => check(), 5000);
+                } else if (waitingForAd) {
+                    timer = setTimeout(() => check(), 3000);
+                } else if (message === 'Waiting for video' && Date.now() - started < 120000) {
                     timer = setTimeout(() => check('check', started), 1500);
                 } else if (message === 'Waiting for video') {
                     status.textContent = 'Playback needs attention. Open the player or sign in.';
                 }
-                retry.hidden = message === 'Ready to restream' || (message === 'Waiting for video' && Date.now() - started < 8000);
+                retry.hidden = waitingForAd || message === 'Ready to restream' || (message === 'Waiting for video' && Date.now() - started < 8000);
             } catch (error) {
                 if (!modal.isConnected || id !== checkId) return;
                 status.textContent = 'Playback unavailable. Check that the stream is live or sign in.';
@@ -388,8 +398,9 @@ async function openVideoRestream(item, video) {
                 panel.dataset.playbackReady = 'false';
                 retry.hidden = false;
             }
-            if (videoRestreamStatus) renderVideoDestinations(panel, videoRestreamStatus);
+            if (videoRestreamStatus && previousReady !== panel.dataset.playbackReady) renderVideoDestinations(panel, videoRestreamStatus);
         };
+        if (video.target === 'youtube') panel.checkYoutubePlayback = () => check();
         retry.onclick = () => { status.textContent = 'Checking playback...'; check('retry'); };
         const signin = panel.querySelector('[data-site-signin]');
         const platformName = restreamPlatforms[video.target];
@@ -419,6 +430,8 @@ async function openVideoRestream(item, video) {
         check();
     }
     panel.dataset.key = key;
+    const inputName = direct ? 'OBS / encoder' : restreamPlatforms[video?.target || source?.target];
+    if (inputName) panel.querySelector('[data-input-label]').textContent = 'Incoming from ' + inputName;
     panel.querySelector('[data-source-name]').textContent = video ? restreamPlatforms[video.target] + ' / ' + video.title : source?.username || source?.url || '';
     if (video) {
         panel.querySelector('[data-source-name]').title = video.url;
@@ -452,6 +465,8 @@ async function openVideoRestream(item, video) {
         const { service, name, server, key } = form.elements;
         const twitch = service.value === 'Twitch';
         name.placeholder = service.value ? 'Channel name (optional)' : 'Destination name';
+        form.querySelector('[data-server-label]').textContent = service.value === 'Kick' ? 'Kick server URL' : 'Server URL';
+        form.querySelector('[data-key-label]').textContent = service.value ? service.value + ' stream key' : 'Stream key';
         server.parentElement.classList.toggle('hidden', twitch);
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';

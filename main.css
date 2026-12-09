@@ -3626,7 +3626,8 @@ input:checked + .slider:before {
 #video-restream [data-source-session] { display: block; margin: 2px 0 6px; }
 #video-restream [data-input-info] { overflow-wrap: anywhere; }
 #video-restream[data-playback-ready="true"] [data-preview-status] { color: var(--success, #76d8a1); }
-#video-restream .restream-destinations-title { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+#video-restream .restream-destinations-title { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+#video-restream .restream-destinations-title small { font-weight: normal; }
 #video-restream .field-row { flex-wrap: wrap; }
 #video-restream form { margin-top: 12px; }
 #video-restream input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
