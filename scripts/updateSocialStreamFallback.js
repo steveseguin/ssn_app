@@ -108,6 +108,8 @@ const BASE_PATTERNS = [
     '/games/season.js',
     '/games/stream-packs.js',
     '/themes/previews/chat/*.webp',
+    '/themes/previews/reactions/*.webp',
+    '/themes/reaction-styles.css',
     '/themes/collections.css',
     '/themes/illustrated-packs/**',
     '/themes/alert-styles/motion.css',
