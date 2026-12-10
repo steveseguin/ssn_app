@@ -255,4 +255,4 @@ async function serveYoutubeFeed(feed, name, req, res) {
 	if (!res.destroyed) res.writeHead(503, { 'Retry-After': '2' }).end('Waiting for live H.264 video and AAC audio. Open Show feed player in the source settings to check playback.');
 }
 
-module.exports = { allowedMedia, blockSourceMedia, closeSocialFeed, prepareSocialFeed, serveYoutubeFeed, holdSocialFeed };
+module.exports = { allowedMedia, blockSourceMedia, closeSocialFeed, prepareSocialFeed, serveYoutubeFeed, holdSocialFeed, scheduleIdleClose };

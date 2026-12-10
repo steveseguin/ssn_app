@@ -14,6 +14,10 @@ const MAX_OUTPUT_QUEUE = 12 * 1024 * 1024;
 const UPLOAD_TIMEOUT_SECONDS = 10;
 const MAX_LOG_ENTRIES = 100;
 const STALL_MS = 15000;
+const YOUTUBE_RECOVERY_MS = 5 * 60 * 1000;
+// YouTube buffers the two tracks separately. Closing a gap in just one
+// track moves it out of sync. Preserve their common clock through both pipes.
+const YOUTUBE_TIMESTAMPS = ['-copyts', '-start_at_zero'];
 const TLS_CERTIFICATE_ERROR = 'TLS certificate verification failed';
 
 // Count bytes at each media pipe over the last five complete seconds.
@@ -319,16 +323,32 @@ class VideoRestream {
 	// A blocked publisher has its own bounded pipe and cannot stall another.
 	openInput(key, feed, owner) {
 		feed.playbackError = null;
-		const inputUrl = 'http://' + this.service.host + ':' + this.service.state.port + '/video-feed/' + key + '/index.m3u8';
+		const stop = () => this.stopInput(input, 'Source stopped');
+		const input = { key, platform: feed.platform || 'meshcast', rate: new MediaRate(), jobs: new Set(), cleanup: () => {
+			feed.controller.signal.removeEventListener('abort', stop);
+			owner?.removeListener('destroyed', stop);
+		} };
+		this.startReader(input, feed);
+		this.inputs.set(key, input);
+		feed.controller.signal.addEventListener('abort', stop, { once: true });
+		owner?.once('destroyed', stop);
+		return input;
+	}
+
+	startReader(input, feed, resume = false) {
+		const inputUrl = 'http://' + this.service.host + ':' + this.service.state.port + '/video-feed/' + input.key + '/index.m3u8';
 		// Twitch and Kick transport streams carry AAC headers needed by the shared MPEG-TS pipe.
 		// Each publisher converts the audio for FLV after reading that pipe.
 		const preserveAacHeaders = feed.platform === 'twitch' || feed.platform === 'kick';
 		let outputHeader = false;
 		const child = this.run([
 			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'info', '-threads', '1',
-			'-protocol_whitelist', 'http,tcp,crypto', '-rw_timeout', '150000000', '-re', '-f', 'hls', '-i', inputUrl,
+			...(input.platform === 'youtube' ? YOUTUBE_TIMESTAMPS : []),
+			'-protocol_whitelist', 'http,tcp,crypto', '-rw_timeout', '150000000', '-re', '-f', 'hls',
+			...(resume ? ['-live_start_index', '-1'] : []), '-i', inputUrl,
 			'-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb',
 			...(preserveAacHeaders ? [] : ['-bsf:a', 'aac_adtstoasc']),
+			...(resume ? ['-mpegts_flags', '+initial_discontinuity', '-output_ts_offset', String((performance.now() - input.firstMedia) / 1000)] : []),
 			'-f', 'mpegts', '-flush_packets', '1', 'pipe:1',
 		], 'ignore', reason => {
 			for (const job of input.jobs) this.record(job, 'Source: ' + reason, true);
@@ -339,31 +359,78 @@ class VideoRestream {
 			const fps = /,\s*([\d.]+) fps\b/.exec(line);
 			if (size) input.format = { width: Number(size[1]), height: Number(size[2]), fps: fps ? Number(fps[1]) : null };
 		});
-		const stop = () => this.stopInput(input, 'Source stopped');
-		const input = { key, child, platform: feed.platform || 'meshcast', rate: new MediaRate(), jobs: new Set(), cleanup: () => {
-			feed.controller.signal.removeEventListener('abort', stop);
-			owner?.removeListener('destroyed', stop);
-		} };
-		this.inputs.set(key, input);
-		feed.controller.signal.addEventListener('abort', stop, { once: true });
-		owner?.once('destroyed', stop);
+		input.child = child;
 		child.stdout.on('data', chunk => {
 			input.rate.add(chunk.length);
+			if (input.platform === 'youtube') {
+				input.firstMedia ??= input.rate.last;
+				if (input.recoveryTimer) {
+					clearTimeout(input.recoveryTimer);
+					input.recoveryTimer = null;
+					for (const job of [...input.jobs]) {
+						if (job.waitingToReconnect) this.reconnectYoutubeDestination(job);
+						else if (job.reconnectUntil) job.reconnectUntil = input.rate.last + STALL_MS;
+					}
+				}
+			}
 			for (const job of input.jobs) this.writeInput(job, chunk);
 		});
 		child.once('error', error => this.stopInput(input, 'Could not run FFmpeg. Choose its executable again.', true, child, error.code));
 		child.once('close', (code, signal) => {
-			if (this.inputs.get(key) !== input) return;
+			if (this.inputs.get(input.key) !== input) return;
+			if (input.platform === 'youtube' && (input.firstMedia != null || code === 0)) return this.checkYoutubeReader(input, feed, child);
 			if (code !== 0) return this.stopInput(input, feed.playbackError || 'Could not read H.264 video and AAC audio. Check the source player and start again.', true, child, code ?? signal);
-			// Let publishers flush their final packets on a normal end of stream.
-			for (const job of input.jobs) {
-				job.ended = true;
-				job.sourceError = feed.playbackError;
-				job.child.stdin.end();
-			}
-			this.releaseInput(input);
+			this.drainInput(input, feed.playbackError);
 		});
-		return input;
+	}
+
+	async checkYoutubeReader(input, feed, child, previous) {
+		// A clean HLS exit also happens when a midroll retires the previous
+		// program's segments. Only the watch player can confirm the broadcast ended.
+		const failed = () => this.stopInput(input, 'YouTube playback did not resume. Open the feed player and retry playback.', true);
+		if (!input.recoveryTimer) {
+			input.recoveryTimer = setTimeout(failed, YOUTUBE_RECOVERY_MS);
+			// An established server may close its idle socket during the gap.
+			// The publisher often only discovers this on the first write back.
+			for (const job of input.jobs) {
+				if (job.seconds > 0) job.reconnectUntil = Infinity;
+			}
+		}
+		let media;
+		try {
+			media = await feed.window?.webContents.executeJavaScript("window.ssappReadVideoFeed?.('index.m3u8')");
+		} catch (_) {}
+		if (this.inputs.get(input.key) !== input || input.child !== child) return;
+		if (media?.ended) return this.drainInput(input);
+		if (media?.playerError || (feed.playbackError && !media?.text)) {
+			return this.drainInput(input, feed.playbackError || 'YouTube stopped playback. Open the feed player and retry playback.');
+		}
+		if (input.firstMedia == null) return failed();
+		// Wait for fresh audio AND video before joining the live edge. Keep
+		// the existing RTMP publishers open while the program is unavailable.
+		if (media?.text && previous && media.audioSequence > previous.audioSequence && media.videoSequence > previous.videoSequence) {
+			return this.startReader(input, feed, true);
+		}
+		input.retry = setTimeout(() => this.checkYoutubeReader(input, feed, child, media?.text ? previous || media : null), 2000);
+	}
+
+	drainInput(input, sourceError) {
+		// Let publishers flush their final packets on a normal end of stream.
+		for (const job of input.jobs) {
+			if (job.waitingToReconnect) {
+				this.finish(job, sourceError || 'Source ended', !!sourceError);
+				continue;
+			}
+			job.ended = true;
+			job.sourceError = sourceError;
+			job.child.stdin.end();
+		}
+		if (this.inputs.get(input.key) === input) this.releaseInput(input);
+	}
+
+	reconnectYoutubeDestination(job) {
+		try { this.start(job.key, job.id, job); }
+		catch (_) { this.finish(job, 'Could not reconnect this destination. Check its connection and start it again.', true); }
 	}
 
 	writeInput(job, chunk) {
@@ -399,13 +466,13 @@ class VideoRestream {
 		return child;
 	}
 
-	start(key, id) {
+	start(key, id, previousJob) {
 		const entry = this.saved.find(item => item.id === id);
 		const direct = key === 'rtmp-input';
 		if (direct && !this.rtmp?.server?.listening) throw Error('Enable RTMP input first.');
 		const feed = direct ? this.rtmp : this.service.videoFeeds.feeds.get(key);
 		if (!entry || !feed) throw Error('Enable the local video feed and choose a destination.');
-		if (this.jobs.has(id)) throw Error('This destination is already in use.');
+		if (this.jobs.get(id) !== previousJob) throw Error('This destination is already in use.');
 		if (!this.executable) throw Error('Choose FFmpeg before starting a restream.');
 		if (!direct && !this.service.isRunning()) throw Error('Start the local media server before restreaming.');
 		const owner = !direct && !feed.session ? this.service.videoFeeds.getSourceOwner?.(feed) : null;
@@ -414,26 +481,41 @@ class VideoRestream {
 		const urlId = publishingUrlId(url);
 		// Older lists can contain the same publishing URL under different destination IDs.
 		for (const job of this.jobs.values()) {
-			if (job.urlId === urlId) throw Error('This destination is already in use.');
+			if (job !== previousJob && job.urlId === urlId) throw Error('This destination is already in use.');
 		}
 		const input = direct ? this.rtmp : this.inputs.get(key) || this.openInput(key, feed, owner);
 		const child = this.run([
 			'-nostdin', '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:1', '-threads', '1',
+			...(input.platform === 'youtube' ? YOUTUBE_TIMESTAMPS : []),
 			'-f', direct ? 'flv' : 'mpegts', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy',
 			'-bsf:a', 'aac_adtstoasc', '-flvflags', 'no_duration_filesize', '-rw_timeout', String(UPLOAD_TIMEOUT_SECONDS * 1000000),
 			...(url.toLowerCase().startsWith('rtmps:') ? ['-tls_verify', '1'] : []), '-f', 'flv', url,
 		], 'pipe', reason => {
 			if (this.jobs.get(id) === job && !job.stopping) this.record(job, 'Destination: ' + reason, true);
 		});
-		const job = { id, key, urlId, input, child, transport: new URL(url).protocol.slice(0, -1).toUpperCase(), rate: new MediaRate(), seconds: 0 };
+		const previousBytes = previousJob?.rate.bytes || 0;
+		const previousSeconds = previousJob?.seconds || 0;
+		const job = { id, key, urlId, input, child, transport: new URL(url).protocol.slice(0, -1).toUpperCase(), rate: previousJob?.rate || new MediaRate(), seconds: previousSeconds };
 		if (feed.session) job.websiteInput = { watch: feed.watch, customSession: feed.customSession };
+		if (previousJob) input.jobs.delete(previousJob);
 		input.jobs.add(job);
 		this.jobs.set(id, job);
-		if (feed.session) feed.publishing = true;
-		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : 'Connecting' });
-		this.record(job, 'Connecting');
+		if (feed.session || feed.platform === 'youtube') feed.publishing = true;
+		const connecting = previousJob ? 'Reconnecting' : 'Connecting';
+		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : connecting });
+		this.record(job, connecting);
 		const failed = code => {
+			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
 			if (job.stopping) return this.finish(job, 'Stopped');
+			if (!job.ended && job.reconnectUntil > performance.now() &&
+				(!child.mediaError || ['Connection lost', 'Connection timed out'].includes(child.mediaError))) {
+				job.waitingToReconnect = true;
+				clearTimeout(job.pipeDeadline);
+				clearInterval(job.monitor);
+				child.kill('SIGKILL');
+				if (!input.recoveryTimer) this.reconnectYoutubeDestination(job);
+				return;
+			}
 			let message = 'Upload failed. Check the server and stream key, then start again.';
 			if (child.mediaError === TLS_CERTIFICATE_ERROR) message = 'Upload failed. Check the RTMPS server address and its certificate, then start again.';
 			else if (job.seconds > 0) message = 'Upload interrupted. Check the connection and start this destination again.';
@@ -452,9 +534,9 @@ class VideoRestream {
 			else failed(code ?? signal);
 		});
 		createInterface({ input: child.stdout }).on('line', line => {
-			if (this.jobs.get(id) !== job) return;
+			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
 			const size = /^total_size=(\d+)$/.exec(line);
-			if (size) job.rate.add(Number(size[1]) - job.rate.bytes);
+			if (size) job.rate.add(previousBytes + Number(size[1]) - job.rate.bytes);
 			const frame = /^frame=\s*(\d+)$/.exec(line);
 			if (frame) {
 				const count = Number(frame[1]);
@@ -463,7 +545,7 @@ class VideoRestream {
 			}
 			const time = /^out_time_us=([1-9]\d*)$/.exec(line);
 			if (!time) return;
-			const seconds = Math.floor(Number(time[1]) / 1e6);
+			const seconds = previousSeconds + Math.floor(Number(time[1]) / 1e6);
 			if (!job.monitor || job.seconds !== seconds) job.lastProgress = performance.now();
 			job.seconds = seconds;
 			if (job.monitor || job.stopping) return;
@@ -479,7 +561,7 @@ class VideoRestream {
 		if (job.stopping || job.ended) return;
 		const now = performance.now();
 		let message = 'Streaming';
-		if (now - job.input.rate.last >= STALL_MS) message = 'Waiting for source';
+		if (job.input.recoveryTimer || now - job.input.rate.last >= STALL_MS) message = 'Waiting for source';
 		else if (now - job.lastProgress >= STALL_MS) message = 'No upload progress';
 		else if (job.frames === 0 || (job.lastVideo != null && now - job.lastVideo >= STALL_MS)) message = 'Waiting for video';
 		if (this.results.get(job.id)?.message === message) return;
@@ -489,6 +571,8 @@ class VideoRestream {
 	}
 
 	releaseInput(input) {
+		clearTimeout(input.retry);
+		clearTimeout(input.recoveryTimer);
 		input.cleanup();
 		if (this.inputs.get(input.key) === input) this.inputs.delete(input.key);
 		input.child.kill('SIGKILL');
@@ -497,6 +581,7 @@ class VideoRestream {
 	stop(key, id) {
 		const job = this.jobs.get(id);
 		if (!job || job.key !== key || job.stopping) return;
+		if (job.waitingToReconnect) return this.finish(job, 'Stopped');
 		// An EOF lets FFmpeg finish the RTMP publish. A stuck socket still has
 		// a deadline, and the destination remains occupied until it stops.
 		job.stopping = true;
@@ -519,7 +604,7 @@ class VideoRestream {
 		job.child.kill('SIGKILL');
 		if (!job.input.jobs.size && this.inputs.get(job.key) === job.input) this.releaseInput(job.input);
 		const feed = this.service.videoFeeds.feeds.get(job.key);
-		if (feed?.session && !Array.from(this.jobs.values()).some(other => other.key === job.key)) {
+		if ((feed?.session || feed?.platform === 'youtube') && !Array.from(this.jobs.values()).some(other => other.key === job.key)) {
 			feed.publishing = false;
 			this.service.videoFeeds.releaseInput(job.key);
 		}

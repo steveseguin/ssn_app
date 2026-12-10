@@ -247,7 +247,8 @@ module.exports = function installFeed(id) {
 		if (name === 'index.m3u8') {
 			const peak = rows => Math.ceil(Math.max(...rows.map(row => row.media.length * 8 / row.duration)));
 			const bandwidth = peak(tracks.audio) + peak(tracks.video);
-			return { text: '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=' + bandwidth + ',RESOLUTION=' + video.width + 'x' + video.height + ',CODECS="' + video.codec + ',' + audio.codec + '",AUDIO="audio"\nvideo.m3u8\n' };
+			return { audioSequence: audio.number, videoSequence: video.number,
+				text: '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=' + bandwidth + ',RESOLUTION=' + video.width + 'x' + video.height + ',CODECS="' + video.codec + ',' + audio.codec + '",AUDIO="audio"\nvideo.m3u8\n' };
 		}
 		for (const kind of ['audio', 'video']) {
 			const rows = tracks[kind], prefix = kind + '-';

@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('crypto');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { getMeshcastPlayback, getSocialVideoSource } = require('./meshcast-playback');
-const { allowedMedia, closeSocialFeed, prepareSocialFeed, serveYoutubeFeed, holdSocialFeed } = require('./source-video-feed');
+const { allowedMedia, closeSocialFeed, prepareSocialFeed, serveYoutubeFeed, holdSocialFeed, scheduleIdleClose } = require('./source-video-feed');
 
 // Keep only recently advertised live segments and renditions. URLs can contain
 // Meshcast viewer tokens, so the local player receives opaque resource names.
@@ -46,6 +46,7 @@ class MeshcastFeeds {
 
 	releaseInput(key) {
 		const feed = this.feeds.get(key);
+		if (feed?.platform === 'youtube' && !feed.session) return scheduleIdleClose(feed);
 		if (!feed?.session || feed.previewToken || feed.publishing) return;
 		this.feeds.delete(key);
 		feed.controller.abort();
