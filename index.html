@@ -116,6 +116,7 @@
             <li><a href="#" data-page="dashboard">📰 Status and Logs</a></li>
             <li><a href="#" data-page="event-flow-editor">⚡ Event Flow Editor</a></li>
             <li><a href="#" data-page="vdo-ninja">🎦 Remote Camera Feed</a></li>
+            <li><a href="#" data-page="multistream">📡 Multistream</a></li>
             <li><a href="#" data-page="streamdeck">🎛️ Stream Deck Setup</a></li>
             <li><a href="#" data-page="sessions">🧑‍🤝‍🧑 Sessions</a></li>
         </ul>
@@ -260,6 +261,24 @@
         <div id="vdo-ninja-page" style="display:none;">
             <iframe id="frame3" class="loading" style="height:100%;width:100%"
                 allow="autoplay *; camera *; clipboard-write *; encrypted-media *; fullscreen *; geolocation *; microphone *; midi *; usb *"></iframe>
+        </div>
+
+        <div id="multistream-page" style="display:none;" aria-label="Multistream">
+            <div class="multistream-workspace">
+                <h1>Multistream</h1>
+                <div class="multistream-inputs" role="group" aria-label="Video input">
+                    <button type="button" data-input-mode="rtmp" aria-pressed="true"
+                        onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream()">From OBS or an encoder</button>
+                    <button type="button" data-input-mode="website" aria-pressed="false"
+                        onclick="if (this.getAttribute('aria-pressed') !== 'true') chooseRestreamInput()">From a live broadcast</button>
+                </div>
+                <div id="multistream-view"></div>
+                <details class="multistream-tools">
+                    <summary>Camera, chat and overlays</summary>
+                    <p><a href="#vdo-ninja-page" data-open-page="vdo-ninja">Remote Camera Feed</a> gives you a phone camera link to add as a Browser Source in OBS.</p>
+                    <p><a href="#streams-page" data-open-page="streams">Sources and Settings</a> is where you connect channel chats and copy overlay links for your OBS scene.</p>
+                </details>
+            </div>
         </div>
 
         <div id="streamdeck-page" style="display:none;">
@@ -8044,6 +8063,13 @@
         }
 
 
+        function focusSourceRow(sourceId) {
+            const row = document.getElementById('source-' + sourceId);
+            if (!row) return;
+            row.querySelector('.settings-btn').focus({ preventScroll: true });
+            row.scrollIntoView({ block: 'nearest' });
+        }
+
         function setupSourceFinder() {
             const form = document.getElementById('source-finder');
             const input = form.querySelector('input');
@@ -8094,10 +8120,7 @@
             }
 
             function jump(button) {
-                const row = button && document.getElementById('source-' + button.dataset.findId);
-                if (!row) return;
-                row.querySelector('.settings-btn').focus({ preventScroll: true });
-                row.scrollIntoView({ block: 'nearest' });
+                if (button) focusSourceRow(button.dataset.findId);
             }
 
             input.addEventListener('input', refresh);
@@ -10956,6 +10979,15 @@
                     urlToLoad = videoSource.chat;
                 }
                 urlToLoad = applyYouTubeChatTheme(source, urlToLoad);
+                const sourceUrl = new URL(urlToLoad);
+                if (source.target === 'facebook' && /^(?:(?:www|web|m)\.)?facebook\.com$/i.test(sourceUrl.hostname)
+                    && !['v', 'story_fbid', 'fbid', 'sk', 'ssnautolive'].some(key => sourceUrl.searchParams.has(key))) {
+                    conf.facebookPagePath = sourceUrl.pathname;
+                    const id = sourceUrl.searchParams.get('id');
+                    if (sourceUrl.pathname === '/profile.php' && /^\d+$/.test(id)) {
+                        conf.facebookPagePath += '?id=' + id;
+                    }
+                }
                 console.log(`[CreateClassicWindow] FULL SOURCE STATE:`, JSON.stringify({ id: source.id, isVisible: source.isVisible, isMuted: source.isMuted, groupId: source.groupId }));
                 // For now, fall back to sync while we debug the async issue
                 const response = ipcRenderer.sendSync('createWindow', {
@@ -10982,7 +11014,7 @@
                     replyOnly: !!source.replyOnly,
                     sourceManifestEntries: sourceManifestEntries,
                     isBetaMode: isBetaMode,
-                    domain: new URL(urlToLoad).hostname
+                    domain: sourceUrl.hostname
                 });
                 console.log('[CreateClassicWindow] Created window/tab ID:', response, 'for', source.username || source.videoId);
                 return response;
@@ -11398,7 +11430,6 @@
         function closeModal(options = {}) {
             const modal = document.getElementById('tiktok-auth-modal');
             if (!modal) return;
-            modal.releaseRestreamPreview?.();
             modal.remove();
             deactivateModal(modal, options);
         }
@@ -14111,6 +14142,7 @@
             const streamDeckFrame = document.getElementById('streamdeck-setup-frame');
 
         async function switchToPage(pageId) {
+            updateMultistreamPage(pageId);
             navigationLinks.forEach(link => {
                 link.classList.toggle('active', link.dataset.page === pageId);
             });
@@ -16482,6 +16514,8 @@
                 }
             }
 
+            updateMultistreamPage(pageName);
+
             // Update active nav link
             const navLinks = document.querySelectorAll('#main-navigation a');
             navLinks.forEach(link => {
@@ -17672,6 +17706,7 @@
                 'nav.dashboard': '📰 Status and Logs',
                 'nav.eventfloweditor': '🪤 Event Flow Editor',
                 'nav.vdoninja': '🎦 Remote Camera Feed',
+                'nav.multistream': '📡 Multistream',
                 'nav.streamdeck': '🎛️ Stream Deck Setup',
                 'nav.sessions': '🧑‍🤝‍🧑 Sessions',
 
@@ -22594,6 +22629,14 @@
         // Set up navigation
         document.addEventListener('DOMContentLoaded', () => {
             setupSourcesWheelScrolling();
+            document.querySelector('.multistream-tools').addEventListener('click', event => {
+                const link = event.target.closest('[data-open-page]');
+                if (!link) return;
+                event.preventDefault();
+                const tab = document.querySelector('#main-navigation a[data-page="' + link.dataset.openPage + '"]');
+                tab.click();
+                (tab.getClientRects().length ? tab : document.querySelector('.menu-toggle')).focus();
+            });
             // Initialize language
             const savedLanguage = normalizeLanguage(localStorage.getItem('language') || 'en-us');
             document.getElementById('language-select').value = savedLanguage;

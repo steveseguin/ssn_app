@@ -146,14 +146,16 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 ## Restream from OBS
 
-1. In SSApp, open **File > RTMP Input** and turn on **Enable RTMP input**. If the port is already in use, choose another port and enable the input again.
-2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Use **Copy server URL** and **Copy stream key** in SSApp to fill in the two OBS fields. Set OBS to H.264 video and AAC audio, then start streaming. SSApp shows **Receiving** when the feed is ready.
-3. Fill in the first destination and click **Save destination**. Click **Add destination...** for another channel. Use each channel's publishing key even if you're signed in for chat. If you use multiple channels on one platform, enter a **Name** for each. Use **Rename** to label a saved destination.
+1. Open **Multistream > From OBS or an encoder** and turn on **Enable RTMP input**. The default SSApp server URL is `rtmp://127.0.0.1:1935/live`. If the port is in use, choose another under **Encoder settings**.
+2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Copy the server URL and stream key from SSApp into the matching OBS fields. Use H.264 video and AAC audio, then click **Start Streaming**. SSApp shows **Receiving video** when the feed arrives.
+3. Under **Send to destinations**, click **Add destination...** and choose a platform. For Twitch, YouTube, or Kick, use the dashboard button to get your publishing settings. Click **Save destination**. Repeat for each channel. Give destinations a name if you use several accounts on one platform.
 
    | Destination | What to enter |
    | --- | --- |
    | Twitch | Your Twitch stream key. SSApp fills in the server. |
+   | YouTube | The stream URL and stream key from YouTube Studio's Live Control Room. |
    | Kick | The server URL and stream key from your Kick broadcaster dashboard. |
+   | TikTok LIVE | The server URL and stream key from TikTok, or the local pair shown by your TikTok relay. |
    | Custom RTMP | A name, an RTMP or RTMPS server URL, and its key. If the service gives you a complete publishing URL, paste it into **Server URL** and leave **Stream key** empty. |
 
 4. If SSApp asks for FFmpeg, click **Choose FFmpeg...** and select the installed executable. Click **Start** beside each destination you want live and look for **Streaming** on its row. **Incoming** shows the feed from OBS. **Outgoing** shows the combined bitrate sent to all running destinations.
@@ -164,13 +166,13 @@ Passthrough is automatic. SSApp forwards the same encoded video and audio to eac
 
 After restarting SSApp, enable **RTMP input** again. SSApp remembers the input key and destinations when secure storage is available. If SSApp reports that secure storage is unavailable, copy the new key into OBS and add the destinations again.
 
-If OBS disconnects, reconnect it, wait for **Receiving**, then click **Start** beside the destinations you want to resume. If only one destination fails, check its status and use **Copy log** for the error. The other destinations can keep streaming.
+If OBS disconnects, reconnect it, wait for **Receiving video**, then start the destinations you want to resume. If one destination fails, use **Retry** on its row. To replace a server URL or key, choose **Edit**, enter the new publishing details, save, then click **Start**. Other destinations keep streaming.
 
 ### Restream a live source
 
-Open **File > Restream video...**, paste a YouTube, Twitch, or Kick watch or chat popout link, and click **Open stream**. For a saved source, choose **Restream video...** from its gear. A YouTube channel with several live broadcasts lets you choose one. If the broadcast requires an account, click **Sign in** and finish in the browser window. When playback is ready, save a destination and click **Start**.
+Open **Multistream > From a live broadcast**. Paste a YouTube, Twitch, or Kick watch link and click **Open stream**. A chat popout link also works. Under **Saved sources and channels**, you can choose a connected YouTube channel to find its live broadcasts or open a source you already use for chat. If several broadcasts or browser sessions match, choose the one to use. If the player asks you to sign in, use **Sign in** on the video input. When playback is ready, click **Start** beside each destination you want live.
 
-Chat can continue in its current mode. Closing the panel or stopping chat leaves active destinations running. Reopen **File > Restream video...** to manage an active input. For Meshcast, use **Add other source** with the Meshcast viewer link, enable **Local video feed** and open **Restream...**.
+Chat can continue in its current mode. Switching tabs or stopping chat leaves active destinations running. The **File** menu and source gear open the same Multistream tab. For Meshcast, use **Add other source** with the Meshcast viewer link, enable **Local video feed** and open **Restream...**.
 
 If YouTube stops playback, choose **Show feed player** to see its message. Choose **Retry playback**, wait for **Ready to restream**, then start the destinations again. If YouTube keeps stopping during your own broadcast, send OBS directly to **RTMP Input**.
 

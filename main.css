@@ -353,6 +353,21 @@ body {
   border-radius: 4px;
 }
 
+/* Keep longer tab names beside the language selector at desktop widths. */
+@media (min-width: 1151px) and (max-width: 1400px) {
+  #main-navigation, #main-navigation ul { flex-wrap: nowrap; }
+  #main-navigation li { margin: 0 2px 0 0; }
+  #main-navigation a {
+    display: grid;
+    align-content: center;
+    box-sizing: border-box;
+    min-height: 30px;
+    padding: 3px 6px;
+    line-height: 1.2;
+    text-align: center;
+  }
+}
+
 /* Mobile styles */
 @media (max-width: 1150px) {
   #main-navigation {
@@ -3617,6 +3632,36 @@ input:checked + .slider:before {
 
 /* Modal sizing helpers */
 #video-restream [data-add] { margin-top: 16px; }
+#multistream-page { padding: clamp(14px, 3vw, 36px); }
+.multistream-workspace { max-width: 1080px; margin: 0 auto; }
+.multistream-workspace h1 { margin: 0 0 14px; font-size: 26px; }
+.multistream-inputs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
+.multistream-inputs button {
+  padding: 8px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+  background: var(--bg-surface); color: var(--text-secondary); cursor: pointer; font: inherit;
+}
+.multistream-inputs button[aria-pressed="true"] {
+  background: var(--bg-raised); color: var(--text-primary); border-color: var(--accent);
+}
+.multistream-tools { margin: 18px 0; color: var(--text-secondary); font-size: 14px; }
+.multistream-tools p { margin: 8px 0; }
+.multistream-tools a { color: var(--accent); }
+.multistream-tools summary, #video-restream summary { cursor: pointer; }
+#multistream-page .modal-content {
+  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  box-shadow: none;
+}
+#multistream-page #restream-picker .modal-body { max-width: 620px; }
+#video-restream .restream-outputs { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+#multistream-page #video-restream { padding: clamp(14px, 2vw, 26px); }
+@media (min-width: 900px) {
+  #multistream-page .restream-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 24px; }
+  #multistream-page #video-restream .restream-outputs { margin: 0; padding: 0 0 0 24px; border: 0; border-left: 1px solid var(--border-subtle); }
+}
 #video-restream [hidden], #restream-picker [hidden] { display: none !important; }
 #restream-picker form, #restream-picker label { display: grid; gap: 6px; }
 #restream-picker form button, #restream-picker [data-refresh] { justify-self: start; }
@@ -3626,16 +3671,28 @@ input:checked + .slider:before {
 #video-restream [data-source-session] { display: block; margin: 2px 0 6px; }
 #video-restream [data-input-info] { overflow-wrap: anywhere; }
 #video-restream[data-playback-ready="true"] [data-preview-status] { color: var(--success, #76d8a1); }
-#video-restream .restream-destinations-title { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
-#video-restream .restream-destinations-title small { font-weight: normal; }
+#video-restream .restream-instructions { margin: 0 0 12px; color: var(--text-secondary); line-height: 1.5; }
+#video-restream .restream-live { color: var(--success, #76d8a1); }
+#video-restream [data-relay-tools] { font-size: 14px; color: var(--text-secondary); }
+#video-restream [data-no-destinations]:not([hidden]) ~ [data-add] {
+  background: var(--accent-hover) !important; color: var(--text-primary) !important;
+}
+#video-restream .restream-passthrough { margin-inline-end: auto; }
+#video-restream [data-rtmp-options] { font-size: 14px; color: var(--text-secondary); }
+#video-restream [data-rtmp-options] label { display: flex; gap: 8px; align-items: center; margin-block: 8px; }
+#video-restream [data-rtmp-address] { font-family: monospace; }
 #video-restream .field-row { flex-wrap: wrap; }
+#video-restream button:disabled { opacity: .55; cursor: default; }
 #video-restream form { margin-top: 12px; }
+#video-restream form .field-row button { margin: 0; }
+#video-restream .restream-service-row { align-items: end; }
+#video-restream .restream-service-row label { flex: 1 1 12em; min-width: 0; }
+#video-restream .restream-service-row select { display: block; width: 100%; margin-top: 4px; }
 #video-restream input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 #video-restream .rtmp-input-controls { flex-wrap: wrap; }
 #video-restream .rtmp-input-toggle { display: flex; align-items: center; gap: 6px; }
 #video-restream input[data-rtmp-enable] { width: auto; margin: 0; }
 #video-restream input[data-rtmp-port] { width: 7em; }
-#video-restream [data-rtmp-connection] .field-hint { display: inline; margin-left: 6px; }
 #video-restream .rtmp-input-copy { flex-wrap: wrap; margin-top: 6px; }
 #video-restream .rtmp-input-copy button { margin: 0; }
 #video-restream .restream-destination-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }

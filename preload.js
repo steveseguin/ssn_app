@@ -891,6 +891,7 @@ function configureContextBridge(){
 		  getInjectedScriptFlag: () => INJECTED_SCRIPT_FLAG,
 
 		  getSourceWindowConfig: getSourceWindowConfig,
+		  readFacebookLiveChat: options => ipcRenderer.invoke('ssapp:read-facebook-live-chat', options),
 
 		  localMedia: localMediaBridge,
 		  musicFile: musicFileBridge,

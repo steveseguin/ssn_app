@@ -4791,6 +4791,8 @@ ipcMain.handle('ssapp:set-language', async (_event, payload) => {
     return { ok: true, language: normalized };
 });
 
+ipcMain.handle('ssapp:read-facebook-live-chat', require('./resources/facebook-chat-reader').readFacebookLiveChat);
+
 ipcMain.handle('ssapp:get-source-window-config', async (event) => {
     try {
         const sourceWindow = BrowserWindow.fromWebContents(event.sender);
@@ -9626,11 +9628,24 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
         if (state === 'LIVE_STREAM_OFFLINE') return 'Broadcast is offline';
         if (state === 'LOGIN_REQUIRED') return 'Sign in to watch this broadcast';
         if (['ERROR', 'UNPLAYABLE', 'AGE_CHECK_REQUIRED', 'CONTENT_CHECK_REQUIRED'].includes(state)) return 'Open the player to check playback';
-        if (media?.playerError) return 'YouTube stopped playback';
+        if (media?.playerError) return window.ytcfg?.get?.('LOGGED_IN') === false
+            ? 'YouTube stopped playback while signed out. Sign in or retry playback.' : 'YouTube stopped playback';
         if (media?.text) return 'Ready to restream';
         if (player?.classList.contains('ad-showing')) return 'Waiting for the YouTube ad to finish';
         return 'Waiting for video';
     })()`);
+});
+
+ipcMain.handle('video-feed:destination-dashboard', (event, service) => {
+    requireSourceListFrame(event);
+    const dashboards = new Map([
+        ['YouTube', 'https://studio.youtube.com/'],
+        ['Twitch', 'https://dashboard.twitch.tv/settings/stream'],
+        ['Kick', 'https://dashboard.kick.com/channel/stream']
+    ]);
+    const url = dashboards.get(service);
+    if (!url) throw Error('Choose a destination with a broadcaster dashboard.');
+    return shell.openExternal(url);
 });
 
 ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
@@ -9657,9 +9672,13 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             if (!direct) throw new Error('Open RTMP Input in the File menu.');
             if (action === 'enable-rtmp') await relay.enableRtmp(data.port);
             else if (action === 'disable-rtmp') relay.disableRtmp();
-            else {
+            else if (action === 'copy-rtmp-server') {
+                const port = relay.rtmp?.server?.listening ? relay.rtmpPort : (data.port ?? relay.rtmpPort);
+                if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Choose a port from 1024 through 65535.');
+                clipboard.writeText('rtmp://127.0.0.1:' + port + '/live');
+            } else {
                 if (!relay.rtmp?.server?.listening) throw new Error('Enable RTMP input first.');
-                clipboard.writeText(action === 'copy-rtmp-key' ? relay.inputSecret : 'rtmp://127.0.0.1:' + relay.rtmpPort + '/live');
+                clipboard.writeText(relay.inputSecret);
             }
             break;
         case 'status': break;
@@ -9667,7 +9686,11 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         case 'copy-log':
             await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logEntries].join('\n'));
             break;
-        case 'add': relay.add(data); break;
+        case 'add': relay.saveDestination(data); break;
+        case 'edit':
+            if (!data.id) throw Error('Destination not found.');
+            relay.saveDestination(data, data.id);
+            break;
         case 'rename': relay.rename(data.id, data.name); break;
         case 'remove': relay.remove(data.id); break;
         case 'choose-ffmpeg': await relay.chooseFFmpeg(mainWindow); break;
@@ -15186,6 +15209,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
                     if (loadedSourceTexts.length) {
                         sourceInjectionHandled = true;
+                        if (args.platform === "facebook") view.facebookChatSource = loadedSourceTexts.find(entry => entry.path === "sources/facebook.js")?.text;
                         const text = loadedSourceTexts.map((entry) => entry.text).join("\n\n");
                         if (sourceLoadFailures.length) {
                             console.warn("[Injection] Continuing after local source load failures:", sourceLoadFailures);
@@ -15476,6 +15500,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                             }
 
                             try {
+                                if (args.platform === "facebook") view.facebookChatSource = loadedSourceTexts.find(entry => (extractSocialStreamRelativePath(entry.path) || entry.path) === "sources/facebook.js")?.text;
                                 const text = loadedSourceTexts.map((entry) => entry.text).join("\n\n");
                                 if (sourceLoadFailures.length) {
                                     console.warn("[Injection] Continuing after remote source load failures:", sourceLoadFailures);

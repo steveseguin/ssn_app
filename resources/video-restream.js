@@ -154,8 +154,8 @@ class VideoRestream {
 				enabled: !!this.rtmp?.server?.listening, port: this.rtmpPort,
 				message: this.rtmp?.message || 'Waiting for encoder',
 			},
-			destinations: this.saved.map(({ id, name }) => ({
-				id, name, ...this.results.get(id),
+			destinations: this.saved.map(({ id, name, service }) => ({
+				id, name, service: service || '', ...this.results.get(id),
 				...(this.jobs.get(id)?.websiteInput),
 				active: this.jobs.has(id),
 			})),
@@ -255,33 +255,45 @@ class VideoRestream {
 		let url = this.temporary.get(entry.id);
 		if (!url) {
 			try { url = safeStorage.decryptString(Buffer.from(entry.protectedUrl, 'base64')); }
-			catch (_) { throw Error('Remove this destination and enter its stream key again.'); }
+			catch (_) { throw Error('Edit this destination and enter its publishing details again.'); }
 		}
 		// Older presets stored only the URL and a user-editable destination name.
 		return entry.service === undefined ? kickPublishingUrl(url) : url;
 	}
 
-	add({ name, service, server, key }) {
+	saveDestination({ name, service, server, key }, id) {
+		const current = id === undefined ? null : this.saved.find(entry => entry.id === id);
+		if (id !== undefined && !current) throw Error('Destination not found.');
+		if (current && this.jobs.has(id)) throw Error('Stop this destination before editing its connection.');
+		if (current && !server && !key && (current.service || '') === service) {
+			if (name && name !== current.name) this.rename(id, name);
+			return;
+		}
 		let url = publishingUrl(server, key);
 		if (service === 'Kick') url = kickPublishingUrl(url);
 		const urlId = publishingUrlId(url);
 		for (const entry of this.saved) {
+			if (entry === current) continue;
 			let existing;
 			try { existing = this.destinationUrl(entry); } catch (_) { continue; }
 			if (urlId === publishingUrlId(existing)) throw Error('This destination is already in the list.');
 		}
-		let label = String(name || '').trim().slice(0, 80);
-		if (!label && (service === 'Twitch' || service === 'Kick')) {
+		let label = String(name || current?.name || '').trim().slice(0, 80);
+		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok'].includes(service)) {
 			const names = new Set(this.saved.map(entry => entry.name));
 			label = service;
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
 		}
-		const entry = { id: randomUUID(), name: label || new URL(url).hostname, service: service || '' };
+		const entry = { id: current?.id || randomUUID(), name: label || new URL(url).hostname, service: service || '' };
 		if (this.canSaveKeys()) entry.protectedUrl = safeStorage.encryptString(url).toString('base64');
-		const next = [...this.saved, entry];
-		if (entry.protectedUrl) this.store.set('destinations', next.filter(item => item.protectedUrl));
-		else this.temporary.set(entry.id, url);
+		else if (current?.protectedUrl) throw Error('Secure storage is unavailable. Unlock it to update this saved connection.');
+		const next = current ? this.saved.map(item => item === current ? entry : item) : [...this.saved, entry];
+		if (entry.protectedUrl) {
+			this.store.set('destinations', next.filter(item => item.protectedUrl));
+			this.temporary.delete(entry.id);
+		} else this.temporary.set(entry.id, url);
 		this.saved = next;
+		if (current) this.results.delete(id);
 	}
 
 	rename(id, value) {

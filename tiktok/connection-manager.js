@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { randomUUID } = require('crypto');
 const { EventEmitter } = require('events');
 const console = process.versions.electron ? globalThis.console : { ...globalThis.console };
 const WebSocket = require('ws');
@@ -7380,12 +7381,23 @@ class ConnectionManager {
             },
             like: (data) => {
                 this.recordActivity();
-                this.queueLikeTotalUpdate(data?.totalLikeCount);
+                // Euler and TikFinity use likeCount/totalLikeCount. The v3 connector uses count/total.
+                this.queueLikeTotalUpdate(data?.totalLikeCount ?? data?.total);
+                const count = Number(data?.likeCount ?? data?.count);
+                const meta = {};
+                if (Number.isSafeInteger(count) && count > 0) {
+                    meta.likeCount = count;
+                    const messageId = getTikTokLikeMessageId(data);
+                    if (messageId) meta.messageId = messageId;
+                    else meta.likeBatchId = randomUUID(); // Match relay copies when the provider has no message ID.
+                    const roomId = data?.common?.roomId || data?.roomId || this.connection?.roomId;
+                    if (roomId && String(roomId) !== '0') meta.roomId = String(roomId);
+                }
                 const identity = extractTikTokIdentity(data);
                 const displayName = identity.nickname || identity.uniqueId || 'Viewer';
                 if (identity.nickname && !data.nickname) data.nickname = identity.nickname;
                 if (identity.uniqueId && !data.uniqueId) data.uniqueId = identity.uniqueId;
-                this.sendEventMessage(data, "liked", `${displayName} liked the stream!`);
+                this.sendEventMessage(data, "liked", `${displayName} liked the stream!`, meta);
             },
             subscribe: (data) => {
                 this.recordActivity();
