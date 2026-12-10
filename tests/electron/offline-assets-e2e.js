@@ -70,6 +70,10 @@ async function run() {
 				await evaluate(() => processData({ contents: { id: Date.now(), type: 'twitch', chatname: 'Offline viewer', chatmessage: 'Offline dock message' } }));
 				await until(() => evaluate(() => Array.from(document.querySelectorAll('.highlight-chat')).some(row => row.textContent.includes('Offline dock message'))), 'Dock message');
 			}],
+			['dock.html', 'floatinglikes', async (page, evaluate) => {
+				await evaluate(() => processInput({ id: Date.now(), type: 'tiktok', event: 'liked', meta: { likeCount: 1 } }));
+				await page.frameLocator('.dock-floating-likes').locator('[data-heart-source="tiktok"]').first().waitFor({ state: 'visible', timeout: 10000 });
+			}],
 			['featured.html', '', async (page, evaluate) => {
 				await evaluate(() => processData({ contents: { type: 'twitch', chatname: 'Offline viewer', chatmessage: 'Offline featured message' } }));
 				await until(() => evaluate(() => document.body.innerText.includes('Offline featured message')), 'Featured message');

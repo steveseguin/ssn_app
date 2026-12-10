@@ -31,6 +31,7 @@ const BASE_PATTERNS = [
     '/cohost.html',
     '/commands.html',
     '/dock.html',
+    '/reactions.html',
     '/emotes.html',
     '/events.html',
     '/featured.html',
