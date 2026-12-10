@@ -1131,7 +1131,7 @@ function configureContextBridge(){
 		contextBridge.exposeInMainWorld('ssappEnvironment', ssappEnvironmentBridge);
 		contextBridge.exposeInMainWorld('ssappCustomJs', ssappCustomJsBridge);
 		if (window.top === window && ['https://socialstream.ninja', 'https://beta.socialstream.ninja'].includes(location.origin)
-			&& /^\/(?:beta\/)?(?:(?:es|pt-br|ru|fr|de|ja|zh-cn|zh-tw|it|pl|ko|uk|ar|tr|cs|th|et)\/)?docs\/overlay-gallery\.html$/.test(location.pathname)) {
+			&& /^\/(?:beta\/)?(?:(?:(?:es|pt-br|ru|fr|de|ja|zh-cn|zh-tw|it|pl|ko|uk|ar|tr|cs|th|et)\/)?docs\/overlay-gallery|overlays\/editor)\.html$/.test(location.pathname)) {
 			const galleryPath = location.pathname;
 			contextBridge.exposeInMainWorld('ssappGallerySession', () => {
 				if (location.pathname !== galleryPath || !navigator.userActivation.isActive) return null;
