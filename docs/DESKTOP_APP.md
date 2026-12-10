@@ -146,7 +146,7 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 ## Restream from OBS
 
-1. Open **Multistream > From OBS or an encoder** and turn on **Enable RTMP input**. The default SSApp server URL is `rtmp://127.0.0.1:1935/live`. If the port is in use, choose another under **Encoder settings**.
+1. Open **Multistream > From OBS or an encoder** and turn on **Enable RTMP input**. The default SSApp server URL is `rtmp://127.0.0.1:1935/live`. If the port is in use, choose another under **RTMP input settings**.
 2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Copy the server URL and stream key from SSApp into the matching OBS fields. Use H.264 video and AAC audio, then click **Start Streaming**. SSApp shows **Receiving video** when the feed arrives.
 3. Under **Send to destinations**, click **Add destination...** and choose a platform. For Twitch, YouTube, or Kick, use the dashboard button to get your publishing settings. Click **Save destination**. Repeat for each channel. Give destinations a name if you use several accounts on one platform.
 
@@ -172,9 +172,11 @@ If OBS disconnects, reconnect it, wait for **Receiving video**, then start the d
 
 Open **Multistream > From a live broadcast**. Paste a YouTube, Twitch, or Kick watch link and click **Open stream**. A chat popout link also works. Under **Saved sources and channels**, you can choose a connected YouTube channel to find its live broadcasts or open a source you already use for chat. If several broadcasts or browser sessions match, choose the one to use. If the player asks you to sign in, use **Sign in** on the video input. When playback is ready, click **Start** beside each destination you want live.
 
-Chat can continue in its current mode. Switching tabs or stopping chat leaves active destinations running. The **File** menu and source gear open the same Multistream tab. For Meshcast, use **Add other source** with the Meshcast viewer link, enable **Local video feed** and open **Restream...**.
+To open a saved broadcast from **Sources and Settings**, choose **Open in Multistream...** in its gear menu. Watch links use the source's browser session and can keep streaming when you stop chat. **File > Multistream** returns to the input you were using.
 
-If YouTube stops playback, choose **Show feed player** to see its message. Choose **Retry playback**, wait for **Ready to restream**, then start the destinations again. If YouTube keeps stopping during your own broadcast, send OBS directly to **RTMP Input**.
+For Meshcast, add the viewer link with **Add other source** and enable **Local video feed** in the source gear. In **Multistream > From a live broadcast**, choose the feed under **Local video feeds**. You can also use a Standard YouTube, Twitch or Kick source this way. Keep that source active while using its local feed.
+
+If YouTube stops playback, choose **Show YouTube player** to see its message. Choose **Retry playback**, wait for **Ready to restream**, then start the destinations again. If YouTube keeps stopping during your own broadcast, use **From OBS or an encoder** to send video directly.
 
 ## Local voice features
 

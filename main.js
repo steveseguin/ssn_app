@@ -9652,7 +9652,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
     requireSourceListFrame(event);
     const service = localMediaService;
     const direct = key === 'rtmp-input';
-    if (!service || (!direct && !service.videoFeeds.feeds.has(key))) throw new Error('Enable the local video feed for this source first.');
+    if (!service || (!direct && !service.videoFeeds.feeds.has(key))) throw new Error('This video input is no longer available. Choose an input in Multistream.');
     if (!service.restream) {
         const { VideoRestream } = require('./resources/video-restream');
         service.restream = new VideoRestream(service, event.sender.session.storagePath, () => {
@@ -9669,7 +9669,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         case 'disable-rtmp':
         case 'copy-rtmp-server':
         case 'copy-rtmp-key':
-            if (!direct) throw new Error('Open RTMP Input in the File menu.');
+            if (!direct) throw new Error('In Multistream, choose From OBS or an encoder.');
             if (action === 'enable-rtmp') await relay.enableRtmp(data.port);
             else if (action === 'disable-rtmp') relay.disableRtmp();
             else if (action === 'copy-rtmp-server') {
@@ -10836,7 +10836,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     resizable: !forceWin10Compatibility,
                     frame: frame,
                     autoHideMenuBar: false,
-                    title: url.replace("https://", "").slice(0, 50),
+                    title: url.replace("https://", "").split("#")[0].slice(0, 50),
                 };
             } else {
                 var config = {
@@ -10857,7 +10857,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     resizable: !forceWin10Compatibility,
                     frame: frame,
                     autoHideMenuBar: false,
-                    title: url.replace("https://", "").slice(0, 50),
+                    title: url.replace("https://", "").split("#")[0].slice(0, 50),
                 };
             }
             applyPlatformWindowCompatibility(config);
@@ -20668,22 +20668,12 @@ function createMenu() {
                     ]
                 },
                 {
-                    label: 'Restream video...',
+                    label: 'Multistream',
                     click: () => {
                         if (mainWindow && !mainWindow.isDestroyed()) {
                             mainWindow.show();
                             mainWindow.focus();
-                            mainWindow.webContents.send('open-restream-video');
-                        }
-                    }
-                },
-                {
-                    label: 'RTMP Input...',
-                    click: () => {
-                        if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.show();
-                            mainWindow.focus();
-                            mainWindow.webContents.send('open-rtmp-input');
+                            mainWindow.webContents.send('open-multistream');
                         }
                     }
                 },

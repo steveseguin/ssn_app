@@ -1124,7 +1124,6 @@ function translateTikTokMessage(key, fallback, values) {
 const SOCIAL_MESSAGE_KEYS = {
     followed: 'named-follow-message',
     shared: 'named-share-message',
-    liked: 'named-like-message',
     subscribe: 'named-subscribe-message',
     pinned: 'named-pin-message',
     joined: 'joined-message'
@@ -1138,8 +1137,14 @@ function isCaptureJoinedEventEnabled() {
     }
 }
 
+function isTikTokLikeCaptureDisabled(settings) {
+    const option = settings.disabletiktoklikes;
+    return option === true || option?.setting === true;
+}
+
 function isLikeTotalsEnabled() {
     const settings = getCachedSettings();
+    if (isTikTokLikeCaptureDisabled(settings)) return false;
     const globalSetting = settings.captureliketotals;
     const legacyYouTubeSetting = settings.captureyoutubelikes;
     const isEnabled = (entry) => entry === true || !!(entry && typeof entry === 'object' && entry.setting === true);
@@ -1927,7 +1932,6 @@ const SOCIAL_EVENT_MATCHERS = [
     },
     {
         event: 'liked',
-        message: 'liked the stream',
         match: (meta) => /like|thumb/.test(meta.displayTypeLower) || /like|thumb/.test(meta.labelLower)
     }
 ];
@@ -7394,10 +7398,9 @@ class ConnectionManager {
                     if (roomId && String(roomId) !== '0') meta.roomId = String(roomId);
                 }
                 const identity = extractTikTokIdentity(data);
-                const displayName = identity.nickname || identity.uniqueId || 'Viewer';
                 if (identity.nickname && !data.nickname) data.nickname = identity.nickname;
                 if (identity.uniqueId && !data.uniqueId) data.uniqueId = identity.uniqueId;
-                this.sendEventMessage(data, "liked", `${displayName} liked the stream!`, meta);
+                this.sendEventMessage(data, "liked", null, meta);
             },
             subscribe: (data) => {
                 this.recordActivity();
@@ -7468,7 +7471,7 @@ class ConnectionManager {
                 if (identity.nickname && !data.nickname) data.nickname = identity.nickname;
                 if (identity.uniqueId && !data.uniqueId) data.uniqueId = identity.uniqueId;
 
-                const message = `${displayName} ${classification.message}!`;
+                const message = classification.message ? `${displayName} ${classification.message}!` : null;
                 this.sendEventMessage(data, classification.event, message);
             },
             member: (data = {}) => {
@@ -10664,25 +10667,26 @@ class ConnectionManager {
         }
 
         const canonicalEventType = canonicalizeTikTokEventType(eventType);
-        if (!canonicalEventType) {
+        if (!canonicalEventType || (canonicalEventType === 'liked' && isTikTokLikeCaptureDisabled(getCachedSettings()))) {
             return;
         }
         if (this.shouldSuppressDuplicateEvent(canonicalEventType, data, dedupeMessage)) {
             return;
         }
 
-        const includeChatPayload = typeof message === 'string' && message.trim().length > 0;
+        const likeEvent = canonicalEventType === 'liked';
+        const includeChatPayload = !likeEvent && typeof message === 'string' && message.trim().length > 0;
         const payload = {
             type: "tiktok",
             event: canonicalEventType,
             tid: this.virtualTabId
         };
-        if (canonicalEventType === 'liked' && env.dedupeLikeMessageIds) {
+        if (likeEvent && env.dedupeLikeMessageIds) {
             const id = getTikTokLikeMessageId(data);
             if (id) payload.msgId = id;
         }
 
-        if (includeChatPayload) {
+        if (likeEvent || includeChatPayload) {
             const identity = extractTikTokIdentity(data);
             const displayName = identity.nickname || identity.uniqueId;
             const avatarUrl = identity.profilePictureUrl
@@ -10691,11 +10695,13 @@ class ConnectionManager {
                 || normalizeTikTokImageUrl(data?.user?.profilePictureUrl)
                 || normalizeTikTokImageUrl(data?.user?.profilePicture);
 
-            const socialKey = SOCIAL_MESSAGE_KEYS[canonicalEventType];
-            const translated = socialKey && translateTikTokMessage(socialKey, '', {
-                name: displayName || translateTikTokMessage('viewer', 'Viewer')
-            });
-            payload.chatmessage = translated || message.trim();
+            if (includeChatPayload) {
+                const socialKey = SOCIAL_MESSAGE_KEYS[canonicalEventType];
+                const translated = socialKey && translateTikTokMessage(socialKey, '', {
+                    name: displayName || translateTikTokMessage('viewer', 'Viewer')
+                });
+                payload.chatmessage = translated || message.trim();
+            }
             payload.chatname = displayName || "System";
             payload.chatimg = avatarUrl || null;
             payload.moderator = resolveTikTokModeratorStatus(data);

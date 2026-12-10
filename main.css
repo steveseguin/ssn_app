@@ -3643,6 +3643,15 @@ input:checked + .slider:before {
 .multistream-inputs button[aria-pressed="true"] {
   background: var(--bg-raised); color: var(--text-primary); border-color: var(--accent);
 }
+.multistream-inputs button > span { margin-inline-end: 3px; }
+#multistream-page .restream-identity,
+#multistream-page .restream-service-choice { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#multistream-page .restream-icon {
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; font-size: 17px; line-height: 1;
+}
+#multistream-page .restream-icon img { width: 100%; height: 100%; object-fit: contain; }
+#video-restream [data-destination-id] > .restream-identity { flex: 1 1 9rem; }
+#video-restream [data-source-name] { min-width: 0; }
 .multistream-tools { margin: 18px 0; color: var(--text-secondary); font-size: 14px; }
 .multistream-tools p { margin: 8px 0; }
 .multistream-tools a { color: var(--accent); }
@@ -3687,7 +3696,8 @@ input:checked + .slider:before {
 #video-restream form .field-row button { margin: 0; }
 #video-restream .restream-service-row { align-items: end; }
 #video-restream .restream-service-row label { flex: 1 1 12em; min-width: 0; }
-#video-restream .restream-service-row select { display: block; width: 100%; margin-top: 4px; }
+#video-restream .restream-service-choice { margin-top: 4px; }
+#video-restream .restream-service-row select { flex: 1; min-width: 0; margin: 0; }
 #video-restream input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 #video-restream .rtmp-input-controls { flex-wrap: wrap; }
 #video-restream .rtmp-input-toggle { display: flex; align-items: center; gap: 6px; }

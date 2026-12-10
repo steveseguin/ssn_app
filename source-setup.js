@@ -303,14 +303,18 @@ async function setSourceVideoMode(input, mode) {
     }
 }
 
+function hasLocalVideoFeed(source) {
+    return !!(source?.localVideoFeedKey && !source.videoChatOnly &&
+        (getEffectiveConnectionMode(source) || source.connectionMode) === 'classic' &&
+        (source.target === 'meshcast' || getSocialVideoSource(source)));
+}
+
 async function syncLocalVideoFeeds(copyKey, showPlayer = false) {
-    const sources = stateManager.getSources().filter(source =>
-        source.localVideoFeedKey && !source.videoChatOnly && (getEffectiveConnectionMode(source) || source.connectionMode) === 'classic' &&
-        (source.target === 'meshcast' || getSocialVideoSource(source))
-    ).map(source => ({ key: source.localVideoFeedKey, url: source.url, target: source.target, sourceId: source.id, customSession: source.customSession }));
+    const sources = stateManager.getSources().filter(hasLocalVideoFeed)
+        .map(source => ({ key: source.localVideoFeedKey, url: source.url, target: source.target, sourceId: source.id, customSession: source.customSession }));
     try {
         const running = await ipcRenderer.invoke('meshcast:sync-feeds', sources, copyKey, showPlayer);
-        if (copyKey && !showPlayer) Toast.success('Local video feed', 'Stream URL copied.');
+        if (copyKey && !showPlayer) Toast.success('Local video feed', 'Playback URL copied.');
         else if (!running && sources.length) Toast.warning('Local video feed', 'The local media server is stopped.');
     } catch (error) {
         if (copyKey || sources.length) Toast.error('Local video feed', error.message);

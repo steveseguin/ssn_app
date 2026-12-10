@@ -242,7 +242,7 @@ async function serveYoutubeFeed(feed, name, req, res) {
 		if (media === null) return res.writeHead(404).end();
 		if (media?.ended) return res.writeHead(410).end('This live broadcast has ended.');
 		if (media?.playerError) {
-			feed.playbackError = 'YouTube stopped playback. Open the feed player and retry playback.';
+			feed.playbackError = 'YouTube stopped playback. Open the YouTube player and retry playback.';
 			if (!media.text) return res.writeHead(503).end(feed.playbackError);
 		}
 		if (media && !media.pending) {
@@ -252,7 +252,7 @@ async function serveYoutubeFeed(feed, name, req, res) {
 		}
 		await delay(500, undefined, { signal });
 	} while (Date.now() < deadline);
-	if (!res.destroyed) res.writeHead(503, { 'Retry-After': '2' }).end('Waiting for live H.264 video and AAC audio. Open Show feed player in the source settings to check playback.');
+	if (!res.destroyed) res.writeHead(503, { 'Retry-After': '2' }).end('Waiting for live H.264 video and AAC audio. Choose Show YouTube player to check playback.');
 }
 
 module.exports = { allowedMedia, blockSourceMedia, closeSocialFeed, prepareSocialFeed, serveYoutubeFeed, holdSocialFeed, scheduleIdleClose };

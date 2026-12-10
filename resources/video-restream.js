@@ -387,7 +387,7 @@ class VideoRestream {
 	async checkYoutubeReader(input, feed, child, previous) {
 		// A clean HLS exit also happens when a midroll retires the previous
 		// program's segments. Only the watch player can confirm the broadcast ended.
-		const failed = () => this.stopInput(input, 'YouTube playback did not resume. Open the feed player and retry playback.', true);
+		const failed = () => this.stopInput(input, 'YouTube playback did not resume. Open the YouTube player and retry playback.', true);
 		if (!input.recoveryTimer) {
 			input.recoveryTimer = setTimeout(failed, YOUTUBE_RECOVERY_MS);
 			// An established server may close its idle socket during the gap.
@@ -403,7 +403,7 @@ class VideoRestream {
 		if (this.inputs.get(input.key) !== input || input.child !== child) return;
 		if (media?.ended) return this.drainInput(input);
 		if (media?.playerError || (feed.playbackError && !media?.text)) {
-			return this.drainInput(input, feed.playbackError || 'YouTube stopped playback. Open the feed player and retry playback.');
+			return this.drainInput(input, feed.playbackError || 'YouTube stopped playback. Open the YouTube player and retry playback.');
 		}
 		if (input.firstMedia == null) return failed();
 		// Wait for fresh audio AND video before joining the live edge. Keep
@@ -471,7 +471,8 @@ class VideoRestream {
 		const direct = key === 'rtmp-input';
 		if (direct && !this.rtmp?.server?.listening) throw Error('Enable RTMP input first.');
 		const feed = direct ? this.rtmp : this.service.videoFeeds.feeds.get(key);
-		if (!entry || !feed) throw Error('Enable the local video feed and choose a destination.');
+		if (!entry) throw Error('Choose a saved destination in Multistream.');
+		if (!feed) throw Error('This video input is no longer available. Choose an input in Multistream.');
 		if (this.jobs.get(id) !== previousJob) throw Error('This destination is already in use.');
 		if (!this.executable) throw Error('Choose FFmpeg before starting a restream.');
 		if (!direct && !this.service.isRunning()) throw Error('Start the local media server before restreaming.');

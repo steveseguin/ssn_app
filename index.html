@@ -268,9 +268,9 @@
                 <h1>Multistream</h1>
                 <div class="multistream-inputs" role="group" aria-label="Video input">
                     <button type="button" data-input-mode="rtmp" aria-pressed="true"
-                        onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream()">From OBS or an encoder</button>
+                        onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream()"><span aria-hidden="true">🖥️</span> From OBS or an encoder</button>
                     <button type="button" data-input-mode="website" aria-pressed="false"
-                        onclick="if (this.getAttribute('aria-pressed') !== 'true') chooseRestreamInput()">From a live broadcast</button>
+                        onclick="if (this.getAttribute('aria-pressed') !== 'true') chooseRestreamInput()"><span aria-hidden="true">🌐</span> From a live broadcast</button>
                 </div>
                 <div id="multistream-view"></div>
                 <details class="multistream-tools">
@@ -338,7 +338,7 @@
                     <span data-sourcename></span>
                 </div>
                 <div class="badges" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                    <button data-restream-active class="badge-chip hidden" onclick="openVideoRestream(this)">Restreaming</button>
+                    <button data-restream-active class="badge-chip hidden">Restreaming</button>
                     <span data-replyonly-badge class="badge-chip badge-warning" style="display: none;">
                         📨 Reply only
                     </span>
@@ -392,13 +392,12 @@
     <div id="sourceSettingsMenuContents" hidden>
         <div class="settings-menu-section">
             <div class="settings-menu-header" data-i18n="settings.header">Additional Controls</div>
-            <div class="settings-menu-item hidden" data-restream-video onclick="openStreamVideo(this)">Restream video...</div>
+            <div class="settings-menu-item hidden" data-restream-video onclick="openStreamVideo(this)">Open in Multistream...</div>
             <label class="auto-activate-toggle hidden" data-local-video-feed title="Make this stream available to media players on this computer while SSApp is open.">
                 <input type="checkbox" onchange="toggleLocalVideoFeed(this)"> Local video feed
             </label>
-            <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy stream URL</div>
-            <div class="settings-menu-item hidden" data-restream onclick="openVideoRestream(this)">Restream...</div>
-            <div class="settings-menu-item hidden" data-show-feed-player onclick="copyLocalVideoFeed(this, true)" title="Open YouTube's player if playback needs your attention.">Show feed player</div>
+            <div class="settings-menu-item hidden" data-copy-video-feed onclick="copyLocalVideoFeed(this)">Copy local playback URL</div>
+            <div class="settings-menu-item hidden" data-show-feed-player onclick="copyLocalVideoFeed(this, true)" title="Open YouTube's player if playback needs your attention.">Show YouTube player</div>
             <label class="auto-activate-toggle hidden" data-video-chat-only title="Open the chat popout when available. On other pages, block audio and video playback in the source document.">
                 <input type="checkbox" onchange="setSourceVideoMode(this, 'chat')"> Chat only
             </label>
@@ -510,7 +509,7 @@
             <div class="settings-menu">
                 <div class="settings-menu-section">
                     <div class="settings-menu-header">Group Management</div>
-                    <div class="settings-menu-item hidden" data-restream-group onclick="chooseRestreamInput(stateManager.getGroup(this.closest('[data-group-id]').dataset.groupId))">Restream video...</div>
+                    <div class="settings-menu-item hidden" data-restream-group onclick="chooseRestreamInput(stateManager.getGroup(this.closest('[data-group-id]').dataset.groupId))">Open in Multistream...</div>
                     <label class="auto-activate-toggle hidden" data-peer-check title="With Auto-activate on, check the public YouTube channel when another source connects.">
                         <input type="checkbox" onchange="stateManager.updateGroup(this.closest('[data-group-id]').dataset.groupId, { checkOnOtherSource: this.checked })"> Check when another source connects
                     </label>
@@ -1522,8 +1521,10 @@
                 recordFallbackAsset(relativePath, fromBranch, toBranch);
             });
             ipcRenderer.on('restream:status', (_event, status) => updateVideoRestreamStatus(status));
-            ipcRenderer.on('open-rtmp-input', () => openVideoRestream());
-            ipcRenderer.on('open-restream-video', () => chooseRestreamInput());
+            ipcRenderer.on('open-multistream', () => {
+                const tab = document.querySelector('#main-navigation a[data-page="multistream"]');
+                if (!tab.classList.contains('active')) tab.click();
+            });
             ipcRendererListenersBound = true;
         }
 
@@ -7227,12 +7228,10 @@
                 const supported = social || (source.target === 'meshcast' && activeMode === 'classic');
                 feedToggle.classList.toggle('hidden', !supported);
                 feedToggle.firstElementChild.checked = !!source.localVideoFeedKey;
-                settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !supported || !source.localVideoFeedKey);
-                settingsMenu.querySelector('[data-restream-video]').classList.toggle('hidden', !getRestreamSource(source));
-                const localRestream = settingsMenu.querySelector('[data-restream]');
-                localRestream.classList.toggle('hidden', !supported || !source.localVideoFeedKey);
-                localRestream.textContent = source.target === 'meshcast' ? 'Restream...' : 'Restream local feed...';
-                settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', social?.platform !== 'youtube' || !source.localVideoFeedKey);
+                const localFeed = hasLocalVideoFeed(source);
+                settingsMenu.querySelector('[data-copy-video-feed]').classList.toggle('hidden', !localFeed);
+                settingsMenu.querySelector('[data-restream-video]').classList.toggle('hidden', !localFeed && !getRestreamSource(source));
+                settingsMenu.querySelector('[data-show-feed-player]').classList.toggle('hidden', !localFeed || social?.platform !== 'youtube');
                 const chatOnly = settingsMenu.querySelector('[data-video-chat-only]');
                 chatOnly.classList.toggle('hidden', !supportsSourceChatOnly(source, activeMode));
                 chatOnly.firstElementChild.checked = !!source.videoChatOnly;
