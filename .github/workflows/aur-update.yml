@@ -22,7 +22,8 @@ jobs:
           set -euo pipefail
 
           # Always fetch latest from social_stream releases
-          RELEASE_TAG=$(curl -fsSL https://api.github.com/repos/steveseguin/social_stream/releases/latest | jq -r .tag_name)
+          RELEASE_JSON=$(curl -fsSL https://api.github.com/repos/steveseguin/social_stream/releases/latest)
+          RELEASE_TAG=$(jq -r .tag_name <<< "$RELEASE_JSON")
           if [ -z "$RELEASE_TAG" ] || [ "$RELEASE_TAG" = "null" ]; then
             echo "Failed to resolve latest Social Stream release version"
             exit 1
@@ -32,6 +33,16 @@ jobs:
             echo "Failed to normalize latest Social Stream release version from tag: $RELEASE_TAG"
             exit 1
           fi
+          ASSET_NAME="socialstreamninja_linux_v${VERSION}_x86_64.AppImage"
+          ASSET_URL="https://github.com/steveseguin/social_stream/releases/download/${RELEASE_TAG}/${ASSET_NAME}"
+          # Treat missing or ambiguous metadata as a cache miss, never a no-op.
+          ASSET_SHA256=$(jq -er --arg name "$ASSET_NAME" --arg url "$ASSET_URL" '
+            select(.draft == false and .prerelease == false)
+            | [.assets[]? | select(.name == $name)] | select(length == 1) | .[0]
+            | select(.state == "uploaded" and (.size | type == "number") and .size > 0 and .browser_download_url == $url)
+            | .digest | strings | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")
+          ' <<< "$RELEASE_JSON") || ASSET_SHA256=""
+          echo "asset_sha256=$ASSET_SHA256" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "Latest release tag: $RELEASE_TAG"
@@ -44,6 +55,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           VERSION: ${{ steps.version.outputs.version }}
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          ASSET_SHA256: ${{ steps.version.outputs.asset_sha256 }}
         run: |
           set -euo pipefail
 
@@ -57,6 +69,63 @@ jobs:
           CURRENT_PKGREL=$(grep -Po '^pkgrel=\K.*' "$AUR_CURRENT_DIR/PKGBUILD")
           CURRENT_CHECKSUM=$(sed -n "s/^sha256sums=('\([^']*\)'.*/\1/p" "$AUR_CURRENT_DIR/PKGBUILD")
           echo "Current AUR version/pkgrel/checksum: $CURRENT / $CURRENT_PKGREL / $CURRENT_CHECKSUM"
+
+          CURRENT_TAG=$(sed -n 's/^_release_tag=//p' "$AUR_CURRENT_DIR/PKGBUILD")
+
+          if [ "$VERSION" = "$CURRENT" ]; then
+            if [[ "$CURRENT_PKGREL" =~ ^[0-9]+$ ]]; then
+              PKGREL=$CURRENT_PKGREL
+            else
+              PKGREL=2
+            fi
+          else
+            PKGREL=1
+          fi
+
+          render_package() {
+            # Normalize before hashing: Windows line endings must not invalidate the package.
+            sed -i 's/\r$//' PKGBUILD socialstreamninja.desktop
+            DESKTOP_CHECKSUM=$(sha256sum socialstreamninja.desktop | cut -d' ' -f1)
+
+            # Update pkgver
+            sed -i "s/^pkgver=.*/pkgver=$VERSION/" PKGBUILD
+            sed -i "s/^pkgrel=.*/pkgrel=$PKGREL/" PKGBUILD
+            sed -i "s/^_release_tag=.*/_release_tag=$RELEASE_TAG/" PKGBUILD
+
+            # Hash both sources, including the desktop file shipped by this checkout.
+            sed -i "/^sha256sums=/,+1c\\sha256sums=('$1'\\n            '$DESKTOP_CHECKSUM')" PKGBUILD
+          }
+
+          BUILDER_READY=false
+          prepare_builder() {
+            if [ "$BUILDER_READY" = false ]; then
+              useradd -m builder
+              BUILDER_READY=true
+            fi
+            chown -R builder:builder .
+          }
+
+          same_files() {
+            cmp -s PKGBUILD "$AUR_CURRENT_DIR/PKGBUILD" &&
+            cmp -s socialstreamninja.desktop "$AUR_CURRENT_DIR/socialstreamninja.desktop" &&
+            cmp -s .SRCINFO "$AUR_CURRENT_DIR/.SRCINFO"
+          }
+
+          if [ "$EVENT_NAME" = schedule ] &&
+             [ "$VERSION" = "$CURRENT" ] && [ "$RELEASE_TAG" = "$CURRENT_TAG" ] &&
+             [[ "$CURRENT_PKGREL" =~ ^[0-9]+$ ]] &&
+             [[ "$ASSET_SHA256" =~ ^[0-9a-f]{64}$ ]] && [ "$ASSET_SHA256" = "$CURRENT_CHECKSUM" ]; then
+            render_package "$ASSET_SHA256"
+            if cmp -s PKGBUILD "$AUR_CURRENT_DIR/PKGBUILD" &&
+               cmp -s socialstreamninja.desktop "$AUR_CURRENT_DIR/socialstreamninja.desktop"; then
+              prepare_builder
+              # --printsrcinfo evaluates metadata without fetching source files.
+              if su builder -c "makepkg --printsrcinfo > .SRCINFO" && same_files; then
+                echo "AUR package and release SHA-256 unchanged; skipping AppImage download"
+                exit 0
+              fi
+            fi
+          fi
 
           # Download and compute checksum
           URL="https://github.com/steveseguin/social_stream/releases/download/${RELEASE_TAG}/socialstreamninja_linux_v${VERSION}_x86_64.AppImage"
@@ -84,47 +153,22 @@ jobs:
           fi
           CHECKSUM=$(sha256sum "$APPIMAGE" | cut -d' ' -f1)
           echo "Computed SHA256: $CHECKSUM"
-
-          echo "Updating PKGBUILD to version $VERSION"
-          if [ "$VERSION" = "$CURRENT" ]; then
-            if [[ "$CURRENT_PKGREL" =~ ^[0-9]+$ ]]; then
-              PKGREL=$CURRENT_PKGREL
-            else
-              PKGREL=2
-            fi
-          else
-            PKGREL=1
-          fi
-
-          echo "New release version/checksum: $VERSION / $CHECKSUM"
           echo "New pkgrel: $PKGREL"
 
-          # Normalize before hashing: Windows line endings must not invalidate the package.
-          sed -i 's/\r$//' PKGBUILD socialstreamninja.desktop
-          DESKTOP_CHECKSUM=$(sha256sum socialstreamninja.desktop | cut -d' ' -f1)
+          if [ -n "$ASSET_SHA256" ] && [ "$CHECKSUM" != "$ASSET_SHA256" ]; then
+            echo "Downloaded AppImage SHA-256 does not match release metadata"
+            exit 1
+          fi
 
-          # Update pkgver
-          sed -i "s/^pkgver=.*/pkgver=$VERSION/" PKGBUILD
-          sed -i "s/^pkgrel=.*/pkgrel=$PKGREL/" PKGBUILD
-          sed -i "s/^_release_tag=.*/_release_tag=$RELEASE_TAG/" PKGBUILD
-
-          # Hash both sources, including the desktop file shipped by this checkout.
-          sed -i "/^sha256sums=/,+1c\\sha256sums=('$CHECKSUM'\\n            '$DESKTOP_CHECKSUM')" PKGBUILD
+          render_package "$CHECKSUM"
 
           # Reuse the already downloaded binary for makepkg's real source validation.
           cp "$APPIMAGE" "socialstreamninja-$VERSION.AppImage"
-
-          # Create non-root user for makepkg (required by makepkg)
-          useradd -m builder
-          chown -R builder:builder .
-
-          # Regenerate .SRCINFO
+          prepare_builder
           su builder -c "makepkg --printsrcinfo > .SRCINFO"
 
           # Packaging changes need an update even when the app binary is unchanged.
-          if cmp -s PKGBUILD "$AUR_CURRENT_DIR/PKGBUILD" &&
-             cmp -s socialstreamninja.desktop "$AUR_CURRENT_DIR/socialstreamninja.desktop" &&
-             cmp -s .SRCINFO "$AUR_CURRENT_DIR/.SRCINFO"; then
+          if same_files; then
             echo "AUR package files and metadata are already up to date"
             exit 0
           fi
