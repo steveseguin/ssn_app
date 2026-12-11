@@ -8,6 +8,7 @@ const REPO_URL = process.env.SSN_SOCIALSTREAM_REPO || 'https://github.com/steves
 const BRANCH = process.env.SSN_SOCIALSTREAM_BRANCH || 'main';
 const OUTPUT_BRANCH = process.env.SSN_SOCIALSTREAM_OUTPUT_BRANCH || BRANCH;
 const REVISION = String(process.env.SSN_SOCIALSTREAM_REVISION || '').trim();
+const REQUIRE_EXACT_REVISION = process.env.SSN_SOCIALSTREAM_REQUIRE_EXACT_REVISION === 'true';
 const LOCAL_SOURCE = String(process.env.SSN_SOCIALSTREAM_SOURCE || '').trim();
 const INCLUDE_TTS = /^true$/i.test(process.env.SSN_INCLUDE_TTS || '');
 const EXTRA_PATTERNS = (process.env.SSN_FALLBACK_EXTRA || '')
@@ -257,6 +258,9 @@ function updateFallback() {
     }
 
     try {
+        if (REQUIRE_EXACT_REVISION && (LOCAL_SOURCE || !/^[a-f0-9]{40}$/i.test(REVISION))) {
+            throw new Error('Exact Social Stream revision requires a remote checkout and a full commit SHA.');
+        }
         if (LOCAL_SOURCE) {
             sourceRoot = path.resolve(LOCAL_SOURCE);
             if (!fs.existsSync(sourceRoot) || !fs.statSync(sourceRoot).isDirectory()) {
@@ -275,8 +279,15 @@ function updateFallback() {
             runGit(['-C', sourceRoot, 'sparse-checkout', 'set', ...sparsePatterns, '!/cloud/']);
             if (REVISION) {
                 if (!/^[a-f0-9]{40}$/i.test(REVISION)) throw new Error('Expected a full Social Stream commit SHA.');
-                runGit(['-C', sourceRoot, 'merge-base', '--is-ancestor', REVISION, 'HEAD']);
-                runGit(['-C', sourceRoot, 'checkout', '--detach', REVISION]);
+                if (REQUIRE_EXACT_REVISION) {
+                    const head = execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+                    if (head !== REVISION.toLowerCase()) {
+                        throw new Error(`Social Stream ${BRANCH} resolved to ${head}, not the expected ${REVISION}.`);
+                    }
+                } else {
+                    runGit(['-C', sourceRoot, 'merge-base', '--is-ancestor', REVISION, 'HEAD']);
+                    runGit(['-C', sourceRoot, 'checkout', '--detach', REVISION]);
+                }
             }
             runGit(['-C', sourceRoot, 'rev-parse', 'HEAD']);
         }

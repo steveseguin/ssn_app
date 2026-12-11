@@ -246,6 +246,12 @@ branch. For example, when adding Mac downloads to v0.4.28:
 SSN_SOCIALSTREAM_BRANCH=v0.4.28 SSN_SOCIALSTREAM_OUTPUT_BRANCH=main npm run build:darwin
 ```
 
+For a build-only Actions backfill, choose **Build Signed macOS** and supply the full
+SSApp commit as `ref` and the full peeled Social Stream release-tag commit as
+`social_stream_sha`. The app package version selects the Social Stream tag; the
+build stops if the tag resolves to a different commit. Check both SHAs and the
+four Mac file SHA256s in the run log. The workflow only uploads run artifacts.
+
 Provide signing credentials through the existing local environment. Verify the installed
 signed app and upload the Mac DMG/ZIP files to the existing `steveseguin/social_stream`
 pre-release. Preserve its Windows/Linux assets and add the Mac download links to its notes.
