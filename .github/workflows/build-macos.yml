@@ -7,6 +7,10 @@ on:
         description: Optional branch, tag, or SHA to build
         required: false
         type: string
+      social_stream_sha:
+        description: Full Social Stream tag commit for a numbered backfill (requires a full SSApp ref)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -66,7 +70,34 @@ jobs:
         run: npm install
 
       - name: Prepare macOS build
-        run: npm run prebuild:darwin
+        shell: bash
+        env:
+          REQUESTED_SSAPP_REF: ${{ inputs.ref }}
+          REQUESTED_SOCIAL_SHA: ${{ inputs.social_stream_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_SOCIAL_SHA" ]]; then
+            if [[ ! "$REQUESTED_SSAPP_REF" =~ ^[0-9a-fA-F]{40}$ || ! "$REQUESTED_SOCIAL_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::error::Numbered backfills require full SSApp and Social Stream commit SHAs."
+              exit 1
+            fi
+            app_sha="$(git rev-parse HEAD)"
+            if [[ "$app_sha" != "$(printf '%s' "$REQUESTED_SSAPP_REF" | tr 'A-F' 'a-f')" ]]; then
+              echo "::error::SSApp checkout does not match the requested commit."
+              exit 1
+            fi
+            version="$(node -p "require('./package.json').version")"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Expected a numbered SSApp package version."
+              exit 1
+            fi
+            printf 'SSApp v%s commit: %s\n' "$version" "$app_sha"
+            export SSN_SOCIALSTREAM_BRANCH="v$version"
+            export SSN_SOCIALSTREAM_OUTPUT_BRANCH=main
+            export SSN_SOCIALSTREAM_REVISION="$REQUESTED_SOCIAL_SHA"
+            export SSN_SOCIALSTREAM_REQUIRE_EXACT_REVISION=true
+          fi
+          npm run prebuild:darwin
 
       - name: Build, sign, and notarize Intel macOS package
         run: npx electron-builder --mac --x64 --publish never --config.mac.forceCodeSigning=true
@@ -93,6 +124,25 @@ jobs:
             xcrun stapler validate "$app"
             spctl --assess --type execute --verbose=2 "$app"
           done
+
+      - name: Check all four numbered backfill files
+        if: inputs.social_stream_sha != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          files=()
+          for arch in x64 arm64; do
+            for ext in dmg zip; do
+              file="dist/socialstreamninja_mac_v${version}_${arch}.${ext}"
+              if [[ ! -s "$file" ]]; then
+                printf '::error::Missing or empty Mac backfill artifact: %s\n' "$file"
+                exit 1
+              fi
+              files+=("$file")
+            done
+          done
+          shasum -a 256 "${files[@]}"
 
       - name: Upload signed macOS artifacts
         uses: actions/upload-artifact@v4
