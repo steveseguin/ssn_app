@@ -253,7 +253,7 @@
                 <span id="background-load-message"></span>
                 <button id="background-load-retry" type="button" hidden>Retry loading</button>
             </div>
-            <iframe id="frame2" class="loading" style="height:100%;width:100%" aria-hidden="true"
+            <iframe id="frame2" class="loading" style="height:100%;width:100%"
                 allow="autoplay *; camera *; clipboard-write *; encrypted-media *; fullscreen *; geolocation *; microphone *; midi *; usb *"
                 title="Background Service Loader" data-i18n-title="iframe.background.title"></iframe>
         </div>
@@ -550,7 +550,7 @@
 
     <div id="tipsModal" class="modal hidden">
         <div class="modal-content tips-modal-content">
-            <h2 id="tipsModalTitle">Tips</h2>
+            <h2 id="tipsModalTitle" tabindex="-1">Tips</h2>
             <div id="tipsModalContent"></div>
             <button class="btn-primary" onclick="closeTipsModal()" data-i18n="setup.close">Close</button>
         </div>
@@ -560,7 +560,7 @@
         <div class="modal-content">
             <h2>Unknown site or site not supported</h2>
             If the URL provided is for a custom domain, please select which source type is to be used:
-            <select data-type="dropdown">
+            <select data-type="dropdown" aria-label="Source type">
                 <option value="option1">Option 1</option>
                 <option value="option2">Option 2</option>
                 <option value="option3">Option 3</option>
@@ -2642,8 +2642,24 @@
 
 
         // --- Element Creation Functions ---
+        // Saved IDs can include punctuation from channel names or match IDs of page controls.
+        function selectorForSourceId(sourceId) {
+            if (window.CSS && typeof window.CSS.escape === 'function') {
+                return `[data-source-id="${window.CSS.escape(sourceId)}"]`;
+            }
+            return `[data-source-id="${String(sourceId).replace(/["\\]/g, '\\$&')}"]`;
+        }
+
+        function entryForSourceId(sourceId) {
+            if (!sourceId) return null;
+            return document.querySelector(selectorForSourceId(sourceId));
+        }
+
         function removeSourceRow(element) {
             if (!element) return;
+            for (const menu of element.querySelectorAll('.settings-menu.active')) {
+                setSettingsMenuOpen(menu._ssappSettingsTrigger, menu, false);
+            }
             for (const status of element.querySelectorAll('.ws-status')) {
                 clearTimeout(status._autoHideTimer);
             }
@@ -2669,9 +2685,6 @@
             }
             updateSourceUI(ele, source);
             setupSourceControls(ele);
-            if (source.discordNative && typeof window.setupDiscordSourceControls === 'function') {
-                window.setupDiscordSourceControls(ele, source);
-            }
 
             // Force mode selector to be visible for sources that support it
             const modeSelector = ele.querySelector('.mode-selector');
@@ -2690,6 +2703,9 @@
                 }
             }
 
+            if (source.discordNative && typeof window.applyDiscordNativeSourceUI === 'function') {
+                window.applyDiscordNativeSourceUI(ele, source);
+            }
             if (source.shareplayNative && typeof window.applySharePlaySourceUI === 'function') {
                 window.applySharePlaySourceUI(ele, source);
             }
@@ -2718,7 +2734,7 @@
             if (streamsContainer) {
                 console.log("Creating group element for:", groupId, "streams:", group.streams);
                 group.streams.forEach(sourceId => {
-                    if (!streamsContainer.querySelector(`[data-source-id="${sourceId}"]`)) {
+                    if (!streamsContainer.querySelector(selectorForSourceId(sourceId))) {
                         console.log("Creating source element for stream:", sourceId);
                         const sourceElement = createSourceElement(sourceId);
                         if (sourceElement) {
@@ -2822,7 +2838,7 @@
                 console.log(`createYouTubeEntry: Element for ${sourceId} not found by listener, creating directly.`);
                 sourceElement = createSourceElement(sourceId); // This function sets up UI and controls
                 if (sourceElement) {
-                    const groupElement = document.querySelector(`[data-group-id="${groupId}"]`);
+                    const groupElement = getYouTubeGroupElement(groupId);
                     const streamsContainer = groupElement?.querySelector('.stream-group');
                     if (streamsContainer) {
                         streamsContainer.appendChild(sourceElement);
@@ -3017,35 +3033,20 @@
             if (activeRumbleAddModeCleanup) activeRumbleAddModeCleanup(null);
             return new Promise(resolve => {
                 const buttons = Array.from(modal.querySelectorAll('[data-rumble-add-mode]'));
-                const previousFocus = document.activeElement;
-                const onKeyDown = (event) => {
-                    if (event.key !== 'Escape') return;
-                    event.preventDefault();
-                    cleanup(null);
-                };
-                const onBackdropClick = (event) => {
-                    if (event.target === modal) cleanup(null);
-                };
                 const cleanup = (value) => {
                     if (activeRumbleAddModeCleanup !== cleanup) return;
                     activeRumbleAddModeCleanup = null;
                     buttons.forEach(button => { button.onclick = null; });
-                    document.removeEventListener('keydown', onKeyDown);
-                    modal.removeEventListener('click', onBackdropClick);
                     modal.classList.add('hidden');
-                    if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
-                        previousFocus.focus();
-                    }
+                    deactivateModal(modal);
                     resolve(value);
                 };
                 activeRumbleAddModeCleanup = cleanup;
                 buttons.forEach(button => {
                     button.onclick = () => cleanup(button.dataset.rumbleAddMode);
                 });
-                document.addEventListener('keydown', onKeyDown);
-                modal.addEventListener('click', onBackdropClick);
                 modal.classList.remove('hidden');
-                buttons.find(button => button.dataset.rumbleAddMode !== 'cancel')?.focus();
+                activateModal(modal, () => cleanup(null));
             });
         }
 
@@ -3160,7 +3161,7 @@
                 });
             }
 
-            const groupElement = document.querySelector(`[data-group-id="${groupId}"]`);
+            const groupElement = getYouTubeGroupElement(groupId);
             if (groupElement) {
                 updateGroupUI(groupElement, stateManager.getGroup(groupId));
             }
@@ -4120,8 +4121,6 @@
         }
 
         async function newRumbleApiTrackerPrompt() {
-            document.getElementById('welcomeFrame')?.remove();
-
             const input = window.prompt("Paste the Rumble Live Stream API URL.\n\nYou can get it from https://rumble.com/account/livestream-api\n\nThis URL includes a private key. Keep it private.");
             if (!input) return;
 
@@ -4230,10 +4229,11 @@
                     )];
                     try {
                         const chosenScript = await customPrompt(allSources);
+                        if (!chosenScript) return;
                         initialState.sourceFile = normalizeSourceScriptPath(chosenScript);
                         typeGuess = getMatchedSourceTarget([initialState.sourceFile]);
                     } catch (e) {
-                        Toast.error("Cancelled adding source.");
+                        Toast.error("Unable to add source", e.message);
                         return;
                     }
                 }
@@ -4246,7 +4246,6 @@
 
         /* Modified newSource */
         async function newSource(target, username, startup = false, initialState = {}, isChannelName = false) {
-            document.getElementById('welcomeFrame')?.remove();
             const invalidTikTokSourceMessage = translate('error.tiktok.invalidsource');
             const invalidTwitchSourceMessage = 'Enter a Twitch username or Twitch channel/chat URL.';
             let partiSourceInfo = null;
@@ -4562,7 +4561,7 @@
 
             await Promise.resolve();
             const elementToReturn = elementToReturnId ?
-                (document.querySelector(`[data-source-id="${elementToReturnId}"]`) || document.querySelector(`[data-group-id="${elementToReturnId}"]`))
+                (entryForSourceId(elementToReturnId) || document.getElementById(`group-${elementToReturnId}`))
                 : null;
 
             if (elementToReturn && startup && (initialState.togglelock === "true" || initialState.autoActivate)) {
@@ -4638,7 +4637,7 @@
             manageWelcomePage();
 
             await Promise.resolve();
-            const sourceElement = document.querySelector(`[data-source-id="${sourceId}"]`);
+            const sourceElement = entryForSourceId(sourceId);
 
             if (sourceElement && startup && (initialState.togglelock === "true" || initialState.autoActivate)) {
                 const source = stateManager.getSource(sourceId);
@@ -4781,7 +4780,7 @@
             manageWelcomePage();
 
             await Promise.resolve();
-            const sourceElement = document.querySelector(`[data-source-id="${sourceId}"]`);
+            const sourceElement = entryForSourceId(sourceId);
 
             if (sourceElement && startup && (initialState.togglelock === "true" || initialState.autoActivate)) {
                 const source = stateManager.getSource(sourceId);
@@ -5434,7 +5433,7 @@
         }
 
         function getYouTubeGroupElement(groupId) {
-            return groupId ? document.querySelector(`[data-group-id="${groupId}"]`) : null;
+            return groupId ? document.getElementById(`group-${groupId}`) : null;
         }
 
         function formatAutoCheckDelay(ms) {
@@ -5950,7 +5949,7 @@
                         let sourceElement = document.querySelector(`[data-source-id="${existingSourceId}"]`);
                         if (!sourceElement) {
                             sourceElement = createSourceElement(existingSourceId);
-                            const groupElement = document.querySelector(`[data-group-id="${groupId}"]`);
+                            const groupElement = getYouTubeGroupElement(groupId);
                             const streamsContainer = groupElement?.querySelector('.stream-group');
                             if (sourceElement && streamsContainer) streamsContainer.appendChild(sourceElement);
                         }
@@ -5975,10 +5974,6 @@
         }
 
         // Rumble auto-check functions
-        function getRumbleSourceElement(sourceId) {
-            return sourceId ? document.querySelector(`[data-source-id="${sourceId}"]`) : null;
-        }
-
         function clearRumbleCountdown(sourceId, clearStatus = false) {
             const intervalId = rumbleCountdownIntervals.get(sourceId);
             if (intervalId) {
@@ -5986,14 +5981,14 @@
                 rumbleCountdownIntervals.delete(sourceId);
             }
             if (clearStatus) {
-                const sourceElement = getRumbleSourceElement(sourceId);
+                const sourceElement = entryForSourceId(sourceId);
                 if (sourceElement) updateConnectionStatus(sourceElement, 'clear');
             }
         }
 
         function renderRumbleCountdown(sourceId, nextCheckAt, messageKey = 'rumble.discovery.noLiveStream') {
             const source = stateManager.getSource(sourceId);
-            const sourceElement = getRumbleSourceElement(sourceId);
+            const sourceElement = entryForSourceId(sourceId);
             if (!sourceElement || !source || !source.autoActivate || source.target !== 'rumble' || source.rumbleApiTracker) {
                 clearRumbleCountdown(sourceId, true);
                 return;
@@ -6065,7 +6060,7 @@
 
             try {
                 // Try to activate the source
-                const sourceElement = document.querySelector(`[data-source-id="${sourceId}"]`);
+                const sourceElement = entryForSourceId(sourceId);
                 if (sourceElement) {
                     clearRumbleCountdown(sourceId, false);
                     updateConnectionStatus(sourceElement, 'info', translate('rumble.discovery.checkingNow'), { persistent: true });
@@ -7040,12 +7035,14 @@
         }
 
         let settingsMenuIdSequence = 0;
+        const VISIBLE_FOCUS_SELECTOR =
+            'button, a[href], [role="dialog"] summary, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
         function setVisibleFocusElement(element) {
             document.querySelectorAll('.ssapp-visible-focus').forEach(focusedElement => {
                 focusedElement.classList.remove('ssapp-visible-focus');
             });
-            if (element?.matches?.('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
+            if (element?.matches?.(VISIBLE_FOCUS_SELECTOR)) {
                 element.classList.add('ssapp-visible-focus');
             }
         }
@@ -7054,9 +7051,7 @@
             if (document.documentElement.dataset.visibleFocusTrackingReady === 'true') return;
             document.documentElement.dataset.visibleFocusTrackingReady = 'true';
             document.addEventListener('focusin', event => {
-                const focusTarget = event.target?.closest?.(
-                    'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-                );
+                const focusTarget = event.target?.closest?.(VISIBLE_FOCUS_SELECTOR);
                 setVisibleFocusElement(focusTarget);
             });
         }
@@ -7119,6 +7114,7 @@
                     settingsMenu.style.top = (up ? box.top - settingsMenu.offsetHeight - 3 : box.bottom + 3) + 'px';
                 };
                 const onScroll = event => { if (!settingsMenu.contains(event.target)) position(); };
+                settingsMenu._position = position;
                 position();
                 window.addEventListener('resize', position);
                 document.addEventListener('scroll', onScroll, true);
@@ -7126,6 +7122,7 @@
                     window.removeEventListener('resize', position);
                     document.removeEventListener('scroll', onScroll, true);
                     settingsMenu.hidePopover();
+                    delete settingsMenu._position;
                     delete settingsMenu._stopPositioning;
                 };
             }
@@ -8063,7 +8060,7 @@
 
 
         function focusSourceRow(sourceId) {
-            const row = document.getElementById('source-' + sourceId);
+            const row = entryForSourceId(sourceId);
             if (!row) return;
             row.querySelector('.settings-btn').focus({ preventScroll: true });
             row.scrollIntoView({ block: 'nearest' });
@@ -8331,8 +8328,10 @@
             if (!container) return;
             const rows = topLevelRowsByKey();
             const saved = getRootOrder();
-            const order = saved.filter(key => rows.has(key));
-            const listed = new Set(order);
+            // Match placeSourceRows: the last occurrence in an older layout wins.
+            // The move controls need one saved position per visible row.
+            const listed = new Set(saved.filter(key => rows.has(key)).reverse());
+            const order = Array.from(listed).reverse();
             for (const key of rows.keys()) {
                 if (!listed.has(key)) order.push(key);
             }
@@ -8347,9 +8346,9 @@
         function reorderGroupDom(groupId) {
             const group = stateManager.getGroup(groupId);
             if (!group) return;
-            const container = document.querySelector(`[data-group-id="${groupId}"] .stream-group`);
+            const container = document.getElementById(`group-${groupId}`)?.querySelector('.stream-group');
             if (!container) return;
-            const rows = (group.streams || []).map(sourceId => document.getElementById(`source-${sourceId}`));
+            const rows = (group.streams || []).map(entryForSourceId);
             placeSourceRows(container, rows);
         }
 
@@ -8399,6 +8398,16 @@
             setSettingsMenuItemDisabled(moveDown, moveDown.classList.contains('disabled'));
         }
 
+        function refreshOpenMoveMenu() {
+            const menu = document.querySelector('#sources .settings-menu.active');
+            const row = menu?.closest('.entry');
+            if (!row) return;
+            if (row.dataset.sourceId) updateMoveMenuItemsForSource(row);
+            else updateMoveMenuItemsForGroup(row);
+            menu._ssappSettingsTrigger.scrollIntoView({ block: 'nearest' });
+            menu._position?.();
+        }
+
         function moveSourceInGroup(sourceId, direction) { // direction: -1 or +1
             const source = stateManager.getSource(sourceId);
             if (!source || !source.groupId) return;
@@ -8414,6 +8423,7 @@
             stateManager.updateGroup(group.id, { streams: newStreams });
             // Reorder DOM immediately for responsiveness
             reorderGroupDom(group.id);
+            refreshOpenMoveMenu();
             Toast.info('Reordered', `Moved source ${direction < 0 ? 'up' : 'down'} in group.`);
         }
 
@@ -8429,6 +8439,7 @@
             swapped.splice(newIdx, 0, item);
             setRootOrder(swapped);
             reorderTopLevelDomAccordingToRootOrder();
+            refreshOpenMoveMenu();
             Toast.info('Reordered', `Moved ${key.startsWith('g:') ? 'group' : 'source'} ${direction < 0 ? 'up' : 'down'}.`);
         }
 
@@ -8807,18 +8818,6 @@
                     return request.target;
                 }
                 return '';
-            }
-
-            function selectorForSourceId(sourceId) {
-                if (window.CSS && typeof window.CSS.escape === 'function') {
-                    return `[data-source-id="${window.CSS.escape(sourceId)}"]`;
-                }
-                return `[data-source-id="${String(sourceId).replace(/["\\]/g, '\\$&')}"]`;
-            }
-
-            function entryForSourceId(sourceId) {
-                if (!sourceId) return null;
-                return document.querySelector(selectorForSourceId(sourceId));
             }
 
             function normalizeSourceForStreamDeck(source) {
@@ -11306,6 +11305,7 @@
             if (!modal) return [];
             const selector = [
                 'a[href]',
+                'summary',
                 'button:not([disabled])',
                 'input:not([disabled])',
                 'select:not([disabled])',
@@ -11313,9 +11313,8 @@
                 '[tabindex]:not([tabindex="-1"])'
             ].join(',');
             return Array.from(modal.querySelectorAll(selector)).filter(element => {
-                if (element.closest('.hidden') || element.getAttribute('aria-hidden') === 'true') return false;
-                const style = window.getComputedStyle(element);
-                return style.display !== 'none' && style.visibility !== 'hidden';
+                if (element.tabIndex < 0 || element.closest('.hidden, [inert], [aria-hidden="true"]')) return false;
+                return element.checkVisibility({ visibilityProperty: true });
             });
         }
 
@@ -11358,7 +11357,9 @@
 
         function activateModal(modal, onClose, previousFocus = document.activeElement,
             focusRestoreSelector = getModalFocusRestoreSelector(previousFocus)) {
-            const dialog = modal.querySelector('[role="dialog"]') || modal.firstElementChild || modal;
+            const dialog = modal.matches('[role="dialog"]')
+                ? modal
+                : modal.querySelector('[role="dialog"]') || modal.firstElementChild || modal;
             if (!dialog.hasAttribute('role')) dialog.setAttribute('role', 'dialog');
             dialog.setAttribute('aria-modal', 'true');
             if (!dialog.hasAttribute('aria-label') && !dialog.hasAttribute('aria-labelledby')) {
@@ -13015,18 +13016,18 @@
 
             const groups = stateManager.getGroups();
             groups.forEach(group => {
-                if (!document.querySelector(`[data-group-id="${group.id}"]`)) {
-                    const groupElement = createGroupElement(group.id);
+                let groupElement = document.getElementById(`group-${group.id}`);
+                if (!groupElement) {
+                    groupElement = createGroupElement(group.id);
                     if (groupElement) {
                         sourcesContainer.appendChild(groupElement);
                     }
                 } else {
-                    const groupElement = document.querySelector(`[data-group-id="${group.id}"]`);
                     const streamsContainer = groupElement?.querySelector('.stream-group');
                     if (streamsContainer) {
                         console.log("Processing existing group in processSettings:", group.id, "streams:", group.streams);
                         group.streams.forEach(sourceId => {
-                            if (!streamsContainer.querySelector(`[data-source-id="${sourceId}"]`)) {
+                            if (!streamsContainer.querySelector(selectorForSourceId(sourceId))) {
                                 console.log("Creating source element for existing group stream in processSettings:", sourceId);
                                 const sourceElement = createSourceElement(sourceId);
                                 if (sourceElement) {
@@ -13046,7 +13047,7 @@
                 console.log(`[Startup] Found ${standaloneSources.length} standalone sources`);
             }
             standaloneSources.forEach(source => {
-                if (!document.querySelector(`[data-source-id="${source.id}"]`)) {
+                if (!entryForSourceId(source.id)) {
                     if (window.SSAPP_DEBUG_LOGS) {
                         console.log(`[Startup] Creating element for source ${source.id}: autoActivate=${source.autoActivate}`);
                     }
@@ -13681,7 +13682,7 @@
             // Listen for source updates to keep UI in sync
             stateManager.on('sourceUpdated', ({ sourceId, updates }) => {
                 console.log(`Source ${sourceId} updated:`, updates);
-                const sourceElement = document.querySelector(`[data-source-id="${sourceId}"]`);
+                const sourceElement = entryForSourceId(sourceId);
                 if (sourceElement) {
                     const source = stateManager.getSource(sourceId);
                     if (source) {
@@ -13776,15 +13777,16 @@
                     if (group?.removeEndedStreams) schedulePublicYouTubeEndCheck(group);
                 }
                 console.log("sourceAdded event:", source.id, "videoId:", source.videoId, "groupId:", source.groupId);
-                let element = document.querySelector(`[data-source-id="${source.id}"]`);
+                let element = entryForSourceId(source.id);
                 if (element) {
                     console.warn(`sourceAdded listener: Element for source ${source.id} already exists. Updating UI.`);
                     updateSourceUI(element, source);
                     // Ensure it's in the correct parent if misplaced (e.g., if group DOM wasn't ready)
-                    const correctParentSelector = source.groupId ? `[data-group-id="${source.groupId}"] .stream-group` : '#sources';
-                    const correctParent = document.querySelector(correctParentSelector);
+                    const correctParent = source.groupId
+                        ? document.getElementById(`group-${source.groupId}`)?.querySelector('.stream-group')
+                        : document.getElementById('sources');
                     if (correctParent && element.parentElement !== correctParent && !(element.parentElement.id === 'sources' && !source.groupId)) {
-                        console.log(`Moving ${source.id} to correct parent: ${correctParentSelector}`);
+                        console.log(`Moving ${source.id} to correct parent: ${source.groupId || 'sources'}`);
                         correctParent.appendChild(element);
                     }
                     return;
@@ -13809,7 +13811,7 @@
                         if (ro.length) reorderTopLevelDomAccordingToRootOrder();
                     } catch (e) { /* noop */ }
                 } else {
-                    const groupElement = document.querySelector(`[data-group-id="${source.groupId}"]`);
+                    const groupElement = document.getElementById(`group-${source.groupId}`);
                     if (groupElement) {
                         const streamsContainer = groupElement.querySelector('.stream-group');
                         if (streamsContainer) {
@@ -13843,7 +13845,7 @@
 
 
             stateManager.on('sourceUpdated', ({ sourceId, updates, oldState }) => {
-                const element = document.querySelector(`[data-source-id="${sourceId}"]`);
+                const element = entryForSourceId(sourceId);
                 const source = stateManager.getSource(sourceId);
                 if (updates.status === 'active' && oldState.status !== 'active' && source) {
                     checkWaitingSourcesOnActivation(source);
@@ -13895,12 +13897,12 @@
                 }
 
                 if ('groupId' in updates) {
-                    const currentElement = document.querySelector(`[data-source-id="${sourceId}"]`);
+                    const currentElement = entryForSourceId(sourceId);
                     if (!currentElement) return;
 
                     if (oldState.groupId && oldState.groupId !== updates.groupId) {
-                        const oldGroupStreamsContainer = document.querySelector(`[data-group-id="${oldState.groupId}"] .stream-group`);
-                        const elInOldGroup = oldGroupStreamsContainer?.querySelector(`[data-source-id="${sourceId}"]`);
+                        const oldGroupStreamsContainer = document.getElementById(`group-${oldState.groupId}`)?.querySelector('.stream-group');
+                        const elInOldGroup = oldGroupStreamsContainer?.querySelector(selectorForSourceId(sourceId));
                         elInOldGroup?.remove();
                     }
 
@@ -13926,11 +13928,11 @@
                     } catch (e) { /* noop */ }
 
                     if (updates.groupId) {
-                        const newGroupEl = document.querySelector(`[data-group-id="${updates.groupId}"]`);
+                        const newGroupEl = document.getElementById(`group-${updates.groupId}`);
                         const streamsContainer = newGroupEl?.querySelector('.stream-group');
-                        if (streamsContainer && !streamsContainer.querySelector(`[data-source-id="${sourceId}"]`)) {
+                        if (streamsContainer && !streamsContainer.querySelector(selectorForSourceId(sourceId))) {
                             streamsContainer.appendChild(currentElement);
-                        } else if (!streamsContainer && newGroupEl && !newGroupEl.querySelector(`[data-source-id="${sourceId}"]`)) {
+                        } else if (!streamsContainer && newGroupEl && !newGroupEl.querySelector(selectorForSourceId(sourceId))) {
                             newGroupEl.appendChild(currentElement);
                         }
                     } else if (!updates.groupId && currentElement.parentElement?.closest?.('[data-is-group-header="true"]')) {
@@ -13945,7 +13947,7 @@
                 cancelPendingTikTokActivation(sourceId);
                 pendingSourceActivations.delete(sourceId);
                 cancelSourceNavigationRecovery(sourceId);
-                const element = document.querySelector(`[data-source-id="${sourceId}"]`);
+                const element = entryForSourceId(sourceId);
                 removeSourceRow(element);
                 const tikTokWssId = getTikTokWssId(source);
                 if (tikTokWssId) {
@@ -13978,15 +13980,15 @@
 
             /* Modified groupAdded listener */
             stateManager.on('groupAdded', ({ group }) => {
-                let groupElement = document.querySelector(`[data-group-id="${group.id}"]`);
+                let groupElement = document.getElementById(`group-${group.id}`);
                 if (groupElement) {
                     console.warn(`groupAdded listener: Group element for ID ${group.id} already exists. Updating UI and checking children.`);
                     updateGroupUI(groupElement, group);
                     const streamsContainer = groupElement.querySelector('.stream-group');
                     if (streamsContainer) {
                         group.streams.forEach(sourceId => {
-                            if (!streamsContainer.querySelector(`[data-source-id="${sourceId}"]`)) {
-                                const tempSourceElement = document.getElementById("sources").querySelector(`:scope > [data-source-id="${sourceId}"]`);
+                            if (!streamsContainer.querySelector(selectorForSourceId(sourceId))) {
+                                const tempSourceElement = document.getElementById("sources").querySelector(`:scope > ${selectorForSourceId(sourceId)}`);
                                 if (tempSourceElement) {
                                     streamsContainer.appendChild(tempSourceElement);
                                 } else {
@@ -14017,9 +14019,9 @@
                         group.streams.forEach(sourceId => {
                             const sourceState = stateManager.getSource(sourceId);
                             if (sourceState?.groupId === group.id) {
-                                const tempSourceElement = document.getElementById("sources").querySelector(`:scope > [data-source-id="${sourceId}"]`);
+                                const tempSourceElement = document.getElementById("sources").querySelector(`:scope > ${selectorForSourceId(sourceId)}`);
                                 if (tempSourceElement) {
-                                    if (!streamsContainer.querySelector(`[data-source-id="${sourceId}"]`)) {
+                                    if (!streamsContainer.querySelector(selectorForSourceId(sourceId))) {
                                         streamsContainer.appendChild(tempSourceElement);
                                     }
                                 }
@@ -14031,7 +14033,7 @@
             });
 
             stateManager.on('groupUpdated', ({ groupId, updates, oldState }) => {
-                const element = document.querySelector(`[data-group-id="${groupId}"]`);
+                const element = document.getElementById(`group-${groupId}`);
                 const group = stateManager.getGroup(groupId);
                 if ((isYouTubeOwnerGroup(group) || isYouTubeOwnerGroup(oldState)) &&
                     ['youtubeSendMode', 'youtubeAuthRef', 'channelId', 'customSession'].some(key => key in updates)) {
@@ -14075,7 +14077,7 @@
             });
 
             stateManager.on('groupRemoved', ({ groupId, group }) => {
-                const element = document.querySelector(`[data-group-id="${groupId}"]`);
+                const element = document.getElementById(`group-${groupId}`);
                 removeSourceRow(element);
                 // Stop any YouTube group auto-check timers
                 try { stopYouTubeGroupAutoCheck(groupId); } catch (e) { /* noop */ }
@@ -14316,6 +14318,7 @@
 
                 (function setupTransferBackupProgressUi() {
                     let currentId = null;
+                    let dismissedId = null;
                     let hideTimer = null;
                     let root = null;
                     let titleEl = null;
@@ -14352,6 +14355,7 @@
                             closeBtn.textContent = '×';
                             closeBtn.addEventListener('click', () => {
                                 clearHideTimer();
+                                dismissedId = currentId;
                                 currentId = null;
                                 try {
                                     root.classList.remove('ssapp-visible');
@@ -14399,10 +14403,9 @@
                                 : (percent == null);
                             root.classList.toggle('ssapp-indeterminate', indeterminate);
 
-                            if (fillEl && percent != null) {
-                                fillEl.style.width = `${Math.max(0, Math.min(100, percent * 100))}%`;
-                            } else if (fillEl) {
-                                fillEl.style.width = '0%';
+                            if (fillEl) {
+                                // Let the indeterminate animation use its CSS width.
+                                fillEl.style.width = indeterminate ? '' : `${Math.max(0, Math.min(100, percent * 100))}%`;
                             }
                         } catch (_) { }
                     }
@@ -14423,7 +14426,7 @@
                     ipcRenderer.on('transfer-backup-progress', (_event, payload = {}) => {
                         try {
                             const id = payload && payload.id ? String(payload.id) : '';
-                            if (!id) return;
+                            if (!id || id === dismissedId) return;
 
                             const active = payload && typeof payload.active === 'boolean' ? payload.active : true;
 
@@ -16269,9 +16272,9 @@
                     const switchNow = confirm(translate('sessions.created.confirm'));
                     if (switchNow) {
                         await switchToSession(result.sessionId);
-                    } else {
-                        loadSessions();
                     }
+                    // The user can still cancel the restart in switchToSession.
+                    await loadSessions();
                 }
             } catch (e) {
                 console.error('Error creating session:', e);
@@ -16351,6 +16354,8 @@
                     },
                     mainWindowLocalStorage: {
                         socialStreamState: localStorage.getItem('socialStreamState'),
+                        customSessions: localStorage.getItem('customSessions'),
+                        customUserAgents: localStorage.getItem('customUserAgents'),
                         settings: savedSettings ? JSON.stringify(savedSettings) : localStorage.getItem('settings'),
                         betaMode: localStorage.getItem('betaMode'),
                         youtubeAutoAdd: localStorage.getItem('youtubeAutoAdd'),
@@ -16464,8 +16469,9 @@
                 page.style.display = 'none';
             });
 
-            // Show the selected page
-            const selectedPage = document.getElementById(pageName + '-page');
+            // Status and Event Flow share the running background page. switchToPage
+            // selects its view without rewriting the frame URL and reloading it.
+            const selectedPage = document.getElementById(pageName === 'event-flow-editor' ? 'dashboard-page' : pageName + '-page');
             if (selectedPage) {
                 selectedPage.style.display = 'block';
 
@@ -16476,8 +16482,6 @@
                 // Pages that should have iframes with socialstream.ninja content
                 const iframePages = {
                     'link-overlay': `https://socialstream.ninja/overlays/?ln=${langCode}`,
-                    'dashboard': `https://socialstream.ninja/dashboard/?ln=${langCode}`,
-                    'event-flow-editor': `https://socialstream.ninja/eventflow/?ln=${langCode}`,
                     'vdo-ninja': `https://vdo.ninja/?ln=${langCode}`
                 };
 
@@ -22391,7 +22395,7 @@
                     } else if (source && hasConnectionHandles(source)) {
                         btn.textContent = translate(source.target === 'tiktok' && (mode === 'tiktok-websocket' || mode === 'tiktok-legacy')
                             ? 'btn.disconnect' : mode === 'websocket' ? 'btn.closewebsocket' : 'btn.stop');
-                    } else {
+                    } else if (!source?.discordNative) {
                         btn.textContent = getInactiveSourceActivationLabel(source, mode);
                     }
                 }
@@ -22400,11 +22404,13 @@
             document.querySelectorAll('[data-session-badge]').forEach(badge => {
                 const sourceId = badge.closest('.entry')?.dataset.sourceId;
                 const source = sourceId && window.stateManager ? stateManager.getSource(sourceId) : null;
+                if (source?.discordNative || source?.shareplayNative) return;
                 if (source) badge.textContent = `${translate('signin.session')}: ${getSessionDisplayNameForSource(source)}`;
             });
 
             document.querySelectorAll('[data-signin]').forEach(btn => {
                 const entry = btn.closest('.entry');
+                if (entry?.dataset.groupId && isYouTubeOwnerGroup(window.stateManager?.getGroup(entry.dataset.groupId))) return;
                 const sourceId = entry ? entry.dataset.sourceId : null;
                 const ownerSource = sourceId && window.stateManager ? stateManager.getSource(sourceId) : null;
                 if (updateYouTubeOwnerSigninButton(btn, ownerSource)) return;
@@ -22448,6 +22454,8 @@
             });
 
             document.querySelectorAll('[data-showtips]').forEach(btn => {
+                const source = window.stateManager?.getSource(btn.closest('.entry')?.dataset.sourceId);
+                if (source?.discordNative || source?.shareplayNative) return;
                 btn.textContent = translate('btn.help');
             });
 
@@ -22671,34 +22679,20 @@
                     sendStreamDeckSetupState().catch(error => console.error('Failed to send Stream Deck setup state:', error));
                     return;
                 }
-                // Only accept messages from same origin or sandboxed iframes (which report 'null')
-                const trustedOrigins = [window.location.origin, 'null'];
-                if (!trustedOrigins.includes(event.origin)) {
-                    console.warn('[postMessage] Rejected message from untrusted origin:', event.origin);
-                    return;
-                }
+                if (event.data?.action === 'switchToEventFlowEditor') {
+                    const popup = document.getElementById('frame1');
+                    if (!popup?.src || event.source !== popup.contentWindow) return;
+                    const url = new URL(popup.src);
+                    if (event.origin !== url.origin && !(url.protocol === 'file:' && event.origin === 'null')) return;
 
-                if (event.data && event.data.action === 'switchToEventFlowEditor') {
-                    // Send acknowledgment back to the iframe (only if we have a valid origin)
-                    if (event.source && event.origin) {
-                        try {
-                            event.source.postMessage({ action: 'switchToEventFlowEditorAck' }, event.origin);
-                        } catch (e) {
-                            console.warn('[postMessage] Failed to send ack:', e);
-                        }
-                    }
-                    if (typeof switchToPage === 'function') {
-                        switchToPage('event-flow-editor').catch(err => console.error('Failed to switch to event-flow-editor:', err));
-                    }
+                    document.querySelector('#main-navigation a[data-page="event-flow-editor"]').click();
+                    event.source.postMessage({ action: 'switchToEventFlowEditorAck', opened: true }, event.origin === 'null' ? '*' : event.origin);
                 }
             });
 
             if (ipcRenderer) {
                 ipcRenderer.on('open-streamdeck-setup', () => {
-                    showPage('streamdeck');
-                    if (typeof switchToPage === 'function') {
-                        switchToPage('streamdeck').catch(error => console.error('Failed to switch to Stream Deck setup:', error));
-                    }
+                    document.querySelector('#main-navigation a[data-page="streamdeck"]').click();
                 });
             }
 
@@ -22801,7 +22795,7 @@
                         stateManager.moveSourceToGroup(sourceId, newGroup.id);
 
                         // Refresh UI - move element to new group
-                        const newGroupElement = document.querySelector(`[data-group-id="${newGroup.id}"]`);
+                        const newGroupElement = getYouTubeGroupElement(newGroup.id);
                         if (newGroupElement) {
                             const streamsContainer = newGroupElement.querySelector('.stream-group');
                             if (streamsContainer) {
@@ -22822,7 +22816,7 @@
                         // Clean up old group if empty
                         const remainingSourcesInOldGroup = stateManager.getSources({ groupId: oldGroupId });
                         if (remainingSourcesInOldGroup.length === 0) {
-                            const oldGroupElement = document.querySelector(`[data-group-id="${oldGroupId}"]`);
+                            const oldGroupElement = getYouTubeGroupElement(oldGroupId);
                             if (oldGroupElement) {
                                 oldGroupElement.remove();
                             }

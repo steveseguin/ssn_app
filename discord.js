@@ -331,6 +331,7 @@
 		element('discordNativeSetup')?.classList.remove('hidden');
 		element('discordBackButton')?.classList.remove('hidden');
 		element('discordAddSourceButton')?.classList.remove('hidden');
+		getModalFocusableElements(element('discordNativeSetup'))[0]?.focus();
 		loadBots(editingSource()?.discordAuthRef || '').catch((error) => setStatus(error.message, 'error'));
 	}
 
@@ -340,10 +341,15 @@
 		element('discordBackButton')?.classList.add('hidden');
 		element('discordAddSourceButton')?.classList.add('hidden');
 		setStatus('');
+		element('discordNativeModeButton')?.focus();
 	}
 
 	function closeModal() {
-		element('discordAddSourceModal')?.classList.add('hidden');
+		const modal = element('discordAddSourceModal');
+		if (modal) {
+			modal.classList.add('hidden');
+			deactivateModal(modal);
+		}
 		modalState.editingSourceId = null;
 		modalState.discovery = null;
 	}
@@ -397,6 +403,7 @@
 		element('discordAddSourceButton').textContent = sourceId ? 'Save changes' : 'Add source';
 		element('discordAddSourceTitle').textContent = sourceId ? 'Manage Discord source' : 'Add a Discord source';
 		modal.classList.remove('hidden');
+		activateModal(modal, closeModal);
 		if (sourceId) showNativeSetup();
 		else showModeChoice();
 	}
@@ -454,7 +461,10 @@
 			const manage = document.createElement('div');
 			manage.className = 'settings-menu-item';
 			manage.textContent = 'Manage bot or change channel';
-			manage.addEventListener('click', () => showDiscordAddSourcePrompt(source.id));
+			manage.addEventListener('click', () => {
+				setSettingsMenuOpen(settingsMenu._ssappSettingsTrigger, settingsMenu, false, { restoreFocus: true });
+				showDiscordAddSourcePrompt(source.id);
+			});
 			section.appendChild(manage);
 
 			const webhooks = document.createElement('div');
@@ -566,12 +576,6 @@
 		element('discordOpenDeveloperPortalButton')?.addEventListener('click', () => openDiscordUrl(modalState.discovery?.developerPortalUrl || 'https://discord.com/developers/applications'));
 		element('discordInstallBotButton')?.addEventListener('click', () => openDiscordUrl(modalState.discovery?.installUrl || ''));
 		element('discordAddSourceButton')?.addEventListener('click', addOrUpdateSource);
-		modal.addEventListener('click', (event) => {
-			if (event.target === modal) closeModal();
-		});
-		document.addEventListener('keydown', (event) => {
-			if (event.key === 'Escape' && !modal.classList.contains('hidden')) closeModal();
-		});
 	}
 
 	window.showDiscordAddSourcePrompt = showDiscordAddSourcePrompt;

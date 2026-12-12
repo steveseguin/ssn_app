@@ -136,6 +136,10 @@ function parseDateInput(value, endOfDay = false) {
     return parsed.getTime();
 }
 
+function isEmptyDateRange({ dateFrom, dateTo }) {
+    return dateFrom != null && dateTo != null && dateFrom > dateTo;
+}
+
 function createRange(lower, upper, options = {}) {
     const { excludeLower = false, excludeUpper = false } = options;
     if (lower != null && upper != null) {
@@ -261,6 +265,7 @@ function compareMessagesNewestFirst(a, b) {
 }
 
 function fetchMessages(direction = 'initial', revision = filterRevision) {
+    if (isEmptyDateRange(filters)) return Promise.resolve([]);
     return new Promise((resolve, reject) => {
         const transaction = db.transaction([STORE_NAME], 'readonly');
         const store = transaction.objectStore(STORE_NAME);
@@ -420,7 +425,8 @@ function escapeHtml(value) {
 }
 
 function formatTsvField(value) {
-    const normalized = String(value || '').replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
+    if (value === 0) return '0';
+    const normalized = String(value || '').replace(/\t|\r\n?|\n/g, ' ');
     return /^\s*[=+\-@]/.test(normalized) ? `'${normalized}` : normalized;
 }
 
@@ -673,6 +679,7 @@ async function resetAndLoadMessages() {
     try {
         const initialMessages = await fetchMessages('initial', revision);
         if (revision !== filterRevision) return;
+        if (!initialMessages.length) reachedOldest = true;
         renderMessages(mergeMessages(initialMessages, 'initial'), 'initial');
     } catch (error) {
         console.error('Error loading messages:', error);
@@ -755,9 +762,16 @@ function formatTimestamp(timestamp) {
     return messageDate.toLocaleDateString();
 }
 
+function oneMonthBefore(date) {
+    const previous = new Date(date);
+    previous.setDate(0); // Last day of the previous month.
+    previous.setDate(Math.min(date.getDate(), previous.getDate()));
+    return previous;
+}
+
 function getDateRangeFromTimeframe(timeframe) {
     const now = new Date();
-    const startDate = new Date(now);
+    let startDate = new Date(now);
 
     switch (timeframe) {
         case 'day':
@@ -765,20 +779,19 @@ function getDateRangeFromTimeframe(timeframe) {
         case 'week':
             startDate.setDate(now.getDate() - 7);
             break;
-        case 'month':
-            startDate.setMonth(now.getMonth() - 1);
-            break;
         case 'custom':
-            if (dateFilterFrom.value) {
+            if (dateFilterFrom.value || dateFilterTo.value) {
                 const fromTs = parseDateInput(dateFilterFrom.value, false);
                 const toTs = dateFilterTo.value ? parseDateInput(dateFilterTo.value, true) : now.getTime();
                 return { startTimestamp: fromTs, endTimestamp: toTs };
             }
-            startDate.setMonth(now.getMonth() - 1);
+            // An empty custom range uses the same dates as Last Month.
+        case 'month':
+            startDate = oneMonthBefore(now);
             break;
         case 'all':
         default:
-            startDate.setFullYear(startDate.getFullYear() - 10);
+            return { startTimestamp: null, endTimestamp: now.getTime() };
     }
 
     const startTimestamp = startDate.setHours(0, 0, 0, 0);
@@ -787,6 +800,7 @@ function getDateRangeFromTimeframe(timeframe) {
 }
 
 function loadAllMessagesMatchingFilters(activeFilters) {
+    if (isEmptyDateRange(activeFilters)) return Promise.resolve([]);
     return new Promise((resolve, reject) => {
         const transaction = db.transaction([STORE_NAME], 'readonly');
         const store = transaction.objectStore(STORE_NAME);
@@ -846,7 +860,9 @@ function exportMessages(format) {
                             formatTsvField(m.hasDonation)
                         ].join('\t')).join('\n');
                     break;
-                case 'html':
+                case 'html': {
+                    const endLabel = new Date(endTimestamp).toLocaleDateString();
+                    const rangeLabel = startTimestamp == null ? 'Through ' + endLabel : new Date(startTimestamp).toLocaleDateString() + ' - ' + endLabel;
                     content = `
                         <html>
                         <head>
@@ -858,7 +874,7 @@ function exportMessages(format) {
                             </style>
                         </head>
                         <body>
-                            <h1>Chat Export (${new Date(startTimestamp).toLocaleDateString()} - ${new Date(endTimestamp).toLocaleDateString()})</h1>
+                            <h1>Chat Export (${rangeLabel})</h1>
                             <p>Total messages: ${sorted.length}</p>
                             ${sorted.map(m => `
                                 <div class="message">
@@ -872,6 +888,7 @@ function exportMessages(format) {
                         </html>
                     `;
                     break;
+                }
             }
 
             const blob = new Blob([content], { type: 'text/' + format });
@@ -892,8 +909,7 @@ function exportMessages(format) {
 
 function setDefaultExportDates() {
     const today = new Date();
-    const lastMonth = new Date(today);
-    lastMonth.setMonth(today.getMonth() - 1);
+    const lastMonth = oneMonthBefore(today);
 
     // valueAsDate uses UTC and can select tomorrow late in the local evening.
     const localDateValue = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -986,7 +1002,7 @@ exportButton.addEventListener('click', () => {
 
 exportTimeframe.addEventListener('change', function () {
     const dateFilterContainer = document.getElementById('date-filter-container');
-    dateFilterContainer.style.display = this.value === 'custom' ? 'inline-block' : 'none';
+    dateFilterContainer.style.display = this.value === 'custom' ? 'inline-flex' : 'none';
 });
 
 initDatabase()

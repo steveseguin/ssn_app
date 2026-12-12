@@ -1687,9 +1687,13 @@ function showTipsModal(platform) {
 		closeButton.textContent = sourceGuideCloseLabels[lang] || sourceGuideCloseLabels.en;
 	}
 	modal.classList.remove('hidden');
+	activateModal(modal, closeTipsModal);
+	modalTitle.focus();
 }
 function closeTipsModal() {
-	document.getElementById('tipsModal').classList.add('hidden');
+	const modal = document.getElementById('tipsModal');
+	modal.classList.add('hidden');
+	deactivateModal(modal);
 }
 window.closeTipsModal = closeTipsModal;
 	

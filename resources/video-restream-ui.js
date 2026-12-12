@@ -376,7 +376,7 @@ function showVideoRestreamStats(panel, stats) {
 function updateRtmpAddress(panel) {
     const port = panel.querySelector('[data-rtmp-port]');
     const valid = port.validity.valid;
-    panel.querySelector('[data-rtmp-address]').value = valid ? 'rtmp://127.0.0.1:' + port.value + '/live' : '';
+    panel.querySelector('[data-rtmp-address]').value = valid ? 'rtmp://127.0.0.1:' + port.valueAsNumber + '/live' : '';
     panel.querySelector('[data-action="copy-rtmp-server"]').disabled = !valid;
 }
 
@@ -809,7 +809,7 @@ async function openVideoRestream(item, video) {
         try {
             const status = await ipcRenderer.invoke('video-feed:restream', action, key, data);
             updateVideoRestreamStatus(status);
-            if (action === 'add' || action === 'edit') {
+            if (action === 'add' || action === 'edit' || (action === 'remove' && editing?.id === data.id)) {
                 finishForm();
             } else if (action === 'copy-rtmp-key' || action === 'copy-rtmp-server') {
                 Toast.success('RTMP Input', action === 'copy-rtmp-key' ? 'Stream key copied.' : 'Server URL copied.');

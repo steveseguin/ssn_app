@@ -44,12 +44,9 @@ function normalizeDirectoryPath(input) {
     return path.resolve(input);
 }
 
-function isSubPath(childPath, parentPath) {
-    const resolvedChild = path.resolve(childPath);
-    const resolvedParent = path.resolve(parentPath);
-    if (resolvedChild === resolvedParent) return true;
-    const prefix = resolvedParent.endsWith(path.sep) ? resolvedParent : `${resolvedParent}${path.sep}`;
-    return resolvedChild.startsWith(prefix);
+function isTransferBackupInProfile(destination, userDataDir) {
+    const relative = path.relative(userDataDir, destination);
+    return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 function createUInt32BE(value) {
@@ -186,7 +183,7 @@ async function createTransferBackup({
         throw new Error('Password is required');
     }
 
-    if (isSubPath(resolvedOutput, resolvedUserData)) {
+    if (isTransferBackupInProfile(resolvedOutput, resolvedUserData)) {
         throw new Error('Backup output must not be inside the userData directory');
     }
 
@@ -486,6 +483,7 @@ module.exports = {
     FILE_VERSION,
     AUTH_TAG_LENGTH,
     getDefaultIgnoreGlobs,
+    isTransferBackupInProfile,
     readTransferBackupHeader,
     createTransferBackup,
     extractTransferBackup

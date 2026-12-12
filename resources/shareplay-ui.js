@@ -148,6 +148,7 @@
 		element('shareplayClientId').addEventListener('input', updateClientFields);
 		modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
 		modal.addEventListener('keydown', (event) => {
+			if (event.isComposing || event.keyCode === 229) return;
 			if (event.key === 'Escape') { event.preventDefault(); close(); }
 			if (event.key !== 'Tab') return;
 			const controls = [...modal.querySelectorAll('button, input, select, summary')].filter((node) => !node.disabled && node.getClientRects().length);
@@ -177,11 +178,16 @@
 			entry.querySelector(selector)?.classList.add('hidden');
 		}
 		const badge = entry.querySelector('[data-session-badge]');
-		if (badge) { badge.textContent = 'SharePlay API'; badge.classList.remove('hidden'); }
+		if (badge) {
+			badge.textContent = 'SharePlay API';
+			badge.removeAttribute('title');
+			badge.classList.remove('hidden');
+		}
 		const setup = entry.querySelector('[data-showtips]');
 		if (setup) {
 			setup.classList.remove('hidden');
 			setup.textContent = 'Setup';
+			setup.title = 'SharePlay account settings';
 			setup.onclick = () => window.showSharePlaySetup(source.id);
 		}
 	};

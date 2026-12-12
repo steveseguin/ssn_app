@@ -933,7 +933,7 @@ async function handleYouTubeActivation(username, isShortDefault = false, showPro
                             let sourceElement = document.querySelector(`[data-source-id="${existingSource.id}"]`);
                             if (!sourceElement) {
                                 sourceElement = createSourceElement(existingSource.id);
-                                const groupElement = document.querySelector(`[data-group-id="${parentGroupData?.id}"]`);
+                                const groupElement = getYouTubeGroupElement(parentGroupData?.id);
                                 const streamsContainer = groupElement?.querySelector('.stream-group');
                                 if (sourceElement && streamsContainer) streamsContainer.appendChild(sourceElement);
                             }
@@ -1140,15 +1140,17 @@ async function customPrompt(sources) {
         const handleCancel = () => {
             modal.classList.add("hidden");
             cleanup();
-            reject(new Error("User cancelled custom prompt.")); 
+            resolve(null);
         };
         const cleanup = () => {
             submitButton.removeEventListener('click', handleSubmit);
             cancelButton.removeEventListener('click', handleCancel);
+            deactivateModal(modal);
         };
 
         submitButton.addEventListener('click', handleSubmit, { once: true });
         cancelButton.addEventListener('click', handleCancel, { once: true });
+        activateModal(modal, handleCancel);
     });
 }
 function searchWithContext(text, searchTerm, contextLength = 20) { 

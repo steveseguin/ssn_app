@@ -23,6 +23,7 @@ const {
     readSettingsBackupFile,
     writeSettingsBackupFile
 } = require('./settings-backup');
+const { isTransferBackupInProfile, readTransferBackupHeader } = require('./transfer-backup');
 const crypto = require("node:crypto");
 const {
     app,
@@ -1249,9 +1250,16 @@ async function importSettingsBackupWithDialog() {
         if (confirmResult.response !== 0) return null;
 
         await flushPendingStorageSaveForSettingsBackup();
-        const previousLocalSettings = await collectMainWindowSettingsLocalStorage();
+        const previousLocalSettings = await collectMainWindowSettingsLocalStorage(true);
         if (!Object.keys(previousLocalSettings).length) {
             throw new Error('Could not read current app settings. Import canceled to preserve your profile.');
+        }
+        // Missing lists in older backups mean "leave unchanged". Undo must also
+        // restore an empty list when this import adds the first definitions.
+        for (const key of ['customSessions', 'customUserAgents']) {
+            if (Object.hasOwn(imported.localStorage, key) && !Object.hasOwn(previousLocalSettings, key)) {
+                previousLocalSettings[key] = '[]';
+            }
         }
         const rollbackPath = path.join(app.getPath('userData'), 'settings-before-import.data');
         const rollbackTempPath = `${rollbackPath}.tmp`;
@@ -1454,6 +1462,27 @@ async function promptForPasswordOnce({ title, label }) {
     return password || null;
 }
 
+async function checkTransferBackupDestination(destination) {
+    const profile = app.getPath('userData');
+    if (!isTransferBackupInProfile(destination, profile)) return true;
+    await dialog.showMessageBox({
+        type: 'error',
+        title: 'Full Session Transfer',
+        message: 'Choose a backup location outside the SSApp profile folder.',
+        detail: profile
+    });
+    return false;
+}
+
+function showTransferBackupBusy(title) {
+    return dialog.showMessageBox({
+        type: 'info',
+        buttons: ['OK'],
+        title,
+        message: 'A full session transfer backup is already running.'
+    });
+}
+
 async function createTransferBackupWithDialog({ useAutoConfig = false, onStart = null } = {}) {
     const config = getTransferBackupConfig();
     const userDataDir = app.getPath('userData');
@@ -1479,6 +1508,7 @@ async function createTransferBackupWithDialog({ useAutoConfig = false, onStart =
         });
         if (picked.canceled || !picked.filePath) return null;
         outputFilePath = picked.filePath;
+        if (!await checkTransferBackupDestination(outputFilePath)) return null;
 
         const includeChoice = await dialog.showMessageBox({
             type: 'question',
@@ -1491,6 +1521,12 @@ async function createTransferBackupWithDialog({ useAutoConfig = false, onStart =
 
         password = await promptForPasswordPair({ title: 'Create Full Session Transfer Backup', label: 'Encryption password:' });
         if (!password) return null;
+
+        // A scheduled backup can start while the file or password dialog is open.
+        if (transferBackupRuntime.inProgress) {
+            await showTransferBackupBusy(progressTitle);
+            return null;
+        }
     }
 
     const progressId = crypto.randomBytes(8).toString('hex');
@@ -1643,6 +1679,18 @@ async function restoreTransferBackupWithDialog() {
     if (picked.canceled || !picked.filePaths || !picked.filePaths[0]) return null;
 
     const backupFilePath = picked.filePaths[0];
+    // Reject unreadable or incomplete headers before committing to a restart.
+    try {
+        await readTransferBackupHeader(backupFilePath);
+    } catch (error) {
+        await dialog.showMessageBox({
+            type: 'error',
+            title: 'Cannot Restore Full Session',
+            message: 'Choose a readable SSApp full session backup (.ssappbk).',
+            detail: error.message
+        });
+        return null;
+    }
     const password = await promptForPasswordOnce({ title: 'Restore Full Session Transfer Backup', label: 'Encryption password:' });
     if (!password) return null;
 
@@ -1668,7 +1716,9 @@ async function restoreTransferBackupWithDialog() {
     });
 
     markStabilitySessionGraceful('transfer-restore');
-    app.quit();
+    // The restore runner waits for this process to exit. A normal close can hide it in the tray.
+    if (closeToTrayEnabled && !isMac) await quitApp();
+    else app.quit();
     return { started: true };
 }
 
@@ -1685,15 +1735,7 @@ function formatBytes(bytes) {
 }
 
 async function handleCreateTransferBackupMenu() {
-    if (transferBackupRuntime.inProgress) {
-        await dialog.showMessageBox({
-            type: 'info',
-            buttons: ['OK'],
-            title: 'Full Session Transfer',
-            message: 'A full session transfer backup is already running.'
-        });
-        return;
-    }
+    if (transferBackupRuntime.inProgress) return showTransferBackupBusy('Full Session Transfer');
 
     let didStart = false;
 
@@ -1748,15 +1790,7 @@ async function handleCreateTransferBackupMenu() {
 }
 
 async function handleAutoTransferBackupNowMenu() {
-    if (transferBackupRuntime.inProgress) {
-        await dialog.showMessageBox({
-            type: 'info',
-            buttons: ['OK'],
-            title: 'Auto Full Session Transfer',
-            message: 'A full session transfer backup is already running.'
-        });
-        return;
-    }
+    if (transferBackupRuntime.inProgress) return showTransferBackupBusy('Auto Full Session Transfer');
 
     const config = getTransferBackupConfig();
     if (!config.enabled) {
@@ -1781,6 +1815,7 @@ async function handleAutoTransferBackupNowMenu() {
             message: 'Sources appear to be active. Backing up now may impact performance.\n\nContinue?'
         });
         if (confirmResult.response !== 0) return;
+        if (transferBackupRuntime.inProgress) return showTransferBackupBusy('Auto Full Session Transfer');
     }
 
     try {
@@ -1852,6 +1887,7 @@ async function configureAutoTransferBackup() {
     if (folderPick.canceled || !folderPick.filePaths || !folderPick.filePaths[0]) return null;
 
     const folderPath = folderPick.filePaths[0];
+    if (!await checkTransferBackupDestination(folderPath)) return null;
     const password = await promptForPasswordPair({ title: 'Enable Auto Full Session Transfer', label: 'Encryption password:' });
     if (!password) return null;
 
@@ -4907,19 +4943,25 @@ function createTikTokLogWriter(username, wssID) {
     };
 }
 
-function getWindowStateKey(window) {
-    // Generate a unique key based on the window's URL
-    // This prevents different types of windows from overwriting each other's saved dimensions
-    const url = window.webContents.getURL();
-    if (matchesSocialStreamPagePath(url, "index")) return "windowState_main";
-    if (matchesSocialStreamPagePath(url, "dock")) return "windowState_dock";
-    if (matchesSocialStreamPagePath(url, "input")) return "windowState_input";
-    if (matchesSocialStreamPagePath(url, "popup")) return "windowState_popup";
-    if (matchesSocialStreamPagePath(url, "chathistory")) return "windowState_history";
-    if (matchesSocialStreamPagePath(url, "sampleoverlay")) return "windowState_overlay";
-    // For other windows, use a hash of the base URL
+// Write the first key only. Older layouts can supply a fallback on first open.
+function getWindowStateKeys(url, isMainWindow) {
+    const isIndex = matchesSocialStreamPagePath(url, "index");
+    if (isMainWindow && isIndex) return ["windowState_main"];
+    if (matchesSocialStreamPagePath(url, "dock")) return ["windowState_dock"];
+    if (matchesSocialStreamPagePath(url, "input")) return ["windowState_input"];
+    if (matchesSocialStreamPagePath(url, "popup")) return ["windowState_popup"];
+    if (matchesSocialStreamPagePath(url, "chathistory")) return ["windowState_history"];
+    if (matchesSocialStreamPagePath(url, "sampleoverlay")) return ["windowState_overlay"];
+
     const baseUrl = url.split('?')[0].split('#')[0];
-    return "windowState_" + baseUrl.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 50);
+    const legacyKey = "windowState_" + baseUrl.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 50);
+    // Overlay themes can share the entire truncated path or end in index.html
+    // like the main window. Keep query options out of the saved window identity.
+    if (isIndex || (!isMainWindow && baseUrl.length > 50 && getUrlPathForMatch(url).includes("/themes/"))) {
+        const key = "windowState_page_" + crypto.createHash("sha256").update(baseUrl).digest("hex").slice(0, 24);
+        return isIndex ? [key] : [key, legacyKey];
+    }
+    return [legacyKey];
 }
 
 function saveWindowState(window) {
@@ -4927,7 +4969,7 @@ function saveWindowState(window) {
     // getNormalBounds() returns the bounds when not maximized, which can be incorrect
     const bounds = window.getBounds();
     const display = screen.getDisplayMatching(bounds);
-    const stateKey = getWindowStateKey(window);
+    const [stateKey] = getWindowStateKeys(window.webContents.getURL(), window === mainWindow);
 
     const stateToSave = {
         width: Math.max(parseInt(bounds.width), 100),
@@ -4940,27 +4982,14 @@ function saveWindowState(window) {
     store.set(stateKey, stateToSave);
 }
 
-function loadWindowState(url) {
-    // Generate the same key based on URL that saveWindowState will use
+function loadWindowState(url, isMainWindow = false) {
     if (!url) {
         return store.get("windowState"); // Fallback for main window
     }
 
-    let stateKey;
-    if (matchesSocialStreamPagePath(url, "index")) stateKey = "windowState_main";
-    else if (matchesSocialStreamPagePath(url, "dock")) stateKey = "windowState_dock";
-    else if (matchesSocialStreamPagePath(url, "input")) stateKey = "windowState_input";
-    else if (matchesSocialStreamPagePath(url, "popup")) stateKey = "windowState_popup";
-    else if (matchesSocialStreamPagePath(url, "chathistory")) stateKey = "windowState_history";
-    else if (matchesSocialStreamPagePath(url, "sampleoverlay")) stateKey = "windowState_overlay";
-    else {
-        const baseUrl = url.split('?')[0].split('#')[0];
-        stateKey = "windowState_" + baseUrl.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 50);
-    }
-
-    const savedState = store.get(stateKey);
-    if (savedState) {
-        return savedState;
+    for (const key of getWindowStateKeys(url, isMainWindow)) {
+        const savedState = store.get(key);
+        if (savedState) return savedState;
     }
 
     // Return appropriate defaults based on window type
@@ -8733,6 +8762,10 @@ function handleZoom(window) {
 
     window.webContents.on('before-input-event', (event, input) => {
         if (input.control && input.type === 'keyDown') {
+            // The Windows View menu already handles Ctrl+= and Ctrl+-. Keep the
+            // fallback for other key combinations, including numpad subtract.
+            if (process.platform === 'win32' && !input.alt && !input.shift && !input.meta &&
+                (input.code === 'Equal' || input.code === 'Minus')) return;
             if (input.key === '=') {
                 window.webContents.emit('zoom-changed', event, 'in');
             } else if (input.key === '-') {
@@ -10551,7 +10584,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
     let desiredMainBounds = null;
     if (mainApp && X === -1 && Y === -1) {
         // Only restore saved position if no command-line position args were provided (default is -1)
-        const savedState = loadWindowState("index.html");
+        const savedState = loadWindowState("index.html", true);
         const validatedBounds = validateSavedBounds(savedState);
         if (validatedBounds) {
             desiredMainBounds = validatedBounds;
@@ -20109,25 +20142,18 @@ function saveStartupFlagsFromUI(input) {
     const win10TransparencyCompat = !!(input && input.win10TransparencyCompat);
     const macPerformanceMode = normalizeMacPerformanceModeCandidate(input && input.macPerformanceMode) || 'balanced';
 
-    if (locale) {
-        store.set('startupFlags.locale', locale);
-    } else {
-        store.delete('startupFlags.locale');
-    }
-    store.set('startupFlags.preferLocalAssets', preferLocalAssets);
-    store.set('startupFlags.forceTikTokClassic', forceTikTokClassic);
-    store.set('startupFlags.allowMultipleInstances', allowMultipleInstances);
-    store.set('startupFlags.win10TransparencyCompat', win10TransparencyCompat);
-    store.set('startupFlags.macPerformanceMode', macPerformanceMode);
-
-    return {
-        locale: locale || '',
+    // Commit the form together and preserve settings owned by the Window menu.
+    const flags = {
+        ...store.get('startupFlags', {}),
         preferLocalAssets,
         forceTikTokClassic,
         allowMultipleInstances,
         win10TransparencyCompat,
         macPerformanceMode
     };
+    if (locale) flags.locale = locale;
+    else delete flags.locale;
+    store.set('startupFlags', flags);
 }
 
 function shouldShowStartupPreferencesMenu() {
@@ -20172,6 +20198,7 @@ function generateStartupPreferencesHTML() {
       <div class="row">
         <select id="localePreset">
           <option value="">System default (recommended)</option>
+          <option id="customLocaleOption" value="" disabled hidden>Custom</option>
           <option value="en-US">English (United States) — en-US</option>
           <option value="en-GB">English (United Kingdom) — en-GB</option>
           <option value="es-ES">Español (España) — es-ES</option>
@@ -20184,7 +20211,7 @@ function generateStartupPreferencesHTML() {
           <option value="ja-JP">日本語 — ja-JP</option>
           <option value="ko-KR">한국어 — ko-KR</option>
         </select>
-        <input id="localeCustom" type="text" placeholder="Custom (e.g. es-AR)" />
+        <input id="localeCustom" type="text" aria-label="Custom locale" placeholder="Custom (e.g. es-AR)" />
       </div>
       <div class="hint">This feeds Chromium <code>--lang</code> and <code>--accept-lang</code>, and can influence available system voices.</div>
     </div>
@@ -20230,7 +20257,7 @@ function generateStartupPreferencesHTML() {
       <button class="danger" id="resetBtn">Reset</button>
       <button id="saveBtn">Save</button>
     </div>
-    <div class="status" id="status"></div>
+    <div class="status" id="status" role="status"></div>
 
     <script>
       const { ipcRenderer } = require('electron');
@@ -20250,11 +20277,16 @@ function generateStartupPreferencesHTML() {
         status.textContent = msg || '';
       }
 
-      function pickLocaleValue() {
-        const custom = (localeCustom.value || '').trim();
-        if (custom) return custom;
-        return localePreset.value || '';
+      let lastPreset = '';
+      function syncLocaleChoice() {
+        if (localeCustom.value.trim()) byId('customLocaleOption').selected = true;
+        else localePreset.value = lastPreset;
       }
+      localePreset.addEventListener('change', () => {
+        lastPreset = localePreset.value;
+        localeCustom.value = '';
+      });
+      localeCustom.addEventListener('input', syncLocaleChoice);
 
       async function loadState() {
         const data = await ipcRenderer.invoke('startupPrefs:get');
@@ -20262,16 +20294,10 @@ function generateStartupPreferencesHTML() {
         const effective = data && data.effective ? data.effective : {};
 
         const storedLocale = (stored.locale || '').trim();
-        if (storedLocale) {
-          localePreset.value = storedLocale;
-          if (localePreset.value !== storedLocale) {
-            localePreset.value = '';
-            localeCustom.value = storedLocale;
-          }
-        } else {
-          localePreset.value = '';
-          localeCustom.value = '';
-        }
+        localePreset.value = storedLocale;
+        lastPreset = localePreset.value;
+        localeCustom.value = lastPreset ? '' : storedLocale;
+        syncLocaleChoice();
 
         preferLocalAssets.checked = !!stored.preferLocalAssets;
         forceTikTokClassic.checked = !!stored.forceTikTokClassic;
@@ -20308,31 +20334,38 @@ function generateStartupPreferencesHTML() {
       }
 
       byId('closeBtn').addEventListener('click', () => window.close());
-      byId('resetBtn').addEventListener('click', async () => {
-        setStatus('Resetting…');
-        await ipcRenderer.invoke('startupPrefs:reset');
+      async function updatePreferences(reset) {
+        setStatus(reset ? 'Resetting…' : 'Saving…');
+        try {
+          if (reset) {
+            await ipcRenderer.invoke('startupPrefs:reset');
+          } else {
+            await ipcRenderer.invoke('startupPrefs:set', {
+              locale: localeCustom.value.trim() || localePreset.value,
+              preferLocalAssets: preferLocalAssets.checked,
+              forceTikTokClassic: forceTikTokClassic.checked,
+              allowMultipleInstances: allowMultipleInstances.checked,
+              win10TransparencyCompat: win10TransparencyCompat.checked,
+              macPerformanceMode: macPerformanceMode.value
+            });
+          }
+        } catch (error) {
+          console.error(error);
+          setStatus(reset ? 'Could not reset preferences. Try again.' : 'Could not save preferences. Try again.');
+          status.scrollIntoView({ block: 'nearest' });
+          return;
+        }
         setStatus('');
-        await loadState();
-      });
-      byId('saveBtn').addEventListener('click', async () => {
-        setStatus('Saving…');
-        const payload = {
-          locale: pickLocaleValue(),
-          preferLocalAssets: preferLocalAssets.checked,
-          forceTikTokClassic: forceTikTokClassic.checked,
-          allowMultipleInstances: allowMultipleInstances.checked,
-          win10TransparencyCompat: win10TransparencyCompat.checked,
-          macPerformanceMode: macPerformanceMode.value
-        };
-        await ipcRenderer.invoke('startupPrefs:set', payload);
-        setStatus('');
-        await loadState();
-      });
+        await loadState().catch(showLoadError);
+      }
+      byId('resetBtn').addEventListener('click', () => updatePreferences(true));
+      byId('saveBtn').addEventListener('click', () => updatePreferences(false));
 
-      loadState().catch((e) => {
+      function showLoadError(e) {
         effectiveStatus.textContent = 'Failed to load preferences.';
         setStatus(String(e && e.message ? e.message : e));
-      });
+      }
+      loadState().catch(showLoadError);
     </script>
   </body>
 </html>
@@ -20435,8 +20468,10 @@ ipcMain.handle('startupPrefs:set', async (_event, payload) => {
     return { ok: true };
 });
 
-ipcMain.handle('startupPrefs:reset', async () => {
+async function resetStartupPreferences() {
     store.delete('startupFlags');
+    const startMinimized = Menu.getApplicationMenu()?.getMenuItemById('window-start-minimized');
+    if (startMinimized) startMinimized.checked = false;
 
     await promptStartupPreferencesRestart(
         'Startup preferences reset.',
@@ -20444,7 +20479,9 @@ ipcMain.handle('startupPrefs:reset', async () => {
     );
 
     return { ok: true };
-});
+}
+
+ipcMain.handle('startupPrefs:reset', resetStartupPreferences);
 
 function getReporterDialogParent() {
     return mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
@@ -21070,6 +21107,7 @@ function createMenu() {
                 click: () => minimizeToTray()
             },
             {
+                id: 'window-start-minimized',
                 label: 'Start Minimized',
                 type: 'checkbox',
                 checked: store.get('startupFlags.startMinimized') === true,
@@ -21120,11 +21158,15 @@ function createMenu() {
 	                {
 	                    label: 'Reset Startup Flags…',
 	                    click: async () => {
-	                        store.delete('startupFlags');
-	                        await promptStartupPreferencesRestart(
-	                            'Startup preferences reset.',
-	                            'Restart Social Stream Ninja to apply the defaults.'
-	                        );
+	                        try {
+	                            await resetStartupPreferences();
+	                            if (startupPreferencesWindow && !startupPreferencesWindow.isDestroyed()) {
+	                                startupPreferencesWindow.reload();
+	                            }
+	                        } catch (error) {
+	                            console.error('Failed to reset startup preferences:', error);
+	                            dialog.showErrorBox('Preferences', 'Could not reset preferences. Try again.');
+	                        }
 	                    }
 	                }
 	            ]
