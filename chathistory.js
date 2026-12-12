@@ -868,7 +868,7 @@ function exportMessages(format) {
                         <head>
                             <style>
                                 body { font-family: Arial, sans-serif; }
-                                .message { border-bottom: 1px solid #ccc; padding: 10px; }
+                                .message { border-bottom: 1px solid #ccc; padding: 10px; overflow-wrap: anywhere; }
                                 .username { font-weight: bold; }
                                 .timestamp { color: #888; font-size: 0.8em; }
                             </style>

@@ -7100,22 +7100,38 @@
             if (open) {
                 settingsMenu.setAttribute('popover', 'manual');
                 settingsMenu.showPopover();
+                const panel = settingsBtn.closest('#sources');
                 const position = () => {
                     if (!settingsBtn.isConnected || !settingsMenu.isConnected) {
                         settingsMenu._stopPositioning?.();
                         return;
                     }
                     const box = settingsBtn.getBoundingClientRect();
+                    const bounds = panel?.getBoundingClientRect();
+                    if (bounds && (box.bottom <= bounds.top || box.top >= bounds.bottom)) {
+                        // An offscreen menu must not keep handling keyboard input.
+                        setSettingsMenuOpen(settingsBtn, settingsMenu, false);
+                        return;
+                    }
                     const below = innerHeight - box.bottom - 8;
                     const above = box.top - 8;
                     const up = below < settingsMenu.scrollHeight && above > below;
+                    const previousHeight = settingsMenu.clientHeight;
                     settingsMenu.style.maxHeight = Math.max(48, up ? above : below) + 'px';
                     settingsMenu.style.left = Math.max(4, Math.min(innerWidth - settingsMenu.offsetWidth - 4, box.right - settingsMenu.offsetWidth)) + 'px';
                     settingsMenu.style.top = (up ? box.top - settingsMenu.offsetHeight - 3 : box.bottom + 3) + 'px';
+                    const focused = document.activeElement;
+                    if (settingsMenu.clientHeight < previousHeight && settingsMenu.contains(focused)) {
+                        // Keep a visible action in view without undoing a manual scroll inside the menu.
+                        const item = focused.getBoundingClientRect();
+                        const top = settingsMenu.getBoundingClientRect().top + settingsMenu.clientTop;
+                        if (item.top < top + previousHeight && item.bottom > top + settingsMenu.clientHeight) {
+                            focused.scrollIntoView({ block: 'nearest', container: 'nearest' });
+                        }
+                    }
                 };
                 const onScroll = event => { if (!settingsMenu.contains(event.target)) position(); };
                 settingsMenu._position = position;
-                position();
                 window.addEventListener('resize', position);
                 document.addEventListener('scroll', onScroll, true);
                 settingsMenu._stopPositioning = () => {
@@ -7125,9 +7141,12 @@
                     delete settingsMenu._position;
                     delete settingsMenu._stopPositioning;
                 };
+                position();
             }
             if (open && options.focusFirst) {
                 queueMicrotask(() => {
+                    if (!settingsMenu.matches(':popover-open')) return;
+                    settingsMenu.scrollTop = 0;
                     const firstItem = Array.from(settingsMenu.querySelectorAll('.settings-menu-item, input'))
                         .find(item => item.getClientRects().length && !item.disabled && item.getAttribute('aria-disabled') !== 'true');
                     firstItem?.focus({ preventScroll: true });
