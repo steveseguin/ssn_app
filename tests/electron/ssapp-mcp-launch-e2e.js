@@ -114,6 +114,9 @@ async function run() {
 				'ssapp_read_settings_export',
 				'ssapp_release_settings_export',
 				'ssapp_get_human_control_status',
+				'ssapp_get_restream_status',
+				'ssapp_list_restream_inputs',
+				'ssapp_set_restream_input',
 				'ssapp_add_source',
 				'ssapp_capture_source_screenshot',
 				'ssapp_get_capabilities',
@@ -157,6 +160,13 @@ async function run() {
 			'Offline MCP discovery did not expose the stable tool set.'
 		);
 		assert.strictEqual(listed.result._meta.ssappVersion, 'unavailable');
+		for (const name of ['ssapp_get_restream_status', 'ssapp_list_restream_inputs']) {
+			assert.strictEqual(listed.result.tools.find(tool => tool.name === name).annotations.readOnlyHint, true);
+		}
+		const restreamInput = listed.result.tools.find(tool => tool.name === 'ssapp_set_restream_input');
+		assert.strictEqual(restreamInput.annotations.readOnlyHint, false);
+		assert.deepStrictEqual(restreamInput.inputSchema.required, ['mode', 'confirm']);
+		assert.strictEqual(restreamInput.inputSchema.properties.confirm.const, true);
 		const addSourceTool = listed.result.tools.find(tool => tool.name === 'ssapp_add_source');
 		assert.match(addSourceTool.description, /MCP adapter use WebSocket Auto/i);
 		assert.match(addSourceTool.inputSchema.properties.connectionMode.description, /tiktok-websocket/i);
