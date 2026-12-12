@@ -420,6 +420,37 @@ async function testResponseValidation(indexSource, mainSource) {
 	];
 }
 
+async function testRemoteOrigins(indexSource) {
+	const requests = [];
+	const context = {
+		SSAPP_STATIC_ORIGIN: 'https://cache.socialstream.ninja',
+		ensureSsappEnvironment: async () => ({}),
+		sourcemode: '', devmode: false,
+		buildFrameQueryParams: () => '',
+		getLanguageExtraParams: () => [],
+		validateRemoteHtmlPage: () => {},
+		fetchWithDeadline: async url => {
+			requests.push(url);
+			return { ok: requests.length === 2, text: async () => '<html></html>' };
+		}
+	};
+	const start = indexSource.indexOf('function getSsappStaticBase(');
+	const end = indexSource.indexOf('async function resolveWebSocketHtml(', start);
+	const resolvePage = vm.runInNewContext(indexSource.slice(start, end) + '\nresolveSocialStreamPage', context);
+	for (const branch of ['main', 'beta']) {
+		const hosted = branch === 'beta' ? 'https://beta.socialstream.ninja' : 'https://socialstream.ninja';
+		const mirror = context.SSAPP_STATIC_ORIGIN + (branch === 'beta' ? '/beta' : '');
+		for (const name of ['popup.html', 'background.html', 'vdo.html']) {
+			requests.length = 0;
+			const [first, second] = name === 'popup.html' ? [hosted, mirror] : [mirror, hosted];
+			const page = await resolvePage(name, { branch });
+			assert(requests[0] === first + '/' + name && requests[1] === second + '/' + name &&
+				page.baseUrl === second && page.branch === branch, 'Unexpected origin order for ' + branch + '/' + name);
+		}
+	}
+	return ['PASS settings prefer current channel, background and VDO prefer mirror, both origins retry within channel'];
+}
+
 function runStaticChecks(indexSource, mainSource) {
 	const checks = [];
 
@@ -431,9 +462,6 @@ function runStaticChecks(indexSource, mainSource) {
 
 	assert(/const remoteResult = await resolveRemote\(\);[\s\S]*?const cachedResult = await resolveCache\(\);[\s\S]*?const localFallback = await resolvePackaged\(\);/.test(indexSource), 'resolveSocialStreamPage should try remote, then cache, then packaged assets');
 	checks.push('PASS resolveSocialStreamPage still falls back remote -> cache -> packaged');
-
-	assert(/getSsappRemoteBases\(remoteBranch\)/.test(indexSource), 'remote page resolution should try cache and canonical hosted origins');
-	checks.push('PASS remote page resolution tries cache host then canonical hosted origin');
 
 	assert(/generatedlinkbase=\$\{encodeURIComponent\(options\.generatedLinkBase\)\}/.test(indexSource), 'local popup fallback should carry the canonical generated-link base');
 	checks.push('PASS local popup fallback carries a separate canonical generated-link base');
@@ -453,6 +481,7 @@ async function main() {
 
 	const results = [];
 	results.push(...runStaticChecks(indexSource, mainSource));
+	results.push(...await testRemoteOrigins(indexSource));
 	results.push(...await testSetupIframeSource(indexSource));
 	results.push(...await testEnsurePopupPanelLoaded(indexSource));
 	results.push(...await testInitializeApplication(indexSource));

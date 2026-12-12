@@ -8,6 +8,41 @@ const LOCAL = '127.0.0.1';
 const INPUTS = ['whip', 'srt', 'srtla', 'udp', 'rtsp', 'srt-caller'];
 // A single high-bitrate keyframe can exceed the default Windows socket buffer.
 const UDP_BUFFER = 4 * 1024 * 1024;
+const TS_PACKET = 188;
+const VIDEO_PID = 256;
+const PMT_PID = 4096;
+const KEYFRAME_WAIT_MS = 10000;
+
+// FFmpeg remuxes the selected video and audio into one program on stdout.
+// A publisher joining mid-GOP would play audio while waiting for the first
+// decodable picture. Keep just the two program tables and a partial packet
+// until the muxer flags the start of a random access video frame.
+function joinTransportStream(job, chunk, offset) {
+	if (job.tsJoin === null) return chunk;
+	const join = job.tsJoin ??= { skip: (TS_PACKET - offset) % TS_PACKET, since: performance.now() };
+	// Preserve the old demuxer fallback for encoders without random access flags.
+	if (performance.now() - join.since >= KEYFRAME_WAIT_MS) {
+		job.tsJoin = null;
+		return chunk;
+	}
+	const data = join.tail ? Buffer.concat([join.tail, chunk]) : chunk;
+	let i = Math.min(join.skip, data.length);
+	join.skip -= i;
+	for (; i + TS_PACKET <= data.length; i += TS_PACKET) {
+		if (data[i] !== 0x47 || !(data[i + 1] & 0x40)) continue; // payload unit start
+		const pid = data.readUInt16BE(i + 1) & 0x1fff;
+		if (pid === 0) join.pat = data.subarray(i, i + TS_PACKET);
+		if (pid === PMT_PID) join.pmt = data.subarray(i, i + TS_PACKET);
+		if (pid !== VIDEO_PID || !join.pat || !join.pmt) continue;
+		// Random access is bit 6 of the flags in a nonempty adaptation field.
+		if ((data[i + 3] & 0x20) && data[i + 4] && (data[i + 5] & 0x40)) {
+			job.tsJoin = null;
+			return Buffer.concat([join.pat, join.pmt, data.subarray(i)]);
+		}
+	}
+	join.tail = i < data.length ? data.subarray(i) : null;
+	return null;
+}
 
 function encoderAddresses() {
 	const addresses = [LOCAL];
@@ -148,7 +183,8 @@ class EncoderInput {
 		if (this.closed) return;
 		if (silent) args.push('-re', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
 		args.push('-map', '0:v:0', '-map', silent ? '1:a:0' : '0:a:0', '-c:v', 'copy', '-c:a', silent ? 'aac' : 'copy',
-			...(silent ? ['-shortest'] : []), '-f', 'mpegts', '-flush_packets', '1', 'pipe:1');
+			...(silent ? ['-shortest'] : []), '-f', 'mpegts', '-mpegts_start_pid', String(VIDEO_PID),
+			'-mpegts_pmt_start_pid', String(PMT_PID), '-muxdelay', '0', '-flush_packets', '1', 'pipe:1');
 		let output = false;
 		const child = this.child = this.relay.run(args, 'ignore', reason => { this.reason = reason; }, line => {
 			if (/^Output #0, mpegts,/.test(line)) output = true;
@@ -165,12 +201,16 @@ class EncoderInput {
 		});
 		child.stdout.on('data', chunk => {
 			if (this.closed) return;
+			const offset = this.rate.bytes % TS_PACKET;
 			this.rate.add(chunk.length);
 			if (this.message !== 'Receiving' && this.video && this.audio) {
 				this.message = 'Receiving';
 				this.relay.notify();
 			}
-			for (const job of this.jobs) this.relay.writeInput(job, chunk);
+			for (const job of this.jobs) {
+				const data = joinTransportStream(job, chunk, offset);
+				if (data) this.relay.writeInput(job, data);
+			}
 		});
 		child.once('error', () => this.end('Could not run FFmpeg.'));
 		child.once('close', code => {

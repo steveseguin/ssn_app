@@ -1293,6 +1293,9 @@
             const resolveRemote = async () => {
                 for (const remoteBranch of remoteBranches) {
                     const remoteBases = getSsappRemoteBases(remoteBranch);
+                    // Load settings alongside the channel's current speech scripts and workers.
+                    // The static mirror can serve valid but older menus. Keep it for outages.
+                    if (pageName === 'popup.html') remoteBases.reverse();
                     const originTimeoutMs = Math.max(1000, Math.ceil(remoteTimeoutMs / remoteBases.length));
                     for (const baseUrl of remoteBases) {
                         const rawUrl = `${baseUrl}/${pageName}`;
