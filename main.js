@@ -219,6 +219,7 @@ const { setupSharePlayHandler, clearSharePlayAuthStore } = require('./resources/
 const { setupElectronLocalMedia } = require('./resources/electron-local-media-server');
 const { setupMusicFile } = require('./resources/electron-music-file');
 const { createControlApiRouter } = require('./resources/electron-control-api');
+const { RESTREAM_COMMANDS, executeRestreamCommand } = require('./resources/restream-control');
 const { SourceObservationService } = require('./resources/source-observation-service');
 const { AppWindowControlService } = require('./resources/app-window-control-service');
 const { BrowserControlService } = require('./resources/browser-control-service');
@@ -2626,6 +2627,13 @@ function setupRemoteControlServer() {
     const executeControlCommand = async (command, humanGuard) => {
         const action = command && typeof command.action === 'string' ? command.action : '';
         const value = command && command.value && typeof command.value === 'object' ? command.value : {};
+        if (Object.hasOwn(RESTREAM_COMMANDS, action)) {
+            const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+            if (!localMediaService || !wc || wc.isDestroyed() || !isSourceListUrl(wc.getURL())) {
+                return { ok: false, error: { code: 'SSAPP_UNAVAILABLE', message: 'Multistream is not ready.' } };
+            }
+            return executeRestreamCommand(action, command.value, wc, () => getVideoRestream(wc));
+        }
         if (['exportSettingsBackup', 'readSettingsExport', 'releaseSettingsExport'].includes(action)) {
             if (!settingsExportService) {
                 if (action !== 'exportSettingsBackup') return { ok: false, error: { code: 'EXPORT_NOT_FOUND', message: 'No automation export is available.' } };
@@ -9631,9 +9639,10 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
         for (const key of keys) {
             const feed = feeds.feeds.get(key);
             if (key === 'rtmp-input') active.push({ key });
+            else if (key === 'encoder-input') active.push({ key, protocol: localMediaService.restream?.encoder?.platform });
             else if (feed?.sourceId) active.push({ key, sourceId: feed.sourceId });
             else if (feed?.session) active.push({ key, target: feed.platform, url: feed.watch, title: feed.label,
-                customSession: feed.customSession, userAgent: feed.userAgent });
+                customSession: feed.customSession, userAgent: feed.userAgent, youtubeHeight: feed.youtubeHeight });
         }
         return active;
     }
@@ -9646,27 +9655,35 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
         return;
     }
     if (action === 'player') return feeds.showPlayer(key);
-    if (action !== 'check' && action !== 'retry') throw Error('Unknown playback action.');
+    if (!['check', 'retry', 'recover'].includes(action)) throw Error('Unknown playback action.');
     if (action === 'retry' && !feed.publishing) closeSocialFeed(feed);
     await prepareSocialFeed(feed);
     if (feed.previewToken !== token) return;
     if (feed.platform !== 'youtube') return 'Ready to restream';
     const wc = feed.window?.webContents;
     if (!wc || wc.isDestroyed()) throw Error('Open the stream again to check playback.');
-    return wc.executeJavaScript(`(() => {
-        const media = window.ssappReadVideoFeed?.('index.m3u8');
-        if (media?.ended) return 'Broadcast ended';
-        const player = document.getElementById('movie_player');
-        const state = player?.getPlayerResponse?.()?.playabilityStatus?.status;
-        if (state === 'LIVE_STREAM_OFFLINE') return 'Broadcast is offline';
-        if (state === 'LOGIN_REQUIRED') return 'Sign in to watch this broadcast';
-        if (['ERROR', 'UNPLAYABLE', 'AGE_CHECK_REQUIRED', 'CONTENT_CHECK_REQUIRED'].includes(state)) return 'Open the player to check playback';
-        if (media?.playerError) return window.ytcfg?.get?.('LOGGED_IN') === false
-            ? 'YouTube stopped playback while signed out. Sign in or retry playback.' : 'YouTube stopped playback';
-        if (media?.text) return 'Ready to restream';
-        if (player?.classList.contains('ad-showing')) return 'Waiting for the YouTube ad to finish';
-        return 'Waiting for video';
-    })()`);
+    const { message, signedIn } = await wc.executeJavaScript(`({
+        signedIn: window.ytcfg?.get?.('LOGGED_IN') === true,
+        message: (() => {
+            const media = window.ssappReadVideoFeed?.('index.m3u8');
+            if (media?.ended) return 'Broadcast ended';
+            const player = document.getElementById('movie_player');
+            const state = player?.getPlayerResponse?.()?.playabilityStatus?.status;
+            if (state === 'LIVE_STREAM_OFFLINE') return 'Broadcast is offline';
+            if (state === 'LOGIN_REQUIRED') return 'Sign in to watch this broadcast';
+            if (['ERROR', 'UNPLAYABLE', 'AGE_CHECK_REQUIRED', 'CONTENT_CHECK_REQUIRED'].includes(state)) return 'Open the player to check playback';
+            if (media?.playerError) return media.retryable ? 'YouTube stopped playback' : 'Open the player to check playback';
+            if (media?.text) return 'Ready to restream';
+            if (player?.classList.contains('ad-showing')) return 'Waiting for the YouTube ad to finish';
+            return 'Waiting for video';
+        })()
+    })`);
+    if (message === 'YouTube stopped playback' && action === 'recover' && feed.previewToken === token &&
+        !feed.publishing && feed.window?.webContents === wc && !feed.window.isVisible() && !wc.isLoadingMainFrame()) {
+        wc.reload();
+        return { message: 'Waiting for video', signedIn };
+    }
+    return { message, signedIn };
 });
 
 ipcMain.handle('video-feed:destination-dashboard', (event, service) => {
@@ -9681,14 +9698,11 @@ ipcMain.handle('video-feed:destination-dashboard', (event, service) => {
     return shell.openExternal(url);
 });
 
-ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
-    requireSourceListFrame(event);
+function getVideoRestream(sender) {
     const service = localMediaService;
-    const direct = key === 'rtmp-input';
-    if (!service || (!direct && !service.videoFeeds.feeds.has(key))) throw new Error('This video input is no longer available. Choose an input in Multistream.');
     if (!service.restream) {
         const { VideoRestream } = require('./resources/video-restream');
-        service.restream = new VideoRestream(service, event.sender.session.storagePath, () => {
+        service.restream = new VideoRestream(service, sender.session.storagePath, () => {
             const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
             if (wc && !wc.isDestroyed() && isSourceListUrl(wc.getURL())) {
                 wc.send('restream:status', service.restream.status());
@@ -9696,8 +9710,32 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         });
         process.once('exit', () => service.restream.stopAll());
     }
-    const relay = service.restream;
+    return service.restream;
+}
+
+ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
+    requireSourceListFrame(event);
+    const service = localMediaService;
+    const direct = key === 'rtmp-input';
+    const encoder = key === 'encoder-input';
+    if (!service || (!direct && !encoder && !service.videoFeeds.feeds.has(key))) throw new Error('This video input is no longer available. Choose an input in Multistream.');
+    const relay = getVideoRestream(event.sender);
     switch (action) {
+        case 'encoder-addresses':
+        case 'enable-encoder':
+        case 'disable-encoder':
+        case 'copy-whip-token':
+        case 'select-layer':
+            if (!encoder) throw Error('Choose an encoder input in Multistream.');
+            if (action === 'encoder-addresses') return require('./resources/encoder-input').encoderAddresses();
+            if (action === 'enable-encoder') await relay.enableEncoder(data);
+            if (action === 'disable-encoder') relay.disableEncoder();
+            if (action === 'select-layer') relay.selectLayer(data.id, data.height);
+            if (action === 'copy-whip-token') {
+                if (relay.encoder?.platform !== 'whip') throw Error('Enable WHIP first.');
+                clipboard.writeText(relay.encoder.secret);
+            }
+            break;
         case 'enable-rtmp':
         case 'disable-rtmp':
         case 'copy-rtmp-server':
@@ -17606,6 +17644,7 @@ app.on("before-quit", (event) => {
     shutdownSttWorker();
     if (localMediaService) {
         localMediaService.restream?.disableRtmp();
+        localMediaService.restream?.disableEncoder();
         localMediaService.stop().catch(() => { });
     }
     if (controlApiRouter) {

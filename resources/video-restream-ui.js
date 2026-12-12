@@ -4,6 +4,9 @@ let videoRestreamStatus;
 let restoreMultistreamInput = () => openVideoRestream();
 const restreamPlatforms = { youtube: 'YouTube', youtubeshorts: 'YouTube Shorts', twitch: 'Twitch', kick: 'Kick', meshcast: 'Meshcast' };
 const restreamIconUrls = new Map();
+const encoderProtocols = {
+    rtmp: 'RTMP', whip: 'WHIP', srt: 'SRT listener', srtla: 'SRTLA', 'srt-caller': 'SRT caller', rtsp: 'RTSP', udp: 'UDP / MPEG-TS'
+};
 
 function createRestreamIcon(target) {
     const platform = (target || '').toLowerCase();
@@ -28,6 +31,40 @@ function restreamSessionLabel(source) {
     return source.customSession === 'default' ? 'default (custom)' : getSessionDisplayNameForSource(source);
 }
 
+function youtubePlaybackSessions(video) {
+    // A saved YouTube browser session can be used for any broadcast. An API
+    // connection alone doesn't tell us whether the website is signed in.
+    const names = new Set(['AUTO']);
+    function add(name) {
+        if (typeof name !== 'string') return;
+        name = name.trim();
+        if (name && name !== 'default-youtube') names.add(name);
+    }
+    add(video?.customSession);
+    for (const entry of [...stateManager.getSources(), ...stateManager.getGroups()]) {
+        if (isYouTubeTarget(entry.target)) add(entry.customSession);
+    }
+    try {
+        for (const session of JSON.parse(localStorage.getItem('customSessions') || '[]')) add(session?.name);
+    } catch (_) {}
+    return names;
+}
+
+function showYoutubePlaybackSessions(video, label, select) {
+    const names = youtubePlaybackSessions(video);
+    if (names.size === 1) {
+        label.textContent = 'Browser session: ' + restreamSessionLabel(video);
+        return;
+    }
+    select.replaceChildren();
+    for (const customSession of names) {
+        select.add(new Option(restreamSessionLabel({ target: 'youtube', customSession }), customSession));
+    }
+    const current = video.customSession?.trim() || 'AUTO';
+    select.value = current === 'default-youtube' ? 'AUTO' : current;
+    label.replaceChildren('Browser session', select);
+}
+
 function getRestreamSource(source) {
     if (!source || !['youtube', 'youtubeshorts', 'twitch', 'kick'].includes(source.target)) return null;
     let video = getSocialVideoSource(source);
@@ -43,6 +80,119 @@ function getRestreamSource(source) {
         customSession: source.customSession || 'AUTO', userAgent: source.userAgent };
 }
 
+function restreamLink(url) {
+    return ['youtube', 'twitch', 'kick'].map(target => getRestreamSource({ target, url })).find(Boolean);
+}
+
+function restreamBroadcastEnded(source) {
+    if (!isYouTubeTarget(source.target)) return false;
+    const endedAt = Date.parse(source.actualEndTime);
+    return (endedAt > 0 && endedAt <= Date.now()) ||
+        !!youtubeGroupDiscoveryState.get(source.groupId)?.endedVideos?.has(source.videoId);
+}
+
+// Local AI / Automation uses the same input selection as the operator, without
+// exposing local feed keys, destination settings or the contents of a draft.
+async function handleRestreamControl(action, value) {
+    const fail = (code, message) => ({ ok: false, error: { code, message } });
+    if (!stateManager.initialized) return fail('SSAPP_NOT_READY', 'Wait for sources to finish loading.');
+    if (action === 'listRestreamInputs') {
+        const sources = [];
+        for (const source of stateManager.getSources()) {
+            const video = getRestreamSource(source);
+            const local = hasLocalVideoFeed(source);
+            if (!video && !local) continue;
+            const group = stateManager.getGroup(source.groupId);
+            sources.push({
+                sourceId: source.id, target: source.target, watch: !!video, local: !!local,
+                customSession: video ? restreamSessionName(video) : source.customSession || 'AUTO',
+                ...(isYouTubeTarget(source.target) && {
+                    videoId: source.videoId || getSocialVideoSource(source)?.id,
+                    autoAdded: source.youtubeAutoAdded === true, removeEndedStreams: group?.removeEndedStreams === true,
+                    confirmedEnded: restreamBroadcastEnded(source),
+                }),
+            });
+        }
+        const panel = document.getElementById('video-restream');
+        return { ok: true, payload: { sources, youtubeSessions: Array.from(youtubePlaybackSessions()),
+            selection: panel?.restreamSelection?.() || null } };
+    }
+    if (action !== 'setRestreamInput' || value.confirm !== true) return fail('CONFIRMATION_REQUIRED', 'Confirm input setup.');
+    if (restoreMultistreamInput.busy?.()) return fail('STATE_CONFLICT', 'Finish the pending Multistream action or destination form first.');
+    const { mode, sourceId, url, customSession, port } = value;
+    if (mode === 'rtmp') {
+        if (port) {
+            const { rtmp } = await ipcRenderer.invoke('video-feed:restream', 'status', 'rtmp-input');
+            if (rtmp.enabled && rtmp.port !== port) return fail('STATE_CONFLICT', 'The receiver is running on another port.');
+            try {
+                if (!rtmp.enabled) await ipcRenderer.invoke('video-feed:restream', 'enable-rtmp', 'rtmp-input', { port });
+            } catch (_) {
+                return fail('STATE_CONFLICT', 'Could not enable RTMP input. Check the port in Multistream.');
+            }
+        }
+        if (!await openVideoRestream()) return fail('STATE_CONFLICT', 'The selected input changed.');
+        return { ok: true, payload: { mode, rtmp: videoRestreamStatus.rtmp } };
+    }
+    if (['whip', 'srt', 'srtla', 'udp'].includes(mode)) {
+        const key = 'encoder-input';
+        const { encoder } = await ipcRenderer.invoke('video-feed:restream', 'status', key);
+        if (encoder?.enabled && (encoder.protocol !== mode || (port &&
+            (encoder.port !== port || (encoder.host && encoder.host !== '127.0.0.1'))))) {
+            return fail('STATE_CONFLICT', 'Another network receiver is already running.');
+        }
+        if (port && !encoder?.enabled) {
+            try {
+                await ipcRenderer.invoke('video-feed:restream', 'enable-encoder', key, { protocol: mode, port });
+            } catch (_) {
+                return fail('STATE_CONFLICT', 'Could not enable the receiver. Check FFmpeg and the port in Multistream.');
+            }
+        }
+        if (!await openVideoRestream(null, null, mode)) return fail('STATE_CONFLICT', 'The selected input changed.');
+        const state = videoRestreamStatus.encoder;
+        return { ok: true, payload: { mode, enabled: !!state?.enabled, port: state?.enabled ? state.port : undefined } };
+    }
+    const source = sourceId && stateManager.getSource(sourceId);
+    if (sourceId && !source) return fail('SOURCE_NOT_FOUND', 'Choose a saved video source.');
+    if (mode === 'local') {
+        const row = document.getElementById('source-' + sourceId);
+        if (!row || !hasLocalVideoFeed(source)) return fail('STATE_CONFLICT', 'Enable the local video feed for this source first.');
+        if (!await openVideoRestream(row)) return fail('STATE_CONFLICT', 'The selected input changed.');
+        return { ok: true, payload: { mode, sourceId } };
+    }
+    let video = mode === 'url' ? restreamLink(url.trim()) : getRestreamSource(source);
+    if (!video) return fail('INVALID_REQUEST', 'Choose a YouTube, Twitch or Kick broadcast.');
+    if (customSession) {
+        if (video.target !== 'youtube' || !youtubePlaybackSessions(video).has(customSession)) {
+            return fail('INVALID_REQUEST', 'Choose a listed YouTube browser session.');
+        }
+        video.customSession = customSession;
+    }
+    if (mode === 'url') {
+        const saved = stateManager.getSources().map(getRestreamSource).filter(entry =>
+            entry?.url === video.url && (!customSession || restreamSessionName(entry) === customSession));
+        if (new Set(saved.map(restreamSessionName)).size > 1) return fail('STATE_CONFLICT', 'Choose the saved source by ID to select its browser session.');
+        if (saved.length) video = saved.at(-1);
+    }
+    if (value.youtubeHeight != null) {
+        if (video.target !== 'youtube') return fail('INVALID_REQUEST', 'Select a YouTube broadcast to choose playback quality.');
+        const active = await ipcRenderer.invoke('video-feed:preview', 'list');
+        if (active.some(input => input.url === video.url && restreamSessionName(input) === restreamSessionName(video) &&
+            input.youtubeHeight !== value.youtubeHeight)) {
+            return fail('STATE_CONFLICT', 'This YouTube input is already streaming at another quality.');
+        }
+        video.youtubeHeight = value.youtubeHeight;
+    }
+    if (!await openVideoRestream(null, video)) {
+        return fail('STATE_CONFLICT', 'Could not select this video. Check Multistream.');
+    }
+    return { ok: true, payload: { mode, target: video.target, sourceId: video.savedSourceId, customSession: restreamSessionName(video),
+        youtubeHeight: video.target === 'youtube' ? video.youtubeHeight || 0 : undefined } };
+}
+
+function restreamSessionName(video) {
+    return video.customSession === 'default-' + video.target ? 'AUTO' : video.customSession;
+}
+
 function openStreamVideo(item) {
     const source = stateManager.getSource(item.closest('[data-source-id]').dataset.sourceId);
     const video = getRestreamSource(source);
@@ -53,6 +203,7 @@ function openStreamVideo(item) {
 
 function openActiveRestreamInput(input) {
     if (input.key === 'rtmp-input') return openVideoRestream();
+    if (input.key === 'encoder-input') return openVideoRestream(null, null, input.protocol);
     if (!input.sourceId) return openVideoRestream(null, input);
     const row = document.querySelector('#sources [data-source-id="' + CSS.escape(input.sourceId) + '"]');
     const source = stateManager.getSource(input.sourceId);
@@ -154,10 +305,7 @@ async function chooseRestreamInput(group) {
     }
     function openWithSavedSession(source, candidates) {
         const matches = new Map();
-        for (const saved of candidates) {
-            const session = saved.customSession === 'default-' + saved.target ? 'AUTO' : saved.customSession;
-            matches.set(session, saved);
-        }
+        for (const saved of candidates) matches.set(restreamSessionName(saved), saved);
         if (matches.size <= 1) return open(matches.values().next().value || source);
         choosingSession = true;
         status.hidden = true;
@@ -170,7 +318,7 @@ async function chooseRestreamInput(group) {
     form.onsubmit = event => {
         event.preventDefault();
         const url = input.value.trim();
-        const source = ['youtube', 'twitch', 'kick'].map(target => getRestreamSource({ target, url })).find(Boolean);
+        const source = restreamLink(url);
         const error = panel.querySelector('[data-link-error]');
         error.hidden = !!source;
         if (!source) { error.textContent = 'Paste a YouTube, Twitch or Kick watch link. A chat popout link also works.'; return; }
@@ -234,9 +382,10 @@ async function chooseRestreamInput(group) {
             label: restreamPlatforms[g.target] + ' / ' + (g.channelTitle || g.username),
             open: () => chooseRestreamInput(g)
         }));
-        entries.push(...sources.map(s => ({ section: 'Saved sources', label: restreamPlatforms[s.target] + ' / ' + s.title +
+        const available = savedSources.filter(s => !restreamBroadcastEnded(s));
+        entries.push(...available.map(getRestreamSource).filter(Boolean).map(s => ({ section: 'Saved sources', label: restreamPlatforms[s.target] + ' / ' + s.title +
             ' (' + restreamSessionLabel(s) + ')', open: () => open(s) })));
-        for (const s of savedSources.filter(hasLocalVideoFeed)) {
+        for (const s of available.filter(hasLocalVideoFeed)) {
             entries.push({ section: 'Local video feeds', label: restreamPlatforms[s.target] + ' / ' + (s.title || s.username || s.url) +
                 ' (' + restreamSessionLabel(s) + ')', open: () => openActiveRestreamInput({ sourceId: s.id, key: s.localVideoFeedKey }) });
         }
@@ -277,7 +426,8 @@ async function chooseRestreamInput(group) {
                     button.textContent = restreamPlatforms[saved.target] +
                         ' / ' + (saved.title || saved.username || saved.url) + ' (local feed, ' + restreamSessionLabel(saved) + ')';
                 } else {
-                    button.textContent = source.key === 'rtmp-input' ? 'OBS / RTMP input' :
+                    button.textContent = source.key === 'encoder-input' ? encoderProtocols[source.protocol] + ' input' :
+                        source.key === 'rtmp-input' ? 'OBS / RTMP input' :
                         restreamPlatforms[source.target] + ' / ' + source.title + ' (' + restreamSessionLabel(source) + ')';
                 }
                 button.classList.add('restream-identity');
@@ -353,7 +503,12 @@ function showVideoRestreamStats(panel, stats) {
         formatParts.push(format.width + '×' + format.height);
         if (format.fps) formatParts.push(format.fps + ' fps');
     }
-    if (input?.bytes) formatParts.push('H.264 / AAC');
+    if (input?.bytes) formatParts.push((input.video === 'h264' ? 'H.264' : input.video || 'H.264').toUpperCase() + ' / ' + (input.audio || 'AAC').toUpperCase());
+    if (input?.activeLinks != null) formatParts.push(input.activeLinks + (input.activeLinks === 1 ? ' link' : ' links'));
+    if (input?.layers?.length) {
+        panel.querySelector('[data-layer-rates]').textContent = input.layers.map(layer =>
+            layer.height + 'p · ' + rate(layer.kbps)).join('   /   ');
+    }
     panel.querySelector('[data-input-format]').textContent = formatParts.join(' · ');
     const measured = stats.outputs.filter(output => output.kbps != null);
     panel.querySelector('[data-output-rate]').textContent = measured.length ?
@@ -369,6 +524,10 @@ function showVideoRestreamStats(panel, stats) {
             if (output.kbps != null) text.push(rate(output.kbps));
             text.push(restreamTransfer(output));
         }
+        const flow = output.continuity;
+        if (flow?.standby) text.push('Muted ' + Math.floor(flow.standbyMs / 1000) + ' s');
+        else if (flow?.bufferMs >= 100) text.push('Buffer ' + (flow.bufferMs / 1000).toFixed(1) + ' s');
+        if (output.queuedBytes > 1024 * 1024) text.push((output.queuedBytes / 1e6).toFixed(1) + ' MB waiting to upload');
         progress.textContent = text.join(' · ');
     }
 }
@@ -382,6 +541,10 @@ function updateRtmpAddress(panel) {
 
 function renderVideoDestinations(panel, status) {
     const direct = panel.dataset.key === 'rtmp-input';
+    const network = panel.dataset.key === 'encoder-input';
+    const encoder = network && status.encoder;
+    const receiving = encoder?.enabled && encoder.message === 'Receiving';
+    if (network) panel.updateEncoder(status);
     if (direct) {
         const { enabled, port, message } = status.rtmp;
         const portField = panel.querySelector('[data-rtmp-port]');
@@ -414,13 +577,34 @@ function renderVideoDestinations(panel, status) {
         const showService = !label.textContent.toLowerCase().includes(service.toLowerCase());
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label', showService ? entry.name + ' (' + service + ')' : entry.name);
-        if (showService) {
-            const platform = document.createElement('small');
-            platform.className = 'field-hint';
-            platform.textContent = service;
-            label.append(platform);
-        }
+        const mode = document.createElement('small');
+        mode.className = 'field-hint';
+        const quality = entry.quality;
+        const effective = entry.active ? entry.output : quality;
+        const limits = effective.mode === 'transcode' ? 'Transcode up to ' + effective.height + 'p / ' +
+            effective.kbps.toLocaleString() + ' kbps' : 'Passthrough';
+        mode.textContent = (showService ? service + ' · ' : '') + (quality.mode === 'auto' ?
+            'Auto' + (entry.active ? ' · ' + limits : '') : limits);
+        mode.title = quality.mode === 'auto' ? 'Copies compatible video. If this upload falls behind, only this destination retries at lower quality.' :
+            quality.mode === 'transcode' ? 'Re-encode video with these limits.' : 'Forward the original H.264 video. Audio is converted if needed.';
+        label.append(mode);
+        if (entry.active && entry.audioMode && entry.audioMode !== 'copy') mode.textContent += ' · Audio to ' + entry.audioMode.toUpperCase();
         const elsewhere = entry.active && panel.dataset.key !== entry.key;
+        let missingLayer = false;
+        if (!elsewhere && encoder?.protocol === 'whip' && (encoder.layers.length || entry.sourceHeight)) {
+            const select = document.createElement('select');
+            select.className = 'modal-input restream-layer';
+            select.setAttribute('aria-label', 'WHIP source for ' + entry.name);
+            select.add(new Option('Auto source' + (entry.active && entry.inputFormat ? ' (' + entry.inputFormat.height + 'p)' : ''), '0'));
+            for (const layer of encoder.layers) select.add(new Option(layer.width + ' × ' + layer.height, layer.height));
+            missingLayer = entry.sourceHeight && !encoder.layers.some(layer => layer.height === entry.sourceHeight);
+            if (missingLayer) select.add(new Option(entry.sourceHeight + 'p unavailable', entry.sourceHeight));
+            select.value = entry.sourceHeight;
+            select.title = 'Choose the incoming WHIP resolution. Auto source can step down if this upload falls behind.';
+            select.disabled = entry.active;
+            select.onchange = () => panel.selectLayer(entry.id, Number(select.value));
+            label.append(select);
+        }
         const detail = document.createElement('small');
         detail.className = 'field-hint';
         detail.setAttribute('role', 'status');
@@ -450,8 +634,12 @@ function renderVideoDestinations(panel, status) {
         const action = elsewhere ? actionButton('view-input', 'View input') :
             actionButton(entry.active ? 'stop' : 'start', entry.active ? 'Stop' : retry ? 'Retry' : 'Start');
         action.disabled = (!elsewhere && entry.message === 'Stopping') ||
-            (!entry.active && (!status.hasFFmpeg || panel.dataset.playbackReady === 'false' || (direct && !status.rtmp.enabled)));
-        if (!entry.active && direct && !status.rtmp.enabled) action.title = 'Enable RTMP input to start this destination.';
+            (!entry.active && (!status.hasFFmpeg || panel.dataset.playbackReady === 'false' || (direct && !status.rtmp.enabled) ||
+                (network && (!receiving || missingLayer))));
+        if (!entry.active && !status.hasFFmpeg) action.title = 'Choose FFmpeg to enable Start.';
+        else if (!entry.active && direct && !status.rtmp.enabled) action.title = 'Enable RTMP input to start this destination.';
+        else if (!entry.active && missingLayer) action.title = 'Choose an available resolution or Auto source.';
+        else if (!entry.active && action.disabled) action.title = 'Waiting for source playback.';
         if (entry.active) actionButton('rename', 'Rename').className = 'btn-secondary';
         else {
             actionButton('edit', 'Edit').className = 'btn-secondary';
@@ -462,33 +650,62 @@ function renderVideoDestinations(panel, status) {
             (row.querySelector('[data-action="' + focused.dataset.action + '"]') || action).focus();
         }
     }
-    panel.querySelector('[data-ffmpeg-help]').hidden = status.hasFFmpeg;
-    if (!status.hasFFmpeg) panel.querySelector('[data-relay-tools]').open = true;
+    const ffmpegHelp = panel.querySelector('[data-ffmpeg-help]');
+    ffmpegHelp.hidden = status.hasFFmpeg;
+    const ffmpegButton = panel.querySelector('[data-action="choose-ffmpeg"]');
+    const placement = status.hasFFmpeg ? panel.querySelector('[data-relay-tools] .field-row') : ffmpegHelp;
+    if (ffmpegButton.parentElement !== placement) placement.append(ffmpegButton);
     panel.querySelector('[data-storage-help]').hidden = status.canSave;
     panel.querySelector('[data-action="copy-log"]').disabled = !status.hasLog;
     const active = status.destinations.some(entry => entry.active && entry.key === panel.dataset.key);
-    const streaming = status.destinations.filter(entry => entry.active && entry.key === panel.dataset.key && entry.message === 'Streaming').length;
-    panel.querySelector('[data-live-count]').textContent = streaming ? streaming + ' streaming' : '';
+    panel.updateSessionChoice?.(active);
+    const here = status.destinations.filter(entry => entry.active && entry.key === panel.dataset.key);
+    const streaming = here.filter(entry => entry.message === 'Streaming').length;
+    const standby = here.filter(entry => entry.message?.startsWith('Standby:')).length;
+    panel.querySelector('[data-live-count]').textContent = [streaming && streaming + ' streaming', standby && standby + ' on standby'].filter(Boolean).join(' · ');
     panel.querySelector('[data-no-destinations]').hidden = !!status.destinations.length || !panel.querySelector('form').classList.contains('hidden');
     panel.querySelector('[data-retry]').textContent = active ? 'Check playback' : 'Retry playback';
-    const showStats = active || (direct && status.rtmp.enabled && status.rtmp.message === 'Receiving');
+    const showStats = active || !!receiving || (direct && status.rtmp.enabled && status.rtmp.message === 'Receiving');
     panel.querySelector('[data-flow-stats]').hidden = !showStats;
     if (showStats) panel.refreshStats?.();
 }
 
-async function openVideoRestream(item, video) {
+async function openVideoRestream(item, video, protocol = 'rtmp') {
     const row = item?.closest('[data-source-id]');
-    const direct = !item && !video;
+    const encoder = !item && !video;
+    const direct = encoder && protocol === 'rtmp';
+    const network = encoder && !direct;
+    const pull = protocol === 'rtsp' || protocol === 'srt-caller';
+    const whip = protocol === 'whip';
+    const srt = protocol === 'srt' || protocol === 'srtla';
     const source = row && stateManager.getSource(row.dataset.sourceId);
-    let key = direct ? 'rtmp-input' : source?.localVideoFeedKey;
+    let key = direct ? 'rtmp-input' : network ? 'encoder-input' : source?.localVideoFeedKey;
     if (!video && !key) return;
     closeOtherSettingsMenus();
     const modal = showRestreamPanel(`
         <div class="modal-content modal-md" id="video-restream">
           <div class="restream-layout">
            <section class="restream-input" aria-labelledby="restream-input-heading">
-            <div class="restream-heading"><h2 id="restream-input-heading">${direct ? 'RTMP input' : video ? 'Live broadcast' : 'Local video feed'}</h2>
-                ${direct ? '' : '<button type="button" class="btn-secondary" data-choose-input>Change live source</button>'}</div>
+            <div class="restream-heading"><h2 id="restream-input-heading">${encoder ? 'Encoder input' : video ? 'Live broadcast' : 'Local video feed'}</h2>
+                ${encoder ? '<select class="modal-input" data-protocol aria-label="Input protocol"></select>' :
+                    '<button type="button" class="btn-secondary" data-choose-input>Change live source</button>'}</div>
+            ${network ? `<div class="modal-body" data-network>
+                ${pull ? '<label>Source URL<input class="modal-input" data-pull type="password" autocomplete="off" spellcheck="false" required></label>' :
+                    `<div class="field-row">
+                        ${srt ? '<label>Receive on<select data-host class="modal-input"></select></label>' : ''}
+                        <label>Port<input class="modal-input" type="number" min="1024" max="65535" data-port required></label>
+                    </div>
+                    ${srt ? '<label>SRT passphrase<input type="password" class="modal-input" autocomplete="off" data-passphrase minlength="10" maxlength="64" placeholder="Optional on this computer"></label>' : ''}
+                    <label>${whip ? 'OBS WHIP server' : 'Encoder address'}<input class="modal-input" readonly data-encoder-address></label>`}
+                ${whip ? '<span class="field-hint">In OBS, choose WHIP, H.264 and Opus. Set Total Layers to send multiple resolutions.</span>' :
+                    '<label class="rtmp-input-toggle" title="Use a silent track for a camera without audio."><input type="checkbox" data-silent> Use silent audio</label>'}
+                <div class="field-row">
+                    <button type="button" data-toggle-encoder></button>
+                    ${whip ? '<button type="button" data-action="copy-whip-token" class="btn-secondary" disabled>Copy bearer token</button>' : ''}
+                    <span role="status" class="field-hint" data-network-status></span>
+                </div>
+                <small class="field-hint restream-numbers" data-layer-rates></small>
+            </div>` : ''}
             ${direct ? `<div class="modal-body">
                 <div class="field-row rtmp-input-controls">
                     <label class="rtmp-input-toggle" title="Accept video from an encoder on this computer until you turn this off or quit SSApp."><input type="checkbox" data-rtmp-enable> Enable RTMP input</label>
@@ -509,7 +726,12 @@ async function openVideoRestream(item, video) {
                 </details>
             </div>` : ''}
             <div data-input-info><div class="restream-identity"><strong data-source-name></strong></div>
-                <small data-source-session class="field-hint" hidden></small>
+                <label data-source-session class="field-hint" hidden></label>
+                <label data-youtube-quality class="field-hint" hidden title="Preferred YouTube playback quality for all destinations using this input. Set individual limits in Edit.">YouTube quality
+                    <select class="modal-input">
+                        <option value="0">Auto</option><option value="1080">1080p</option><option value="720">720p</option>
+                        <option value="480">480p</option><option value="360">360p</option>
+                    </select></label>
                 <button type="button" data-show-source class="btn-secondary" hidden>Show in Sources and Settings</button></div>
             <div class="field-row" data-player-actions>
                 <button type="button" data-site-signin class="btn-secondary" hidden></button>
@@ -521,6 +743,7 @@ async function openVideoRestream(item, video) {
            <section class="restream-outputs" aria-labelledby="restream-outputs-heading">
             <div class="restream-heading"><h2 id="restream-outputs-heading">Send to destinations</h2>
                 <small data-live-count role="status" class="restream-live"></small></div>
+            <p data-ffmpeg-help class="restream-instructions" hidden>To enable Start, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">get FFmpeg</a> and select the extracted executable. </p>
             <div data-destinations class="modal-body"></div>
             <p data-no-destinations class="restream-instructions" hidden>Add a channel, then choose Start when you're ready to send it video.</p>
             <button type="button" data-add aria-controls="restream-new-destination" aria-expanded="false" class="btn-secondary">Add destination...</button>
@@ -529,7 +752,7 @@ async function openVideoRestream(item, video) {
                 <div class="field-row restream-service-row">
                     <label><span id="restream-service-label">Destination</span>
                         <span class="restream-service-choice"><span data-service-icon></span>
-                            <select name="service" class="modal-input" aria-labelledby="restream-service-label"><option>Twitch</option><option>YouTube</option><option>Kick</option><option value="TikTok">TikTok LIVE</option><option value="">Custom RTMP</option></select>
+                            <select name="service" class="modal-input" aria-labelledby="restream-service-label"><option>Twitch</option><option>YouTube</option><option>Kick</option><option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option><option value="">Custom RTMP</option></select>
                         </span>
                     </label>
                     <button type="button" data-dashboard class="btn-secondary" title="Open the broadcaster dashboard in your browser."></button>
@@ -538,6 +761,16 @@ async function openVideoRestream(item, video) {
                 <label><span data-server-label>Server URL</span><input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
                 <label><span data-key-label>Stream key</span><input name="key" type="password" class="modal-input" autocomplete="off"></label>
                 <label>Name (optional)<input name="name" class="modal-input" maxlength="80"></label>
+                <label>Video output<select name="mode" class="modal-input">
+                    <option value="auto">Auto</option><option value="passthrough">Passthrough</option><option value="transcode">Transcode</option>
+                </select></label>
+                <small class="field-hint" data-mode-help></small>
+                <div class="field-row restream-limits" hidden>
+                    <label>Max resolution<select name="resolution" class="modal-input">
+                        <option value="1080">1080p</option><option value="720" selected>720p</option>
+                        <option value="480">480p</option><option value="360">360p</option></select></label>
+                    <label>Max video kbps<input type="number" name="bitrate" min="300" max="12000" value="3000" required class="modal-input"></label>
+                </div>
                 <span data-storage-help class="field-hint" hidden>Secure storage is unavailable. Destinations last until you quit SSApp.</span>
                 <div class="field-row">
                     <button type="submit">Save destination</button>
@@ -551,22 +784,26 @@ async function openVideoRestream(item, video) {
                     <span class="field-hint" data-input-label>Incoming</span><strong data-input-rate class="restream-numbers">Waiting for media</strong>
                     <small data-input-format class="field-hint" title="Video format reported when FFmpeg opened the feed."></small>
                 </div>
-                <div title="Original encoded video and audio, forwarded without re-encoding.">
-                    <span class="field-hint">Outgoing</span><strong data-output-rate class="restream-numbers">Measuring</strong>
+                <div title="Combined output across these destinations, averaged over five seconds.">
+                    <span class="field-hint">Total outgoing</span><strong data-output-rate class="restream-numbers">Measuring</strong>
                 </div>
             </div>
-            <p data-ffmpeg-help class="field-hint" hidden>Choose an installed FFmpeg executable to restream. <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">Get FFmpeg</a></p>
             <p data-error role="alert" class="settings-menu-note error"></p>
             <div class="modal-footer">
-                <small class="field-hint restream-passthrough" title="Each destination receives the original encoded video and audio.">Automatic passthrough</small>
                 <details data-relay-tools><summary>Stream tools</summary><div class="field-row">
                     <button type="button" data-action="copy-log" class="btn-secondary" disabled>Copy log</button>
                     <button type="button" data-action="choose-ffmpeg" class="btn-secondary">Choose FFmpeg...</button>
                 </div></details>
             </div>
-        </div>`, direct ? 'rtmp' : 'website');
+        </div>`, encoder ? 'rtmp' : 'website');
     const panel = modal.querySelector('#video-restream');
     const savedId = source?.id || video?.savedSourceId;
+    panel.restreamSelection = () => ({
+        mode: encoder ? protocol : source ? 'local' : savedId ? 'source' : 'url',
+        sourceId: savedId, target: video?.target || source?.target,
+        youtubeHeight: video?.target === 'youtube' ? video.youtubeHeight || 0 : undefined,
+        customSession: video ? restreamSessionName(video) : undefined, playbackReady: video ? panel.dataset.playbackReady === 'true' : undefined,
+    });
     const showSource = panel.querySelector('[data-show-source]');
     showSource.onclick = () => {
         document.querySelector('#main-navigation [data-page="streams"]').click();
@@ -575,8 +812,41 @@ async function openVideoRestream(item, video) {
     const heading = panel.querySelector('h2');
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
-    if (!direct) panel.querySelector('[data-choose-input]').onclick = () => chooseRestreamInput();
+    if (!encoder) panel.querySelector('[data-choose-input]').onclick = () => chooseRestreamInput();
     let previewVisit = 0;
+    let busy = false;
+    const signin = panel.querySelector('[data-site-signin]');
+    const sessionLabel = panel.querySelector('[data-source-session]');
+    const sessionChoice = video?.target === 'youtube' ? document.createElement('select') : null;
+    if (sessionChoice) {
+        const quality = panel.querySelector('[data-youtube-quality] select');
+        quality.parentElement.hidden = false;
+        quality.value = video.youtubeHeight || 0;
+        quality.onchange = () => {
+            modal.releaseRestreamPreview();
+            video = { ...video, youtubeHeight: Number(quality.value) };
+            resumePanel();
+        };
+        sessionChoice.className = 'modal-input';
+        sessionChoice.onchange = () => {
+            modal.releaseRestreamPreview();
+            video = { ...video, customSession: sessionChoice.value };
+            resumePanel();
+        };
+        let streaming = false;
+        panel.updateSessionChoice = (active = streaming) => {
+            streaming = active;
+            sessionChoice.disabled = !panel.dataset.key || streaming || busy || signin.disabled;
+            quality.disabled = sessionChoice.disabled;
+            const current = streaming && videoRestreamStatus?.destinations.find(d => d.active && d.key === panel.dataset.key);
+            if (current) {
+                video.youtubeHeight = current.youtubeHeight || 0;
+                quality.value = video.youtubeHeight;
+            }
+            sessionLabel.title = streaming && sessionChoice.isConnected ? 'Stop streaming this input to change browser sessions.' :
+                'Use a YouTube website sign-in saved in SSApp. WebSocket access alone does not sign in the player.';
+        };
+    }
     async function connectPreview() {
         const visit = ++previewVisit;
         const token = crypto.randomUUID();
@@ -602,6 +872,7 @@ async function openVideoRestream(item, video) {
         panel.querySelector('[data-preview-controls]').hidden = false;
         let checkId = 0;
         let connectionFailures = 0;
+        let previewRetried = false;
         modal.releaseRestreamPreview = () => {
             previewVisit++;
             checkId++;
@@ -622,24 +893,34 @@ async function openVideoRestream(item, video) {
             if (action === 'retry') {
                 retry.hidden = true;
                 connectionFailures = 0;
+                previewRetried = false;
             }
             try {
-                const message = await preview(action);
+                const result = await preview(action);
                 if (!modal.isConnected || id !== checkId) return;
+                const message = typeof result === 'string' ? result : result?.message;
+                if (video.target === 'youtube') {
+                    signin.textContent = result?.signedIn ? 'YouTube account (signed in)...' : 'Sign in to YouTube...';
+                }
                 connectionFailures = 0;
                 status.removeAttribute('title');
                 const label = message || 'Playback unavailable';
                 if (status.textContent !== label) status.textContent = label;
                 panel.dataset.playbackReady = String(message === 'Ready to restream');
                 const waitingForAd = message === 'Waiting for the YouTube ad to finish';
-                if (message === 'Ready to restream' && video.target === 'youtube') {
+                const publishing = videoRestreamStatus?.destinations.some(d => d.active && d.key === selected);
+                if (message === 'YouTube stopped playback' && !publishing && !previewRetried && !signin.disabled) {
+                    previewRetried = true;
+                    status.textContent = 'YouTube stopped playback. Checking again...';
+                    timer = setTimeout(() => check('recover'), 3000);
+                } else if (message === 'Ready to restream' && video.target === 'youtube') {
                     timer = setTimeout(() => check(), 5000);
                 } else if (waitingForAd) {
                     timer = setTimeout(() => check(), 3000);
                 } else if (message === 'Waiting for video' && Date.now() - started < 120000) {
                     timer = setTimeout(() => check('check', started), 1500);
                 } else {
-                    if (message === 'Waiting for video') status.textContent = 'Playback needs attention. Open the player or sign in.';
+                    if (message === 'Waiting for video') status.textContent = 'Open the player to check playback.';
                     if (video.target === 'youtube' && message && message !== 'Broadcast ended') {
                         timer = setTimeout(() => check('check', started), 10000);
                     }
@@ -665,12 +946,13 @@ async function openVideoRestream(item, video) {
         };
         if (video.target === 'youtube') panel.checkYoutubePlayback = () => check();
         retry.onclick = () => { status.textContent = 'Checking playback...'; check('retry'); };
-        const signin = panel.querySelector('[data-site-signin]');
         const platformName = restreamPlatforms[video.target];
         signin.hidden = false;
         signin.textContent = 'Sign in to ' + platformName + '...';
+        if (video.target === 'youtube') signin.title = 'Use this browser session to sign in to the YouTube website. Chat access is separate.';
         signin.onclick = async () => {
             signin.disabled = true;
+            panel.updateSessionChoice?.();
             try {
                 const platform = config[video.target] || {};
                 const conf = { ...config.global, ...config.global?.signin, ...platform, ...platform.signin };
@@ -681,11 +963,13 @@ async function openVideoRestream(item, video) {
                 if (!id) throw Error('Could not open the sign-in window.');
                 ipcRenderer.once('window-closed-' + id, () => {
                     signin.disabled = false;
+                    panel.updateSessionChoice?.();
                     if (modal.isConnected && visit === previewVisit) check('retry');
                 });
             } catch (error) {
                 status.textContent = error.message;
                 signin.disabled = false;
+                panel.updateSessionChoice?.();
             }
         };
         panel.querySelector('[data-open-player]').onclick = () => preview('player').catch(error => { status.textContent = error.message; });
@@ -702,34 +986,42 @@ async function openVideoRestream(item, video) {
         showSource.hidden = !savedId || !document.getElementById('source-' + savedId);
         if (video) {
             delete panel.dataset.key;
+            if (sessionChoice) {
+                showYoutubePlaybackSessions(video, sessionLabel, sessionChoice);
+                panel.updateSessionChoice();
+                panel.querySelector('[data-retry]').hidden = true;
+                panel.querySelector('[data-player-actions]').hidden = true;
+            }
             panel.dataset.playbackReady = 'false';
             panel.querySelector('[data-preview-status]').textContent = 'Checking playback...';
             if (videoRestreamStatus) renderVideoDestinations(panel, videoRestreamStatus);
             if (!await connectPreview()) return;
+            if (sessionChoice) panel.querySelector('[data-player-actions]').hidden = false;
         }
         const visit = previewVisit;
         panel.dataset.key = key;
         const status = await ipcRenderer.invoke('video-feed:restream', 'status', key);
-        if (modal.isConnected && visit === previewVisit) updateVideoRestreamStatus(status);
+        if (!modal.isConnected || visit !== previewVisit) return false;
+        updateVideoRestreamStatus(status);
+        return true;
     }
     restoreMultistreamInput = resumePanel;
-    const inputName = direct ? 'OBS / encoder' : restreamPlatforms[video?.target || source?.target];
+    const inputName = encoder ? encoderProtocols[protocol] : restreamPlatforms[video?.target || source?.target];
     if (inputName) panel.querySelector('[data-input-label]').textContent = 'Incoming from ' + inputName;
     const sourceName = panel.querySelector('[data-source-name]');
-    if (!direct) {
+    if (!encoder) {
         sourceName.textContent = [inputName, video?.title || source?.title || source?.username || source?.url].filter(Boolean).join(' / ');
         sourceName.before(createRestreamIcon(video?.target || source.target));
     }
     if (video) {
         panel.querySelector('[data-source-name]').title = video.url;
-        const sessionLabel = panel.querySelector('[data-source-session]');
-        sessionLabel.textContent = 'Browser session: ' + restreamSessionLabel(video);
+        if (!sessionChoice) sessionLabel.textContent = 'Browser session: ' + restreamSessionLabel(video);
         sessionLabel.hidden = false;
     }
-    panel.querySelector('[data-input-info]').hidden = direct;
-    panel.querySelector('[data-player-actions]').hidden = direct;
+    panel.querySelector('[data-input-info]').hidden = encoder;
+    panel.querySelector('[data-player-actions]').hidden = encoder;
     const playerButton = panel.querySelector('[data-open-player]');
-    playerButton.hidden = direct || (video ? video.target !== 'youtube' : getSocialVideoSource(source)?.platform !== 'youtube');
+    playerButton.hidden = encoder || (video ? video.target !== 'youtube' : getSocialVideoSource(source)?.platform !== 'youtube');
     if (!video) playerButton.onclick = () => copyLocalVideoFeed(row, true);
     // Refresh just the numbers while this panel is open and a destination is active.
     let sampling = false;
@@ -749,6 +1041,7 @@ async function openVideoRestream(item, video) {
     };
     const form = panel.querySelector('form');
     let editing = null;
+    resumePanel.busy = () => busy || signin.disabled || !form.classList.contains('hidden');
     const dashboard = form.querySelector('[data-dashboard]');
     dashboard.onclick = () => ipcRenderer.invoke('video-feed:destination-dashboard', form.elements.service.value)
         .catch(err => { error.textContent = err.message; });
@@ -760,9 +1053,10 @@ async function openVideoRestream(item, video) {
         dashboard.textContent = service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';
         name.placeholder = service.value || 'Destination name';
-        form.querySelector('[data-server-label]').textContent = service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
+        const webRtc = service.value === 'WHIP';
+        form.querySelector('[data-server-label]').textContent = webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
             service.value === 'Kick' ? 'Kick server URL' : 'Server URL';
-        form.querySelector('[data-key-label]').textContent = service.value ? service.value + ' stream key' : 'Stream key';
+        form.querySelector('[data-key-label]').textContent = webRtc ? 'Bearer token (optional)' : service.value ? service.value + ' stream key' : 'Stream key';
         server.parentElement.classList.toggle('hidden', twitch);
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
@@ -770,12 +1064,27 @@ async function openVideoRestream(item, video) {
         key.required = twitch && !keepConnection;
         server.required = !keepConnection;
         key.oninput = () => { server.required = !keepConnection || (!twitch && !!key.value.trim()); };
-        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : 'rtmps://...';
-        key.placeholder = twitch ? '' : 'Optional for a complete publishing URL';
+        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : webRtc ? 'https://...' : 'rtmps://...';
+        key.placeholder = twitch || webRtc ? '' : 'Optional for a complete publishing URL';
         if (keepConnection && twitch) key.placeholder = 'Leave blank to keep the saved key';
     }
     form.elements.service.onchange = selectService;
     selectService();
+    function showQuality() {
+        const { mode, bitrate } = form.elements;
+        bitrate.disabled = mode.value !== 'transcode';
+        form.querySelector('.restream-limits').hidden = bitrate.disabled;
+        form.querySelector('[data-mode-help]').textContent = {
+            auto: 'Copy compatible video. Retry at lower quality if this upload falls behind.',
+            passthrough: 'Copy video without re-encoding. Convert audio only if needed.',
+            transcode: 'Re-encode video on this computer at up to 30 fps.',
+        }[mode.value];
+    }
+    form.elements.mode.onchange = showQuality;
+    form.elements.resolution.onchange = () => {
+        form.elements.bitrate.value = { 1080: 5500, 720: 3000, 480: 1400, 360: 800 }[form.elements.resolution.value];
+    };
+    showQuality();
     const error = panel.querySelector('[data-error]');
     const add = panel.querySelector('[data-add]');
     function showForm(show) {
@@ -790,6 +1099,7 @@ async function openVideoRestream(item, video) {
         error.textContent = '';
         form.reset();
         selectService();
+        showQuality();
         form.querySelector('[data-edit-title]').hidden = true;
         form.querySelector('[type=submit]').textContent = 'Save destination';
         showForm(false);
@@ -801,10 +1111,10 @@ async function openVideoRestream(item, video) {
         showForm(form.classList.contains('hidden'));
         if (!form.classList.contains('hidden')) form.elements.service.focus();
     };
-    let busy = false;
     async function run(action, data) {
         if (busy) return;
         busy = true;
+        panel.updateSessionChoice?.();
         error.textContent = '';
         try {
             const status = await ipcRenderer.invoke('video-feed:restream', action, key, data);
@@ -813,6 +1123,8 @@ async function openVideoRestream(item, video) {
                 finishForm();
             } else if (action === 'copy-rtmp-key' || action === 'copy-rtmp-server') {
                 Toast.success('RTMP Input', action === 'copy-rtmp-key' ? 'Stream key copied.' : 'Server URL copied.');
+            } else if (action === 'copy-whip-token') {
+                Toast.success('WHIP', 'Bearer token copied.');
             } else if (action === 'copy-log') {
                 Toast.success('Restream', 'Log copied.');
             }
@@ -827,7 +1139,85 @@ async function openVideoRestream(item, video) {
             } else error.textContent = message;
         } finally {
             busy = false;
+            panel.updateSessionChoice?.();
         }
+    }
+    if (encoder) {
+        const select = panel.querySelector('[data-protocol]');
+        for (const [key, label] of Object.entries(encoderProtocols)) select.add(new Option(label, key));
+        select.value = protocol;
+        select.onchange = () => {
+            const next = select.value;
+            select.value = protocol;
+            if (busy || !form.classList.contains('hidden')) {
+                error.textContent = 'Finish editing the destination before changing inputs.';
+                return;
+            }
+            const running = videoRestreamStatus?.encoder;
+            if (running?.enabled && next !== 'rtmp' && next !== running.protocol) {
+                error.textContent = 'Stop the ' + encoderProtocols[running.protocol] + ' input before switching to ' + encoderProtocols[next] + '.';
+                return;
+            }
+            openVideoRestream(null, null, next);
+        };
+    }
+    if (network) {
+        const controls = panel.querySelector('[data-network]');
+        const host = controls.querySelector('[data-host]');
+        const port = controls.querySelector('[data-port]');
+        const url = controls.querySelector('[data-pull]');
+        const secret = controls.querySelector('[data-passphrase]');
+        const silent = controls.querySelector('[data-silent]');
+        const address = controls.querySelector('[data-encoder-address]');
+        const toggle = controls.querySelector('[data-toggle-encoder]');
+        const label = controls.querySelector('[data-network-status]');
+        const token = controls.querySelector('[data-action="copy-whip-token"]');
+        if (url) url.placeholder = protocol === 'rtsp' ? 'rtsp://camera/stream' : 'srt://host:port';
+        if (host) {
+            for (const ip of await ipcRenderer.invoke('video-feed:restream', 'encoder-addresses', key)) {
+                host.add(new Option(ip === '127.0.0.1' ? 'This computer' : ip, ip));
+            }
+        }
+        function updateAddress() {
+            if (host) secret.required = host.value !== '127.0.0.1';
+            if (!address) return;
+            const base = (host?.value || '127.0.0.1') + ':' + port.value;
+            address.value = !port.validity.valid ? '' : whip ? 'http://' + base + '/whip' :
+                protocol + '://' + base + (protocol === 'srt' ? '?mode=caller' : '');
+        }
+        if (port) {
+            port.value = { whip: 8889, srt: 9000, srtla: 5000, udp: 5004 }[protocol];
+            port.oninput = updateAddress;
+            address.onclick = () => address.select();
+            if (host) host.onchange = updateAddress;
+        }
+        panel.selectLayer = (id, height) => run('select-layer', { id, height });
+        panel.updateEncoder = status => {
+            const state = status.encoder;
+            const enabled = !!state?.enabled;
+            const same = state?.protocol === protocol;
+            if (enabled && same && port) port.value = state.port;
+            if (enabled && same && host) host.value = state.host;
+            if (enabled && same && silent) silent.checked = state.silent;
+            for (const field of [host, port, url, secret, silent]) if (field) field.disabled = enabled;
+            toggle.disabled = !enabled && !status.hasFFmpeg;
+            toggle.textContent = enabled ? 'Stop input' : pull ? 'Connect' : 'Enable input';
+            if (token) token.disabled = !enabled || !same;
+            if (enabled && secret) {
+                secret.value = '';
+                secret.placeholder = state.encrypted ? 'Passphrase set' : 'No passphrase';
+            } else if (secret) secret.placeholder = 'Optional on this computer';
+            if (!state?.layers?.length) controls.querySelector('[data-layer-rates]').textContent = '';
+            label.textContent = same ? state.message : enabled ? encoderProtocols[state.protocol] + ' enabled' : 'Off';
+            label.classList.toggle('restream-live', same && state.message === 'Receiving');
+            updateAddress();
+        };
+        toggle.onclick = () => {
+            if (videoRestreamStatus?.encoder?.enabled) return run('disable-encoder');
+            for (const field of [port, url, secret]) if (field && !field.reportValidity()) return;
+            run('enable-encoder', { protocol, host: host?.value, port: port?.valueAsNumber, url: url?.value.trim(),
+                passphrase: secret?.value, silent: !!silent?.checked });
+        };
     }
     if (direct) {
         const port = panel.querySelector('[data-rtmp-port]');
@@ -876,6 +1266,10 @@ async function openVideoRestream(item, video) {
             form.elements.service.value = entry.service;
             selectService();
             form.elements.name.value = entry.name;
+            form.elements.mode.value = entry.quality.mode;
+            form.elements.resolution.value = entry.quality.height || 720;
+            form.elements.bitrate.value = entry.quality.kbps || 3000;
+            showQuality();
             const title = form.querySelector('[data-edit-title]');
             title.textContent = 'Edit ' + entry.name;
             title.hidden = false;
@@ -889,10 +1283,15 @@ async function openVideoRestream(item, video) {
     });
     form.addEventListener('submit', event => {
         event.preventDefault();
-        const { name, service, server, key } = form.elements;
+        const { name, service, server, key, mode, resolution, bitrate } = form.elements;
+        const quality = { mode: mode.value };
+        if (quality.mode === 'transcode') {
+            quality.height = Number(resolution.value);
+            quality.kbps = bitrate.valueAsNumber;
+        }
         const keepTwitchKey = editing?.service === 'Twitch' && service.value === 'Twitch' && !key.value;
         run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value, service: service.value,
-            server: keepTwitchKey ? '' : server.value, key: key.value });
+            server: keepTwitchKey ? '' : server.value, key: key.value, quality });
     });
-    await resumePanel();
+    return resumePanel();
 }

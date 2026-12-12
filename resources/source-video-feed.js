@@ -150,7 +150,7 @@ async function openSocialFeed(feed, session, userAgent, signal) {
 	if (youtube) {
 		await wc.debugger.sendCommand('Page.enable');
 		await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-			source: '(' + installYoutubeFeed.toString() + ')(' + JSON.stringify(feed.id) + ')'
+			source: '(' + installYoutubeFeed.toString() + ')(...' + JSON.stringify([feed.id, feed.youtubeHeight || 0, !!feed.session]) + ')'
 		});
 		await win.loadURL(feed.watch);
 		return;

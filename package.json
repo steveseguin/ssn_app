@@ -1,6 +1,6 @@
 {
   "name": "SocialStream",
-  "version": "0.4.66",
+  "version": "0.4.67",
   "description": "Standalone version of Social Stream Ninja",
   "author": "Steve Seguin <steve@seguin.email>",
   "desktopName": "socialstreamninja.desktop",
@@ -406,6 +406,7 @@
     "undici": "^7.5.0",
     "unzipper": "^0.12.3",
     "utf-8-validate": "^6.0.5",
+    "werift": "0.29.4",
     "ws": "^8.21.0",
     "yargs": "^17.7.2"
   },

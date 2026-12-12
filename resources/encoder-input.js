@@ -1,0 +1,225 @@
+'use strict';
+
+const { randomBytes } = require('crypto');
+const dgram = require('dgram');
+const { networkInterfaces } = require('os');
+
+const LOCAL = '127.0.0.1';
+const INPUTS = ['whip', 'srt', 'srtla', 'udp', 'rtsp', 'srt-caller'];
+// A single high-bitrate keyframe can exceed the default Windows socket buffer.
+const UDP_BUFFER = 4 * 1024 * 1024;
+
+function encoderAddresses() {
+	const addresses = [LOCAL];
+	for (const rows of Object.values(networkInterfaces())) {
+		for (const row of rows || []) {
+			if (row.family === 'IPv4' && !row.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(row.address)) {
+				addresses.push(row.address);
+			}
+		}
+	}
+	return [...new Set(addresses)];
+}
+
+function bind(socket, port, host = LOCAL) {
+	return new Promise((resolve, reject) => {
+		socket.once('error', reject);
+		socket.bind(port, host, () => {
+			socket.removeListener('error', reject);
+			resolve(socket.address().port);
+		});
+	});
+}
+
+// One SRTLA v2 group per input. Each link registers with the group ID
+// before its packets are combined into a single local SRT caller.
+async function srtlaReceiver(input, failed) {
+	const receiver = dgram.createSocket('udp4');
+	const caller = dgram.createSocket('udp4');
+	input.closeSockets = () => {
+		for (const socket of [receiver, caller]) {
+			try { socket.close(); } catch (_) {}
+		}
+	};
+	const reservation = dgram.createSocket('udp4');
+	const port = await bind(reservation, 0);
+	reservation.close();
+	await bind(receiver, input.port, input.host);
+	await bind(caller, 0);
+	try { receiver.setRecvBufferSize(UDP_BUFFER); } catch (_) {}
+	const links = new Map();
+	input.activeLinks = () => [...links.values()].filter(link => Date.now() - link.seen < 15000).length;
+	let group, last, activity = 0;
+	const send = (packet, address) => receiver.send(packet, address.port, address.address);
+	receiver.on('error', failed);
+	caller.on('error', failed);
+	receiver.on('message', (packet, from) => {
+		if (packet.length < 2 || packet.length > 2048) return;
+		const type = packet.readUInt16BE();
+		const key = from.address + ':' + from.port;
+		const now = Date.now();
+		if (now - activity > 15000) {
+			group = last = null;
+			links.clear();
+		}
+		if (type === 0x9200 && packet.length === 258) {
+			const id = packet.subarray(2, 130);
+			if (group && !group.subarray(0, 128).equals(id)) return send(Buffer.from([0x92, 0x12]), from);
+			group ??= Buffer.concat([id, randomBytes(128)]);
+			activity = now;
+			return send(Buffer.concat([Buffer.from([0x92, 1]), group]), from);
+		}
+		if (type === 0x9201 && packet.length === 258) {
+			if (!group?.equals(packet.subarray(2))) return send(Buffer.from([0x92, 0x11]), from);
+			for (const [id, link] of links) if (now - link.seen > 15000) links.delete(id);
+			if (!links.has(key) && links.size >= 16) return send(Buffer.from([0x92, 0x10]), from);
+			links.set(key, { from, seen: now, ack: Buffer.alloc(44), count: 0 });
+			activity = now;
+			return send(Buffer.from([0x92, 2]), from);
+		}
+		const link = links.get(key);
+		if (!link) return;
+		activity = link.seen = now;
+		if (type === 0x9000) return send(packet, from);
+		if (packet.length < 16 || type >= 0x9000) return;
+		last = from;
+		caller.send(packet, port, LOCAL);
+		if (type < 0x8000) {
+			packet.copy(link.ack, 4 + 4 * link.count++, 0, 4);
+			if (link.count === 10) {
+				link.ack[0] = 0x91;
+				send(Buffer.from(link.ack), from);
+				link.count = 0;
+			}
+		}
+	});
+	caller.on('message', (packet, from) => {
+		if (!last || from.port !== port || from.address !== LOCAL || packet.length < 16) return;
+		if (packet.readUInt16BE() === 0x8002) {
+			for (const link of links.values()) if (Date.now() - link.seen < 15000) send(packet, link.from);
+		} else send(packet, last);
+	});
+	return port;
+}
+
+class EncoderInput {
+	constructor(relay, newRate, config) {
+		this.relay = relay;
+		this.platform = config.protocol;
+		this.port = config.port;
+		this.host = config.host || LOCAL;
+		this.silent = !!config.silent;
+		this.encrypted = !!config.passphrase;
+		this.rate = newRate();
+		this.jobs = new Set();
+		this.message = 'Waiting for encoder';
+	}
+
+	async listen({ url, passphrase, silent }) {
+		const protocol = this.platform;
+		const pull = protocol === 'rtsp' || protocol === 'srt-caller';
+		const args = ['-nostdin', '-hide_banner', '-nostats', '-loglevel', 'info', '-threads', '1', '-filter_threads', '1'];
+		if (pull) {
+			let source;
+			try { source = new URL(url); } catch (_) {}
+			const rtsp = protocol === 'rtsp';
+			if (!source?.hostname || source.protocol !== (rtsp ? 'rtsp:' : 'srt:') || /[\s\\#]/.test(url) || url.length > 4096) {
+				throw Error('Enter a complete ' + (rtsp ? 'rtsp://' : 'srt://') + ' source URL.');
+			}
+			if (rtsp) args.push('-rtsp_transport', 'tcp', '-timeout', '15000000', '-protocol_whitelist', 'rtsp,tcp,rtp,udp');
+			else {
+				if (!source.port || source.searchParams.has('mode') && source.searchParams.get('mode') !== 'caller') {
+					throw Error('Use an SRT caller URL with a port.');
+				}
+				args.push('-protocol_whitelist', 'srt', '-mode', 'caller', '-f', 'mpegts');
+			}
+			args.push('-i', url);
+			this.message = 'Connecting';
+		} else if (protocol === 'udp') {
+			args.push('-f', 'mpegts', '-i', 'udp://' + this.host + ':' + this.port + '?localaddr=' + this.host + '&reuse=0&buffer_size=' + UDP_BUFFER);
+		} else {
+			if (passphrase && !/^[\x20-\x7e]{10,64}$/.test(passphrase)) throw Error('Use 10 to 64 ASCII characters for the SRT passphrase.');
+			if (this.host !== LOCAL && !passphrase) throw Error('Set an SRT passphrase before receiving over the network.');
+			const bonded = protocol === 'srtla';
+			const port = bonded ? await srtlaReceiver(this, () => this.end('SRTLA socket failed.')) : this.port;
+			if (passphrase) args.push('-passphrase', passphrase, '-enforced_encryption', '1');
+			args.push('-f', 'mpegts', '-i', 'srt://' + (bonded ? LOCAL : this.host) + ':' + port + '?mode=listener&latency=200000');
+		}
+		if (this.closed) return;
+		if (silent) args.push('-re', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
+		args.push('-map', '0:v:0', '-map', silent ? '1:a:0' : '0:a:0', '-c:v', 'copy', '-c:a', silent ? 'aac' : 'copy',
+			...(silent ? ['-shortest'] : []), '-f', 'mpegts', '-flush_packets', '1', 'pipe:1');
+		let output = false;
+		const child = this.child = this.relay.run(args, 'ignore', reason => { this.reason = reason; }, line => {
+			if (/^Output #0, mpegts,/.test(line)) output = true;
+			if (/Address already in use|failed to bind|bind failed/i.test(line)) this.reason = 'Input port is in use';
+			if (/Protocol not found|Unknown protocol/i.test(line)) this.reason = 'FFmpeg does not support this protocol';
+			if (!output) return;
+			const video = /Video: (\w+).+?, (\d+)x(\d+)\b/.exec(line);
+			const audio = /Audio: (\w+)/.exec(line);
+			if (video) {
+				this.video = video[1];
+				this.format = { width: +video[2], height: +video[3], fps: Number(/([\d.]+) fps/.exec(line)?.[1]) || null };
+			}
+			if (audio) this.audio = audio[1];
+		});
+		child.stdout.on('data', chunk => {
+			if (this.closed) return;
+			this.rate.add(chunk.length);
+			if (this.message !== 'Receiving' && this.video && this.audio) {
+				this.message = 'Receiving';
+				this.relay.notify();
+			}
+			for (const job of this.jobs) this.relay.writeInput(job, chunk);
+		});
+		child.once('error', () => this.end('Could not run FFmpeg.'));
+		child.once('close', code => {
+			if (this.reason === 'A required audio or video track is missing') {
+				return this.end('Missing audio or video. For a video-only feed, select Use silent audio.');
+			}
+			this.end(code && this.reason ? this.reason + '.' :
+				this.rate.bytes ? 'Source ended' : 'Check the input address, video and audio tracks, and FFmpeg support.');
+		});
+		this.monitor = setInterval(() => {
+			if (this.rate.last != null && performance.now() - this.rate.last > 15000) this.end('Input timed out.');
+		}, 2000);
+	}
+
+	end(message) {
+		if (this.closed) return;
+		this.close();
+		this.message = message;
+		this.relay.writeLog(this.platform + ' input | ' + message, message !== 'Source ended');
+		this.relay.endRtmpJobs(this, message === 'Source ended' ? '' : message);
+		this.relay.notify();
+	}
+
+	close() {
+		this.closed = true;
+		clearInterval(this.monitor);
+		this.closeSockets?.();
+		this.activeLinks = null;
+		this.child?.kill('SIGKILL');
+	}
+}
+
+async function openEncoder(relay, config, newRate) {
+	const { protocol, port, host } = config;
+	if (!INPUTS.includes(protocol)) throw Error('Choose an input protocol.');
+	if (!['rtsp', 'srt-caller'].includes(protocol) && (!Number.isInteger(port) || port < 1024 || port > 65535)) {
+		throw Error('Choose a port from 1024 through 65535.');
+	}
+	if (host && !encoderAddresses().includes(host)) throw Error('Choose an available network interface.');
+	const input = protocol === 'whip' ? new (require('./whip-input').WhipInput)(relay, newRate, port) :
+		new EncoderInput(relay, newRate, config);
+	try {
+		await input.listen(config);
+		return input;
+	} catch (error) {
+		input.close();
+		if (error.code) throw Error('Could not open the input. Check the port and network interface.');
+		throw error;
+	}
+}
+
+module.exports = { openEncoder, encoderAddresses };

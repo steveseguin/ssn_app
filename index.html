@@ -268,7 +268,7 @@
                 <h1>Multistream</h1>
                 <div class="multistream-inputs" role="group" aria-label="Video input">
                     <button type="button" data-input-mode="rtmp" aria-pressed="true"
-                        onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream()"><span aria-hidden="true">🖥️</span> From OBS or an encoder</button>
+                        onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream(null, null, videoRestreamStatus?.encoder?.enabled ? videoRestreamStatus.encoder.protocol : 'rtmp')"><span aria-hidden="true">🖥️</span> From OBS or an encoder</button>
                     <button type="button" data-input-mode="website" aria-pressed="false"
                         onclick="if (this.getAttribute('aria-pressed') !== 'true') chooseRestreamInput()"><span aria-hidden="true">🌐</span> From a live broadcast</button>
                 </div>
@@ -3254,7 +3254,7 @@
                     Toast.success(`Signed in as ${group.channelTitle || group.username}.`, 'YouTube Sign-In');
                 }
 
-                youtubeGroupDiscoveryState.delete(group.id);
+                resetYouTubeOwnerDiscovery(group);
                 const result = await handleYouTubeActivation(
                     group.username,
                     group.target === 'youtubeshorts',
@@ -3403,7 +3403,7 @@
             if (action === 'switch') {
                 await startYouTubeOwnerGroupFlow(group.target, group.id);
             } else if (action === 'select') {
-                youtubeGroupDiscoveryState.delete(group.id);
+                resetYouTubeOwnerDiscovery(group);
                 const result = await handleYouTubeActivation(
                     group.username,
                     group.target === 'youtubeshorts',
@@ -4973,7 +4973,7 @@
                         const label = document.createElement('label');
                         label.className = 'auto-activate-toggle';
                         label.title = 'Remove automatically added rows after YouTube confirms the broadcast has ended.';
-                        label.innerHTML = '<input type="checkbox" data-cleanup-ended> Remove ended streams';
+                        label.innerHTML = '<input type="checkbox" data-cleanup-ended> Remove ended streams (auto-added only)';
                         settingsMenu.querySelector('.settings-menu-section').appendChild(label);
                         checkbox = label.querySelector('input');
                     }
@@ -5324,6 +5324,14 @@
             if (!state?.endCheck) return;
             clearTimeout(state.endCheck.timer);
             state.endCheck = null;
+        }
+
+        function resetYouTubeOwnerDiscovery(group) {
+            // A manual channel refresh invalidates discovery results, but an
+            // existing cleanup timer still owns the rows already in the group.
+            cancelPublicYouTubeEndCheck(group.id);
+            youtubeGroupDiscoveryState.delete(group.id);
+            if (group.removeEndedStreams) schedulePublicYouTubeEndCheck(group);
         }
 
         function schedulePublicYouTubeEndCheck(group, suspect = null) {

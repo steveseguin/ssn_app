@@ -3677,7 +3677,15 @@ input:checked + .slider:before {
 #restream-picker .modal-body { display: grid; gap: 14px; }
 #video-restream .restream-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 #video-restream .restream-heading h2 { margin: 0; }
-#video-restream [data-source-session] { display: block; margin: 2px 0 6px; }
+#video-restream [data-protocol] { width: auto; margin: 0; padding: 6px 10px; }
+#video-restream [data-network] .field-row { align-items: end; }
+#video-restream [data-network] select { display: block; margin: 4px 0 0; }
+#video-restream [data-port] { width: 7em; }
+#video-restream [data-silent] { width: auto; margin: 0; }
+#video-restream .restream-layer { display: block; padding: 4px 6px; width: auto; max-width: 100%; margin: 6px 0; }
+#video-restream [data-input-info] label { display: block; margin: 2px 0 6px; }
+#video-restream [data-input-info] select { margin: 4px 0 0; padding: 5px 8px; }
+#video-restream [data-input-info] select:disabled { opacity: .65; }
 #video-restream [data-input-info] { overflow-wrap: anywhere; }
 #video-restream[data-playback-ready="true"] [data-preview-status] { color: var(--success, #76d8a1); }
 #video-restream .restream-instructions { margin: 0 0 12px; color: var(--text-secondary); line-height: 1.5; }
@@ -3686,7 +3694,10 @@ input:checked + .slider:before {
 #video-restream [data-no-destinations]:not([hidden]) ~ [data-add] {
   background: var(--accent-hover) !important; color: var(--text-primary) !important;
 }
-#video-restream .restream-passthrough { margin-inline-end: auto; }
+#video-restream .restream-limits { align-items: end; }
+#video-restream .restream-limits label { flex: 1 1 9em; min-width: 0; }
+#video-restream form select { display: block; width: 100%; margin-top: 4px; }
+#video-restream [data-mode-help] { margin-top: -10px; }
 #video-restream [data-rtmp-options] { font-size: 14px; color: var(--text-secondary); }
 #video-restream [data-rtmp-options] label { display: flex; gap: 8px; align-items: center; margin-block: 8px; }
 #video-restream [data-rtmp-address] { font-family: monospace; }

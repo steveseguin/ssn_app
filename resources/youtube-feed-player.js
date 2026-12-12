@@ -2,7 +2,7 @@
 
 // Installed before page scripts in the dedicated playback window. This function
 // runs in the page and has no access to Node or Electron.
-module.exports = function installFeed(id) {
+module.exports = function installFeed(id, preferredHeight = 0, dedicated = false) {
 	if (window !== top || location.origin !== 'https://www.youtube.com' || location.pathname !== '/watch' || new URLSearchParams(location.search).get('v') !== id) return;
 	// A local player has requested playback. Some watch pages leave the
 	// first video paused in a hidden window. Try once per media source.
@@ -54,6 +54,7 @@ module.exports = function installFeed(id) {
 	const tracks = { audio: [], video: [] };
 	const publishPending = { audio: null, video: null };
 	let ended = false;
+	let bufferingSince = 0;
 	// Keep old segment URLs distinct after a player is opened again.
 	const start = Date.now();
 	const sequence = { audio: start, video: start };
@@ -78,6 +79,7 @@ module.exports = function installFeed(id) {
 		const response = player?.getPlayerResponse?.();
 		const broadcast = response?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails;
 		const live = response?.videoDetails?.isLive || broadcast?.isLiveNow;
+		if (dedicated && player?.classList.contains('ad-showing')) lastQuality = null;
 		if (!group || video.mediaKeys || protectedGroups.has(group) || player.classList.contains('ad-showing') ||
 			player.getVideoData?.().video_id !== id || !live) {
 			if (response?.videoDetails?.videoId === id && broadcast?.isLiveNow === false && broadcast.endTimestamp) {
@@ -103,9 +105,10 @@ module.exports = function installFeed(id) {
 		const audio = formats.find(f => /audio\/mp4.*mp4a/i.test(f.mimeType || ''));
 		const videoBudget = 6000000 - (audio?.bitrate || audio?.averageBitrate || 0);
 		const rate = f => f.bitrate || f.averageBitrate || 0;
+		const preferred = preferredHeight ? withinSize.filter(f => Math.min(f.width, f.height) <= preferredHeight) : [];
 		const withinBudget = withinSize.filter(f => rate(f) <= videoBudget);
-		const eligible = withinBudget.length ? withinBudget : withinSize;
-		eligible.sort((a, b) => (!withinBudget.length && rate(a) - rate(b)) ||
+		const eligible = preferred.length ? preferred : withinBudget.length ? withinBudget : withinSize;
+		eligible.sort((a, b) => (!preferred.length && !withinBudget.length && rate(a) - rate(b)) ||
 			b.width * b.height - a.width * a.height || (b.fps || 30) - (a.fps || 30) || rate(b) - rate(a));
 		const best = eligible[0];
 		if (best?.quality && lastQuality !== best.quality) {
@@ -232,12 +235,28 @@ module.exports = function installFeed(id) {
 	window.ssappReadVideoFeed = name => {
 		const active = program();
 		const player = document.getElementById('movie_player');
-		const playerError = !ended && player?.getPlayerState?.() === -1 && !!player.getVideoData?.()?.errorCode &&
-			!player.classList.contains('ad-showing');
+		const ad = player?.classList.contains('ad-showing');
+		const current = player?.querySelector('video.html5-main-video');
+		const response = player?.getPlayerResponse?.();
+		const live = response?.videoDetails?.isLive || response?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails?.isLiveNow;
+		const playable = live && response?.videoDetails?.videoId === id && response?.playabilityStatus?.status === 'OK';
+		// A midroll can leave an otherwise playable watch page stuck with no
+		// media and no error code. Don't count time spent in ads or paused.
+		const buffering = dedicated && !ended && !ad && playable && current && !current.paused &&
+			!current.mediaKeys && current.readyState < 2 && (!active || !tracks.video.length || !tracks.audio.length);
+		bufferingSince = buffering ? bufferingSince || Date.now() : 0;
+		const playerError = !ended && !ad && ((player?.getPlayerState?.() === -1 && !!player.getVideoData?.()?.errorCode) ||
+			!!(bufferingSince && Date.now() - bufferingSince >= 30000));
+		if (name === 'status') {
+			return { ended, ad: !!ad, playerError, buffering: !!buffering || current?.readyState < 2,
+				ready: !!active && active.group === currentGroup && !!tracks.video.length && !!tracks.audio.length };
+		}
 		if (playerError) {
-			const current = player.querySelector('video.html5-main-video');
-			if (player.getPlayerResponse?.()?.videoDetails?.videoId !== id || current?.mediaKeys ||
+			if (response?.videoDetails?.videoId !== id || current?.mediaKeys ||
 				protectedGroups.has(currentGroup) || protectedGroups.has(groups.get(current?.currentSrc))) return { playerError: true };
+			if (name === 'index.m3u8') {
+				return { playerError: true, retryable: !!playable };
+			}
 		}
 		if (ended || playerError) {
 			// Let existing readers drain the advertised audio and video after a terminal player error, too.

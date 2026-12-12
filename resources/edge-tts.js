@@ -136,7 +136,17 @@ class EdgeTts {
 		for (const part of splitText(job.text)) {
 			if (this.stopped) throw new Error('Edge Natural has stopped.');
 			if (Date.now() >= job.deadline) throw new Error('Edge Natural speech timed out.');
-			const audio = await this.speakPart(part, job);
+			let audio;
+			try {
+				audio = await this.speakPart(part, job);
+			} catch (error) {
+				// Nothing is sent to the overlay until every part is complete. Retry
+				// only the interrupted part, once, within the original deadline.
+				if (error.code !== 'EDGE_PART_DISCONNECTED' || this.stopped || Date.now() + 1500 >= job.deadline) throw error;
+				await new Promise(resolve => setTimeout(resolve, 300));
+				if (this.stopped || Date.now() >= job.deadline) throw error;
+				audio = await this.speakPart(part, job, false);
+			}
 			bytes += audio.length;
 			if (bytes > MAX_AUDIO_BYTES) throw new Error('Edge audio exceeded the size limit.');
 			buffers.push(audio);
@@ -166,7 +176,12 @@ class EdgeTts {
 				} else finish(new Error('Edge Natural returned HTTP ' + response.statusCode));
 			});
 			socket.on('error', error => finish(error));
-			socket.on('close', () => finish(new Error('Edge Natural disconnected before completing speech.')));
+			socket.on('close', code => {
+				if (settled) return;
+				const error = new Error('Edge Natural disconnected before completing speech. Try another voice or a local provider.');
+				if (code === 1006 && retry) error.code = 'EDGE_PART_DISCONNECTED';
+				finish(error);
+			});
 			socket.on('open', () => {
 				const timestamp = new Date(Date.now() + this.clockOffset).toUTCString().replace('GMT', 'GMT+0000 (Coordinated Universal Time)');
 				const config = { context: { synthesis: { audio: { metadataoptions: { sentenceBoundaryEnabled: 'false', wordBoundaryEnabled: 'false' }, outputFormat: 'audio-24khz-48kbitrate-mono-mp3' } } } };

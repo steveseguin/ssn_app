@@ -95,11 +95,18 @@ class RtmpInput {
 			} catch (_) { socket.destroy(); }
 		});
 		socket.on('error', () => socket.destroy());
-		socket.once('close', () => {
+		socket.once('close', hadError => {
 			this.sockets.delete(socket);
 			if (socket !== this.publisher) return;
 			clearTimeout(this.trackTimeout);
 			this.publisher = null;
+			if ((hadError || this.failure) && this.hasMedia && this.jobs.size && this.failure !== MISSING_MEDIA) {
+				this.failure = null;
+				this.message = 'Waiting for encoder to reconnect';
+				this.relay.waitForEncoder(this);
+				this.relay.inputLog(this.message);
+				return;
+			}
 			const error = this.failure || (this.hasMedia ? '' : MISSING_MEDIA);
 			this.message = error;
 			this.failure = null;

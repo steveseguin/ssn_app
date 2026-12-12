@@ -39,6 +39,7 @@ class MeshcastFeeds {
 		}
 		const key = randomUUID();
 		this.feeds.set(key, { ...video, session, userAgent, previewToken: token,
+			youtubeHeight: video.platform === 'youtube' && [1080, 720, 480, 360].includes(source.youtubeHeight) ? source.youtubeHeight : 0,
 			label: source.title || video.id, customSession: source.customSession || 'AUTO',
 			resources: new Map(), controller: new AbortController() });
 		return key;

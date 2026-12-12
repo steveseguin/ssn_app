@@ -6,9 +6,10 @@ const http = require('http');
 const readline = require('readline');
 const { BROWSER_COMMANDS } = require('./browser-control-service');
 const { EXPORT_COMMANDS } = require('./settings-export-service');
+const { RESTREAM_COMMANDS } = require('./restream-control');
 const { HUMAN_COMMANDS } = require('./human-control-service');
 
-const MCP_SERVER_VERSION = '1.5.0';
+const MCP_SERVER_VERSION = '1.6.0';
 const MCP_PROTOCOL_VERSION = '2025-06-18';
 const DEFAULT_URL = 'http://127.0.0.1:17777';
 const configuredRequestTimeoutMs = Number.parseInt(process.env.SSAPP_MCP_REQUEST_TIMEOUT_MS, 10);
@@ -65,7 +66,7 @@ const RESULT_SCHEMA = Object.freeze({
 });
 
 const TOOL_DEFINITIONS = Object.freeze({
-	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS }).map(([action, command]) => [command.name, {
+	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS }).map(([action, command]) => [command.name, {
 		...tool(command.title, command.description, command.schema.properties, action,
 			{ readOnlyHint: !!command.readOnly, openWorldHint: !command.readOnly }, command.schema.required),
 		inputSchema: command.schema,
