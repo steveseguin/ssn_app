@@ -4,6 +4,7 @@
 // node tests/electron/multistream-speech-e2e.js --encoder=qsv --outputs=4 --seconds=60 --voice=kokoro
 // --luid=0,12345 --vendor=intel selects and verifies the WebGPU adapter independently of FFmpeg.
 // --device=webgpu or --device=wasm checks the backend actually reported by speech synthesis.
+// --stress adds CPU load, speech variations, link stalls, disconnects and hardware encoder failure.
 // Requires FFmpeg on PATH with libx264, SRT, AAC and RTMP. The first speech run downloads model data.
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
@@ -19,6 +20,7 @@ const { pathToFileURL } = require('node:url');
 const { parseArgs } = require('node:util');
 
 const { _electron } = require('playwright-core');
+const { MultistreamStress } = require('./helpers/multistream-stress');
 
 const root = path.resolve(__dirname, '../..');
 const source = path.resolve(process.env.SSAPP_SOURCE || path.join(root, '../social_stream'));
@@ -31,12 +33,14 @@ const { values } = parseArgs({
 		luid: { type: 'string' },
 		vendor: { type: 'string' },
 		device: { type: 'string' },
+		stress: { type: 'boolean' },
 	},
 });
 const duration = Number(values.seconds);
 const count = Number(values.outputs);
 assert(Number.isInteger(count) && count >= 1 && count <= 8);
 assert(Number.isInteger(duration) && duration >= 10 && duration <= 14400);
+if (values.stress) assert(count >= 4 && duration >= 60, 'Stress needs four outputs and at least 60 seconds');
 assert(['cpu', 'amf', 'nvenc', 'qsv'].includes(values.encoder));
 assert(['off', 'kokoro', 'cpu', 'kittenmini', 'mesm'].includes(values.voice));
 assert(!values.device || (values.voice !== 'off' && ['wasm', 'webgpu'].includes(values.device)));
@@ -46,6 +50,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-benchmark-'));
 const profile = path.join(tmp, 'profile');
 const processes = new Set();
 const results = { config: values, samples: [], outputs: [] };
+const stress = values.stress ? new MultistreamStress(results, port, receiver) : null;
 
 // A stalled renderer can leave page.evaluate pending indefinitely even while
 // FFmpeg continues publishing. Keep a deadline outside the application.
@@ -105,6 +110,9 @@ function receiver(url) {
 		const ms = Number(pts) * track.tick;
 		if (track.count) {
 			if (ms <= track.last) track.nonIncreasing++;
+			if (stress && ms - track.last >= (track.type === 'video' ? 100 : 60)) {
+				(track.gaps ||= []).push({ at: Date.now(), ms: ms - track.last });
+			}
 			track.maxGapMs = Math.max(track.maxGapMs, ms - track.last);
 			track.repeated = track.hash === hash ? track.repeated + 1 : 0;
 			track.longestRepeat = Math.max(track.longestRepeat, track.repeated);
@@ -161,6 +169,10 @@ async function startSpeech(page) {
 			const row = dock.benchmarkSpeech;
 			const b = this.buffer;
 			if (row && b?.length > 128) {
+				if (row.options) {
+					const gain = dock.TTS.neuralClient.player.gain.gain.value;
+					if (!(Math.abs(gain - row.options.volume) < 0.0001)) row.gainMismatch = true;
+				}
 				const pcm = b.getChannelData(0);
 				for (const x of pcm) {
 					row.peak = Math.max(row.peak, Math.abs(x));
@@ -178,14 +190,35 @@ async function startSpeech(page) {
 }
 
 async function speak(page, index) {
-	await page.evaluate(i => {
+	await page.evaluate(({ i, vary }) => {
 		const dock = document.getElementById('benchmarkDock').contentWindow;
+		// Interrupt a warm worker before its first progress callback, then
+		// require the normal message below to complete on the same dock.
+		if (vary && (i === 1 || i === 2)) {
+			const tts = dock.TTS;
+			tts.speak('Discard this unfinished message number ' + i + '.', true);
+			if (!tts.neuralActive) throw Error('Expected active speech before cancellation');
+			if (i === 1) tts.clearQueue();
+			else tts.skipCurrent();
+			if (tts.premiumQueueActive || tts.premiumQueueTTS.length) throw Error('Queue did not clear');
+		}
 		dock.benchmarkSpeech = { at: performance.now(), started: 0, ended: 0, seconds: 0, peak: 0, clipped: 0 };
+		if (vary && dock.TTS.TTSProvider === 'kokoro') {
+			const settings = dock.TTS.kokoroSettings;
+			settings.speed = [1, 1.1, 0.9, 1.4, 1.2][i % 5];
+			settings.voiceName = ['af_aoede', 'af_heart', 'am_adam', 'bf_emma'][i % 4];
+			settings.stream = i % 3 !== 2;
+			const volume = [1, 0, 0.05, 0.7, 0.35][i % 5];
+			dock.TTS.volume = volume;
+			dock.TTS.applyVolume();
+			const { speed, voiceName, stream } = settings;
+			dock.benchmarkSpeech.options = { speed, voiceName, stream, volume };
+		}
 		// Regression phrase for peaks above full scale on Kokoro at normal speed.
 		const text = i === 0 && dock.TTS.TTSProvider === 'kokoro' ?
 			'The soft train is here.' : 'Welcome to the stream. Message number ' + (i + 1) + '.';
 		dock.TTS.speak(text, true);
-	}, index);
+	}, { i: index, vary: !!values.stress });
 	await page.waitForFunction(() => {
 		const dock = document.getElementById('benchmarkDock').contentWindow;
 		const row = dock.benchmarkSpeech;
@@ -197,6 +230,7 @@ async function speak(page, index) {
 	});
 	const expected = values.device || (values.voice === 'cpu' && 'wasm');
 	if (expected) assert.equal(row.device, expected, 'Unexpected speech backend at message ' + (index + 1));
+	assert(!row.gainMismatch, 'Incorrect speech volume at message ' + (index + 1));
 	assert(row.peak >= 0.001 && row.peak < 4 && row.seconds > 0, 'Silent or invalid speech at message ' + (index + 1));
 	if (values.voice === 'kokoro' || values.voice === 'cpu') assert(row.peak <= 1, 'Kokoro exceeded full scale');
 	return row;
@@ -257,7 +291,8 @@ async function benchmark() {
 		const button = (action, i) => page.locator('#video-restream button[data-action="' + action + '"][aria-label$=" Output' + i + '"]');
 		for (let i = 0; i < count; i++) {
 			const url = 'rtmp://127.0.0.1:' + await port() + '/live/check';
-			await addDestination(page, 'Output' + i, url, count === 1 || i !== 0);
+			const endpoint = stress && i < 2 ? await stress.destination(url) : url;
+			await addDestination(page, 'Output' + i, endpoint, count === 1 || i !== 0);
 			receiver(url);
 		}
 		const sender = ffmpeg([
@@ -289,16 +324,25 @@ async function benchmark() {
 		const deadline = Date.now() + duration * 1000;
 		let nextUpdate = Date.now() + 60000;
 		results.speech = [];
+		let stressError;
+		const exercise = stress?.run(app, status, button, values.encoder, duration).catch(error => { stressError = error; });
 		while (Date.now() < deadline) {
+			if (stressError) throw stressError;
 			if (speech) {
 				const index = results.speech.length;
 				results.speech.push(await withDeadline(speak(page, index), 'speech message ' + (index + 1)));
 			} else await delay(1000);
 			assert(!results.dialog, 'An unexpected dialog interrupted the benchmark');
 			const state = await withDeadline(status(), 'output status');
-			assert(streaming(state), JSON.stringify(state.destinations));
-			checkEncoders(state);
-			assert.equal(processes.size, count + 1, 'Sender or receiver stopped early');
+			if (stress) {
+				assert.equal(state.destinations.length, count);
+				assert(state.destinations.slice(2).every(d => d.active), 'Sibling stopped during fault injection');
+				assert.equal(sender.exitCode, null, 'Sender stopped early');
+			} else {
+				assert(streaming(state), JSON.stringify(state.destinations));
+				checkEncoders(state);
+				assert.equal(processes.size, count + 1, 'Sender or receiver stopped early');
+			}
 			const rates = await withDeadline(page.evaluate(() =>
 				ipcRenderer.invoke('video-feed:restream', 'stats', 'encoder-input')), 'bitrate sampling');
 			const metrics = await withDeadline(app.evaluate(({ app }) => app.getAppMetrics().map(p => ({
@@ -311,17 +355,45 @@ async function benchmark() {
 				nextUpdate += 60000;
 			}
 		}
+		if (stress) {
+			await withDeadline(exercise, 'fault recovery');
+			if (stressError) throw stressError;
+			const final = await withDeadline(status(), 'recovered outputs');
+			assert(streaming(final), 'Expected every output to recover');
+			assert(final.destinations.slice(1).every(d => d.activeEncoder === 'cpu'), 'CPU encoding did not persist');
+			if (speech) assert(results.speech.length >= 3, 'Speech cancellation sequence incomplete');
+			assert.equal(results.outputs.length, count + 2);
+			assert.equal(processes.size, count + 1, 'Wrong number of live receivers');
+			for (const i of [0, 1]) {
+				const [v, a] = results.outputs[i];
+				const [nextV, nextA] = results.outputs[count + i];
+				const fps = i === 0 ? 60 : 30;
+				assert(v.count + nextV.count >= (duration - 8) * fps * 0.95 &&
+					a.count + nextA.count >= (duration - 8) * 44, 'Incomplete reconnected output ' + i);
+			}
+		}
 		if (speech) {
 			console.log('Speech backends', [...new Set(results.speech.map(row => row.device + '/' + row.dtype))]);
 			const times = results.speech.slice(1).map(row => row.firstMs).sort((a, b) => a - b);
 			if (times.length) console.log('Warm speech p50 / p95 (ms)', ...[0.5, 0.95].map(p => Math.round(times[Math.ceil(times.length * p) - 1])));
 		}
 		for (const [i, [video, audio]] of results.outputs.entries()) {
-			const fps = count > 1 && i === 0 ? 60 : 30;
-			assert(video.count >= duration * fps * 0.95 && audio.count >= duration * 44, 'Incomplete output ' + i);
+			const output = i % count;
+			const fps = count > 1 && output === 0 ? 60 : 30;
+			const split = stress && output < 2;
+			// Disconnected outputs each produce two independent timelines.
+			const seconds = split ? 2 : duration;
+			assert(video.count >= seconds * fps * 0.95 && audio.count >= seconds * 44, 'Incomplete output ' + i);
 			assert.equal(video.nonIncreasing + audio.nonIncreasing, 0, 'Timestamp regression at output ' + i);
-			assert(video.maxGapMs < 100 && audio.maxGapMs < 60 && video.longestRepeat < 3, 'Media stalled at output ' + i);
-			assert(Math.abs(video.last - audio.last) < 250, 'Audio drift at output ' + i);
+			if (stress) {
+				for (const gap of [...(video.gaps || []), ...(audio.gaps || [])]) {
+					assert(output !== 0 && gap.at >= results.stress.interruption &&
+						gap.at <= results.stress.recovered && gap.ms < 3000, 'Unexpected media gap at output ' + i);
+				}
+			} else assert(video.maxGapMs < 100 && audio.maxGapMs < 60, 'Media stalled at output ' + i);
+			assert(video.longestRepeat < 3, 'Video froze at output ' + i);
+			// An intentional socket reset can truncate the last packet in the first segment.
+			if (!split || i >= count) assert(Math.abs(video.last - audio.last) < 250, 'Audio drift at output ' + i);
 			console.log('Output', i, 'frames', video.count, 'audio blocks', audio.count, 'max video gap (ms)', video.maxGapMs);
 		}
 		if (count > 2) {
@@ -340,6 +412,7 @@ async function benchmark() {
 			results.outputs.map(([v]) => v.count).join(','));
 		throw error;
 	} finally {
+		stress?.close();
 		for (const child of processes) child.kill();
 		// An unresponsive renderer can prevent Electron's normal close from
 		// completing. Only exit the isolated app we launched for this test.
