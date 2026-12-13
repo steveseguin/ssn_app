@@ -15,7 +15,7 @@ const WebSocket = require('ws');
 const electronPath = require('electron');
 const { linuxLaunchArgs } = require('./helpers/electron-launch');
 const repoRoot = path.resolve(__dirname, '..', '..');
-const socialStreamRoot = path.resolve(repoRoot, '..', 'social_stream');
+const socialStreamRoot = path.resolve(process.env.SOCIAL_STREAM_SOURCE_DIR || path.join(repoRoot, '..', 'social_stream'));
 const socialStreamUrl = pathToFileURL(socialStreamRoot + path.sep).href;
 const MESSAGE_COUNT = 620;
 const sourceArgument = process.argv.find(value => value.startsWith('--source-file='));
@@ -312,9 +312,19 @@ async function run() {
 
 		await requestJson(controlPort, token, '/view-exec', {
 			key: viewKey,
-			code: 'window.__tiktokReplayProbe.length = 0; window.__hiddenCaptureFixture.replaceFeed();',
+			code: 'window.__hiddenCaptureFixture.replaceFeed();',
 		});
 		await new Promise(resolve => setTimeout(resolve, 3000));
+		// Drain both stages before resetting for replay. Counts alone let a
+		// duplicate hide a missing row. Each fixture message embeds its input ID.
+		const batch = await requestJson(controlPort, token, '/view-exec', {
+			key: viewKey, code: 'window.__tiktokReplayProbe.splice(0)',
+		});
+		const expected = ids.map(id => `hidden-capture message ${id}`).sort();
+		const delivered = captures.slice(initialDestinationBaseline).map(row => row.chatmessage);
+		assert.deepStrictEqual(batch.result.sort(), expected, 'Every TikTok fixture ID captured exactly once');
+		assert.deepStrictEqual(delivered.sort(), expected, 'Every TikTok fixture ID delivered exactly once');
+		console.log(`[tiktok-dom-replay] expected=${ids.length} captured=${batch.result.length} delivered=${delivered.length} missing=0 duplicate=0 unexpected=0`);
 		const destinationBaseline = captures.length;
 		const replayedRowsWithNewIdentity = ids.map(id => ({
 			id: MESSAGE_COUNT + id,
