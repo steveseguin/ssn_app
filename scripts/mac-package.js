@@ -4,6 +4,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const asar = require('@electron/asar');
+const { requiredSpeechFiles } = require('./check-fallback-dependencies');
 
 // electron-builder treats a separate mac.files exclusion list as a second
 // matcher with an implicit **/* include. Append to the existing allowlist.
@@ -88,6 +89,7 @@ function checkMacPackage(resources, arch) {
 	]);
 	const top = new Set(require('../package.json').build.files.filter(p => !p.includes('/') && !p.startsWith('!')));
 	const disk = new Set(['chunkcast/chunkcast-publish', 'chunkcast/THIRD-PARTY-NOTICES.txt']);
+	const speechRoots = new Set();
 	const issues = [];
 	let count = 0;
 	function inspect(prefix, tree) {
@@ -98,6 +100,9 @@ function checkMacPackage(resources, arch) {
 				continue;
 			}
 			count++;
+			if (file.endsWith('/shared/tts/neural-worker.js')) {
+				speechRoots.add(file.slice(0, -'shared/tts/neural-worker.js'.length));
+			}
 			if (item.link || privatePath.test(file) || unwantedFile.test(file) ||
 				(file.startsWith('node_modules/') && development.test(file)) ||
 				!isAppFile(file, top)) issues.push(file);
@@ -107,6 +112,13 @@ function checkMacPackage(resources, arch) {
 		}
 	}
 	inspect('', asar.getRawHeader(archive).header);
+	// The worker loads modules and WASM via file URLs outside the archive.
+	for (const root of speechRoots) {
+		for (const name of requiredSpeechFiles) {
+			const file = root + name;
+			if (!disk.has(file)) issues.push('missing unpacked speech dependency ' + file);
+		}
+	}
 	for (const file of required) issues.push('missing ' + file);
 	const cpu = arch === 'arm64' ? 'arm64' : 'x86_64';
 	function checkDisk(folder, prefix) {

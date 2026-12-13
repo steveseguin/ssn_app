@@ -138,6 +138,7 @@ async function addDestination(page, name, server, transcode) {
 	await field('server').fill(server);
 	await field('mode').selectOption(transcode ? 'transcode' : 'auto');
 	if (transcode) {
+		assert.equal(await field('encoder').inputValue(), 'cpu', 'Transcode must default to CPU');
 		await field('encoder').selectOption(values.encoder);
 		await field('resolution').selectOption('720');
 		await field('bitrate').fill('2500');
@@ -343,6 +344,15 @@ async function benchmark() {
 			}
 		}
 		checkEncoders(live);
+		if (values.stress) {
+			await page.reload({ waitUntil: 'domcontentloaded' });
+			await page.waitForFunction(() => window.stateManager?.initialized && typeof configReady !== 'undefined' && configReady);
+			await page.locator('a[data-page="multistream"]').click();
+			await page.waitForFunction(n => document.querySelectorAll('#video-restream [data-action="stop"]').length === n,
+				count, { timeout: 15000 });
+			assert.equal(await page.locator('[data-protocol]').inputValue(), 'srt');
+			checkEncoders(await until(streaming));
+		}
 
 		const speech = values.voice !== 'off';
 		const evaluateSpeech = speech && await withDeadline(startSpeech(app, page), 'dock startup');

@@ -3,6 +3,16 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
+// Dynamic imports and generated URLs cannot all be discovered from HTML.
+const requiredSpeechFiles = [
+    'neural-tts/runtime.js', 'neural-tts/ort.wasm.min.mjs', 'neural-tts/NOTICE', 'neural-tts/kitten-models.json',
+    'neural-tts/ort-wasm-simd-threaded.mjs', 'neural-tts/ort-wasm-simd-threaded.wasm',
+    'neural-tts/ort-wasm-simd-threaded.asyncify.mjs',
+    'neural-tts/ort-wasm-simd-threaded.asyncify.part1.bin', 'neural-tts/ort-wasm-simd-threaded.asyncify.part2.bin',
+    'piper/piper-o91UDS6e.js', 'piper/piper_phonemize.data', 'piper/piper_phonemize.wasm', 'piper/piper-tts-proper.js',
+    'ort.min.js', 'ort-wasm.wasm', 'ort-wasm-simd.wasm'
+].map(file => 'thirdparty/' + file);
+
 function isExcludedFallbackPath(file) {
     const normalized = file.replace(/\\/g, '/');
     return normalized === 'cloud' || normalized.startsWith('cloud/');
@@ -74,6 +84,11 @@ function checkFallbackDependencies(root, patterns, optionalPatterns = []) {
         if (!included(file)) continue;
         const absolute = path.join(root, file);
         if (!fs.existsSync(absolute)) throw new Error(`Bundled source is missing: ${file}`);
+        if (file === 'shared/tts/neural-worker.js') {
+            for (const dependency of requiredSpeechFiles) {
+                if (!inventory.has(dependency) || !included(dependency)) missing.push(`${file} -> ${dependency}`);
+            }
+        }
         if (!/\.(html|js|mjs|css)$/.test(file)) continue;
         // Vendor internals contain platform imports and examples, not app entry points.
         if (file.startsWith('thirdparty/')) continue;
@@ -84,4 +99,4 @@ function checkFallbackDependencies(root, patterns, optionalPatterns = []) {
     if (missing.length) throw new Error(`Fallback bundle omits required local assets:\n${missing.join('\n')}\nUpdate the bundle patterns before releasing.`);
     return { checkedFiles: files.filter(included).length };
 }
-module.exports = { checkFallbackDependencies, createFallbackMatcher, findReferences, matchesPattern, isExcludedFallbackPath };
+module.exports = { checkFallbackDependencies, createFallbackMatcher, findReferences, matchesPattern, isExcludedFallbackPath, requiredSpeechFiles };

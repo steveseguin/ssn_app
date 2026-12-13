@@ -1,7 +1,7 @@
 'use strict';
 
 let videoRestreamStatus;
-let restoreMultistreamInput = () => openVideoRestream();
+let restoreMultistreamInput = openInitialRestreamInput;
 const restreamPlatforms = { youtube: 'YouTube', youtubeshorts: 'YouTube Shorts', twitch: 'Twitch', kick: 'Kick', meshcast: 'Meshcast' };
 const restreamIconUrls = new Map();
 const encoderProtocols = {
@@ -216,6 +216,18 @@ function openActiveRestreamInput(input) {
     const source = stateManager.getSource(input.sourceId);
     if (row && hasLocalVideoFeed(source) && source.localVideoFeedKey === input.key) return openVideoRestream(row);
     Toast.error('Multistream', 'This source is no longer available.');
+}
+
+// The main process keeps receiving while the renderer reloads. Only infer the
+// initial panel. Later visits resume the user's actual selection and form.
+async function openInitialRestreamInput() {
+    const { encoder, rtmp, destinations } = await ipcRenderer.invoke('video-feed:restream', 'status', 'encoder-input');
+    if (restoreMultistreamInput !== openInitialRestreamInput ||
+        document.getElementById('multistream-page').style.display !== 'block') return;
+    const streaming = key => destinations.some(entry => entry.active && entry.key === key);
+    const useNetwork = encoder?.enabled && Object.hasOwn(encoderProtocols, encoder.protocol) &&
+        (!rtmp.enabled || (streaming('encoder-input') && !streaming('rtmp-input')));
+    return openVideoRestream(null, null, useNetwork ? encoder.protocol : 'rtmp');
 }
 
 function updateMultistreamPage(pageName) {

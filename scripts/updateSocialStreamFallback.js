@@ -169,8 +169,18 @@ const BASE_PATTERNS = [
     '/thirdparty/bokeh-canvas.js',
     '/thirdparty/fasttext/**',
     '/thirdparty/bergamot/**',
-    // Keep the lightweight offline voice engine available in ordinary builds.
-    // Only the larger neural voice/model bundles require SSN_INCLUDE_TTS.
+    // The dock imports the worker runtime even for native CPU inference.
+    // Keep its local backends, voice tables and license notices together.
+    '/thirdparty/neural-tts/**',
+    // Multilingual Kokoro and on-demand Piper both use the phonemizer.
+    // Classic Piper downloads its selected voice separately.
+    '/thirdparty/piper/piper-o91UDS6e.js',
+    '/thirdparty/piper/piper_phonemize.data',
+    '/thirdparty/piper/piper_phonemize.wasm',
+    '/thirdparty/piper/piper-tts-proper.js',
+    '/thirdparty/ort.min.js',
+    '/thirdparty/ort-wasm.wasm',
+    '/thirdparty/ort-wasm-simd.wasm',
     '/thirdparty/espeak-ng-real.js',
     '/thirdparty/espeakng-simple.js',
     '/thirdparty/espeakng.worker.js',
@@ -179,7 +189,6 @@ const BASE_PATTERNS = [
 ];
 
 const TTS_PATTERNS = [
-    '/thirdparty/neural-tts/**',
     '/thirdparty/group*',
     '/thirdparty/kitten-tts/**',
     '/thirdparty/kitten_tts_nano_v0_1.onnx',
@@ -189,12 +198,11 @@ const TTS_PATTERNS = [
     '/thirdparty/kokoro-ort-wasm-simd.wasm',
     '/thirdparty/kokoro-ort-wasm-simd-threaded.jsep.wasm',
     '/thirdparty/onnxruntime-web.js',
-    '/thirdparty/ort.min.js',
-    '/thirdparty/ort-wasm.wasm',
-    '/thirdparty/ort-wasm-simd.wasm',
     '/thirdparty/ort-wasm-simd-threaded.jsep.mjs',
     '/thirdparty/ort-wasm-simd-threaded.jsep.wasm',
-    '/thirdparty/piper/**',
+    '/thirdparty/piper/piper-voices/**',
+    '/thirdparty/piper/piper-tts-web.js',
+    '/thirdparty/piper/voices_static-*.js',
     '/thirdparty/tf.min.js'
 ];
 
