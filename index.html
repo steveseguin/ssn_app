@@ -16336,8 +16336,9 @@
         function renderDesktopUpdate({ version, phase, prerelease, percent, onQuit, deferred }) {
             const banner = document.getElementById('newver');
             if (!banner) return;
-            banner.classList.toggle('hidden', !version || deferred);
-            if (!version || deferred) return;
+            const hidden = !version || deferred || phase === 'paused' || phase === 'staged';
+            banner.classList.toggle('hidden', hidden);
+            if (hidden) return;
             let button = banner.querySelector('.desktop-update');
             if (!button) {
                 button = document.createElement('button');
@@ -16350,6 +16351,7 @@
             const text = {
                 available: label + ' available · Review update',
                 manual: label + ' available · Download manually',
+                recovery: label + ' installation did not finish · Review options',
                 downloading: 'Downloading ' + label + (percent == null ? '…' : ' · ' + percent + '%'),
                 verifying: 'Verifying ' + label + '…',
                 ready: label + (onQuit ? ' will install on quit · Options' : ' ready · Install options'),

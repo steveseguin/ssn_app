@@ -2,17 +2,20 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const { app, dialog, shell } = require('electron');
 const semver = require('semver');
 const { fetch } = require('undici');
-const { verifySignature } = require('./desktop-update-signature');
+const { verifySignature, readPolicy } = require('./desktop-update-signature');
 
 const PROJECT = 'steveseguin/social_stream';
 const RELEASES = 'https://github.com/' + PROJECT + '/releases';
 const SETTINGS = 'desktopUpdates';
+const STATUS = 'desktopUpdateState.';
+const CURRENT_TTL = 15 * 60000;
 const DOWNLOAD_IDLE_MS = 45000;
 const PARTIAL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 
@@ -56,38 +59,68 @@ function selectRelease(releases, installed, prereleases) {
 		const assets = Array.isArray(release.assets) ? release.assets.filter(asset => asset?.state === 'uploaded') : [];
 		const name = 'socialstreamninja-setup-' + version + '.exe';
 		const installer = assets.find(asset => asset.name === name);
-		const supported = !!installer && Number.isSafeInteger(installer.size) && installer.size > 0 &&
+		const supported = release.immutable === true && !!installer && Number.isSafeInteger(installer.size) && installer.size > 0 &&
 			/^sha256:[a-f0-9]{64}$/.test(installer.digest) && assets.some(asset => asset.name === 'latest.yml') &&
 			assets.some(asset => asset.name === name + '.sig' && asset.size === 256);
 		selected = {
-			tag, version, name, supported, size: installer?.size, digest: installer?.digest,
+			tag, version, name, supported, size: installer?.size, digest: installer?.digest, body: release.body,
 			prerelease: release.prerelease, blockmap: assets.some(asset => asset.name === name + '.blockmap'),
 		};
 	}
 	return selected;
 }
 
-async function fetchReleases(suffix) {
+async function fetchReleases(suffix, store, timeout = 10000) {
+	if (store.get(STATUS + 'retryAfter', 0) > Date.now()) throw Error('Waiting for GitHub rate limit reset');
 	// Use Node's HTTPS stack for the independent GitHub asset digest. Never
 	// accept a feed, installer path or checksum supplied by the renderer.
 	const response = await fetch('https://api.github.com/repos/' + PROJECT + '/releases' + suffix, {
 		headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SSApp/' + app.getVersion() },
-		redirect: 'error', signal: AbortSignal.timeout(10000),
+		redirect: 'error', signal: AbortSignal.timeout(timeout), cache: 'no-store',
 	});
+	if (response.status === 429 || response.status === 403) {
+		const after = response.headers.get('retry-after');
+		const reset = response.headers.get('x-ratelimit-remaining') === '0' &&
+			Number(response.headers.get('x-ratelimit-reset')) * 1000;
+		const delay = Number(after) * 1000 || Date.parse(after) - Date.now();
+		const wait = Math.max(reset - Date.now() || 0, delay || 0, 0) || 60000;
+		store.set(STATUS + 'retryAfter', Date.now() + Math.min(wait, 86400000));
+	}
 	if (suffix === '/latest' && response.status === 404) return null;
 	if (!response.ok) throw Error('GitHub returned HTTP ' + response.status);
 	return response.json();
 }
 
-async function findRelease(prereleases) {
-	const releases = await fetchReleases('?per_page=100');
+async function findRelease(prereleases, store) {
+	const releases = await fetchReleases('?per_page=100', store);
 	const selected = selectRelease(releases, app.getVersion(), prereleases);
 	// A long run of prereleases can push the last stable release off page one.
 	if (!prereleases && !selected && releases.length === 100 && !selectRelease(releases, '0.0.0', false)) {
-		const latest = await fetchReleases('/latest');
+		const latest = await fetchReleases('/latest', store);
 		return selectRelease([latest], app.getVersion(), false);
 	}
 	return selected;
+}
+
+// Budget per volume. Differential updates still write a complete installer.
+// NSIS can extract into TEMP and install onto a different drive.
+async function checkSpace(size, downloading) {
+	const volumes = new Map();
+	function reserve(dir, bytes) {
+		const root = path.parse(dir).root.toLowerCase();
+		volumes.set(root, (volumes.get(root) || 0) + bytes);
+	}
+	if (downloading) reserve(process.env.LOCALAPPDATA || app.getPath('userData'), size);
+	reserve(os.tmpdir(), size);
+	reserve(path.dirname(app.getPath('exe')), 3 * size);
+	for (const [root, bytes] of volumes) {
+		const { bavail, bsize } = await fs.promises.statfs(root);
+		if (bavail * bsize < bytes + 128 * 1024 * 1024) {
+			throw Object.assign(Error('Not enough space for desktop update'), {
+				code: 'ENOSPC', volume: root, required: Math.ceil(bytes / 1048576) + 128,
+			});
+		}
+	}
 }
 
 // NSIS copies the running installer to the root of the updater cache. Keep
@@ -198,6 +231,10 @@ class DesktopUpdater {
 		this.state = { phase: 'idle' };
 		this.generation = 0;
 		this.task = cleanPendingUpdates();
+		const attempted = this.store.get(STATUS + 'attempt');
+		if (attempted && (!semver.valid(attempted.version) || semver.gte(app.getVersion(), attempted.version))) {
+			this.store.delete(STATUS + 'attempt');
+		}
 	}
 
 	setPhase(phase, percent) {
@@ -209,8 +246,40 @@ class DesktopUpdater {
 	}
 
 	start() {
-		if (this.state.phase === 'idle') this.check();
+		if (this.state.phase === 'idle') {
+			const cached = this.store.get(STATUS + 'current');
+			const age = Date.now() - cached?.time;
+			if (cached?.version === app.getVersion() && cached.prereleases === this.prereleases &&
+				age >= 0 && age < CURRENT_TTL && !this.store.get(STATUS + 'attempt')) {
+				this.setPhase('current');
+			} else this.check();
+		}
 		return this.state;
+	}
+
+	checkPolicy(release) {
+		const policy = readPolicy(release);
+		if (!policy) return 'paused';
+		const recent = this.store.get(STATUS + 'policies', []);
+		const previous = recent.find(item => item.version === release.version);
+		if (previous && previous.issued > policy.issued) throw Error('Outdated rollout policy');
+		if (!previous || previous.issued < policy.issued) {
+			const others = recent.filter(item => item.version !== release.version);
+			this.store.set(STATUS + 'policies', [
+				{ version: release.version, issued: policy.issued }, ...others.slice(0, 15),
+			]);
+		}
+		if (policy.expired || !policy.percent) return 'paused';
+		if (policy.percent < 100) {
+			let cohort = this.store.get(STATUS + 'cohort');
+			if (!Number.isInteger(cohort) || cohort < 0 || cohort > 99) {
+				cohort = crypto.randomInt(100);
+				this.store.set(STATUS + 'cohort', cohort);
+			}
+			if (cohort >= policy.percent) return 'staged';
+		}
+		release.sha512 = policy.sha512;
+		return 'available';
 	}
 
 	configure(key, enabled) {
@@ -220,23 +289,34 @@ class DesktopUpdater {
 		this.check();
 	}
 
-	check() {
+	check(retryInstall = false) {
 		if (this.closing) return;
 		const generation = ++this.generation;
 		this.cancellation?.cancel();
 		this.pending = null;
 		this.release = null;
+		this.problem = null;
+		if (this.store.has(STATUS + 'current')) this.store.delete(STATUS + 'current');
 		this.setPhase('checking');
 		// A channel change can interrupt a download. Let it release the cache
 		// before a new download starts, and discard all stale results.
 		this.task = Promise.resolve(this.task).then(async () => {
 			if (generation !== this.generation) return;
-			const release = await findRelease(this.prereleases);
+			const release = await findRelease(this.prereleases, this.store);
 			if (generation !== this.generation) return;
 			this.release = release;
-			if (!release) return this.setPhase('current');
+			if (!release) {
+				this.store.set(STATUS + 'current', {
+					version: app.getVersion(), prereleases: this.prereleases, time: Date.now(),
+				});
+				return this.setPhase('current');
+			}
 			if (!release.supported) return this.setPhase('manual');
-			if (this.automatic && !this.busy()) return this.startDownload(generation);
+			const decision = this.checkPolicy(release);
+			if (decision !== 'available') return this.setPhase(decision);
+			const attempt = this.store.get(STATUS + 'attempt');
+			if (!retryInstall && attempt?.version === release.version) return this.setPhase('recovery');
+			if ((retryInstall || this.automatic) && !this.busy()) return this.startDownload(generation);
 			this.setPhase('available');
 		}).catch(error => this.failed(generation, error));
 		return this.task;
@@ -244,6 +324,7 @@ class DesktopUpdater {
 
 	failed(generation, error) {
 		if (generation !== this.generation) return;
+		this.problem = error;
 		console.warn('[Desktop updates]', error.code || error.message?.split('\n')[0]);
 		this.setPhase('error');
 	}
@@ -256,6 +337,8 @@ class DesktopUpdater {
 		this.setPhase('downloading');
 		const release = this.release;
 		const base = RELEASES + '/download/' + release.tag + '/';
+		await checkSpace(release.size, true);
+		if (generation !== this.generation) return;
 		await verifyRelease(base, release);
 		if (generation !== this.generation) return;
 		const { NsisUpdater } = require('electron-updater');
@@ -293,7 +376,7 @@ class DesktopUpdater {
 		const info = result?.updateInfo;
 		const file = info?.files?.[0];
 		if (!result?.isUpdateAvailable || info?.version !== release.version || info.files?.length !== 1 ||
-			file?.url !== release.name || file.size !== release.size || info.packages || !file.sha512) {
+			file?.url !== release.name || file.size !== release.size || info.packages || file.sha512 !== release.sha512) {
 			throw Error('Update metadata did not match the selected Windows installer');
 		}
 		this.cancellation = result.cancellationToken;
@@ -329,11 +412,7 @@ class DesktopUpdater {
 			let message;
 			if (phase === 'ready') {
 				message = label + ' is ready to install.';
-				if (!this.busy()) actions.set('Restart and update', () => {
-					if (this.busy()) return;
-					this.pending.install = this.pending.restart = true;
-					this.quit();
-				});
+				if (!this.busy()) actions.set('Restart and update', () => this.restart(generation));
 				actions.set('Install when I quit', () => {
 					this.pending.install = true;
 					this.pending.deferred = false;
@@ -347,13 +426,27 @@ class DesktopUpdater {
 			} else if (phase === 'available') {
 				message = label + ' is available.';
 				actions.set('Download update', () => this.startDownload(generation));
+			} else if (phase === 'recovery') {
+				message = 'The last update to ' + label + ' did not finish. Your installed version is still running.';
+				if (!this.busy()) actions.set('Retry update', () => this.check(true));
 			} else if (phase === 'manual') message = label + ' is available as a manual download.';
-			else if (phase === 'error') message = 'Could not check or verify the update. You can retry or download manually.';
-			else if (phase === 'current') message = 'Your desktop app is up to date.';
+			else if (phase === 'paused') message = 'Automatic installation of ' + label + ' is paused.';
+			else if (phase === 'staged') message = label + ' is rolling out gradually. Check again later.';
+			else if (phase === 'error') {
+				const retry = this.store.get(STATUS + 'retryAfter', 0);
+				if (retry > Date.now()) message = 'GitHub is limiting update checks. Try again after ' +
+					new Date(retry).toLocaleTimeString() + '.';
+				else if (this.problem?.code === 'ENOSPC') message = this.problem.volume ?
+					'Allow ' + this.problem.required + ' MB free on ' + this.problem.volume + ' and retry.' :
+					'Free up disk space and retry.';
+				else message = 'Could not check or verify the update. You can retry or download manually.';
+			} else if (phase === 'current') message = 'Your desktop app is up to date.';
 			else if (phase === 'checking') message = 'Checking for updates…';
 			else if (phase === 'verifying') message = 'Verifying ' + label + '…';
 			else message = 'Downloading ' + label + (percent == null ? '…' : ' (' + percent + '%)');
-			if (phase === 'error') actions.set('Retry', () => this.check());
+			if (phase === 'error' && !(this.store.get(STATUS + 'retryAfter') > Date.now())) {
+				actions.set('Retry', () => this.check());
+			}
 			if (phase !== 'ready') {
 				const url = this.release ? RELEASES + '/tag/' + this.release.tag : RELEASES;
 				actions.set('View releases', () => shell.openExternal(url));
@@ -369,6 +462,36 @@ class DesktopUpdater {
 			if (generation === this.generation && !this.closing) await actions.get(buttons[response])?.();
 		} finally {
 			this.showing = false;
+		}
+	}
+
+	// The GitHub release can be paused, withdrawn or moved to a different
+	// channel while a verified installer is waiting for the user to quit.
+	async confirmRollout(release) {
+		const live = await fetchReleases('/tags/' + release.tag, this.store, 4000);
+		const current = selectRelease([live], app.getVersion(), this.prereleases);
+		if (!current?.supported || current.tag !== release.tag || current.digest !== release.digest ||
+			current.size !== release.size || this.checkPolicy(current) !== 'available' ||
+			current.sha512 !== release.sha512) throw Error('This update is no longer approved for installation');
+	}
+
+	async restart(generation) {
+		if (this.busy()) return;
+		const pending = this.pending;
+		pending.install = false;
+		this.setPhase('verifying');
+		try {
+			await checkSpace(pending.release.size, false);
+			await this.confirmRollout(pending.release);
+			if (generation !== this.generation) return;
+			if (this.busy()) return this.setPhase('ready');
+			pending.confirmed = Date.now();
+			pending.install = pending.restart = true;
+			this.quit();
+		} catch (error) {
+			if (generation !== this.generation) return;
+			this.pending = null;
+			this.failed(generation, error);
 		}
 	}
 
@@ -394,8 +517,12 @@ class DesktopUpdater {
 		if (!pending?.install || this.busy() || this.sessionEnding) return null;
 		return async () => {
 			try {
+				const { release } = pending;
+				await checkSpace(release.size, false);
+				if (!pending.confirmed || Date.now() - pending.confirmed > 5000) await this.confirmRollout(release);
 				await verifyDigest(pending.installer, pending.release);
-				if (this.sessionEnding) return;
+				if (this.sessionEnding || this.busy()) return;
+				this.store.set(STATUS + 'attempt', { version: release.version });
 				pending.updater.quitAndInstall(true, pending.restart);
 			} catch (error) {
 				console.warn('[Desktop updates] Skipping installation', error.message);

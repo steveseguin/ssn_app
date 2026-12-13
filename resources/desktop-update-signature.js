@@ -18,8 +18,54 @@ function signedMessage(version, digest) {
 	return Buffer.from('Social Stream Ninja Windows x64 installer\n' + version + '\n' + digest + '\n');
 }
 
-function verifySignature(version, digest, signature, key = publisherKey) {
-	return crypto.verify('sha256', signedMessage(version, digest), key, signature);
+// Add the next offline public key here before changing signers. The feed
+// cannot add trusted keys. Retire the old pin in a later signed build.
+const publisherKeys = [publisherKey];
+
+function verifyMessage(message, signature, keys = publisherKeys) {
+	return signature.length === 256 && [keys].flat().some(key => crypto.verify('sha256', message, key, signature));
 }
 
-module.exports = { signedMessage, verifySignature };
+function verifySignature(version, digest, signature, key) {
+	return verifyMessage(signedMessage(version, digest), signature, key);
+}
+
+const POLICY_LIFETIME = 180 * 86400000;
+const PREFIX = '<!-- ssapp-windows-v1 ';
+
+function policyMessage(fields) {
+	return Buffer.from('Social Stream Ninja Windows x64 rollout v1\n' + fields.join(' ') + '\n');
+}
+
+function policyFields({ version, digest, sha512, channel, percent, issued = Date.now() }) {
+	return [version, digest, sha512, channel, percent, issued, issued + POLICY_LIFETIME];
+}
+
+function formatPolicy(fields, signature) {
+	return PREFIX + fields.join(' ') + ' ' + signature.toString('base64') + ' -->';
+}
+
+// Release assets may be immutable. A separate signed line in the editable
+// release notes can promote, pause or extend a rollout without rebuilding.
+function readPolicy(release, key, now = Date.now()) {
+	const body = release.body;
+	if (typeof body !== 'string' || !body.includes(PREFIX)) return null;
+	const parts = body.split(PREFIX);
+	if (parts.length !== 2) throw Error('Ambiguous update policy');
+	const end = parts[1].indexOf(' -->');
+	if (end < 0 || end > 1024) throw Error('Invalid update policy length');
+	const fields = parts[1].slice(0, end).split(' ');
+	const signature = Buffer.from(fields.pop(), 'base64');
+	const [version, digest, sha512, channel, percent, issued, expires] = fields;
+	if (fields.length !== 7 || version !== release.version || digest !== release.digest ||
+		!/^([A-Za-z0-9+/]{86})==$/.test(sha512) ||
+		channel !== (release.prerelease ? 'prerelease' : 'stable') ||
+		!/^(?:100|[1-9]?\d)$/.test(percent) || !/^\d{13}$/.test(issued) || !/^\d{13}$/.test(expires) ||
+		Number(expires) !== Number(issued) + POLICY_LIFETIME || Number(issued) > now + 300000 ||
+		!verifyMessage(policyMessage(fields), signature, key)) {
+		throw Error('Invalid signed update policy');
+	}
+	return { sha512, percent: Number(percent), issued: Number(issued), expired: Number(expires) <= now };
+}
+
+module.exports = { signedMessage, verifySignature, policyFields, policyMessage, formatPolicy, readPolicy };

@@ -7,6 +7,10 @@ on:
         description: Optional branch, tag, or SHA to build
         required: false
         type: string
+      social_stream_sha:
+        description: Exact Social Stream beta commit for a numbered release draft
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -18,12 +22,6 @@ concurrency:
 jobs:
   build-macos:
     runs-on: macos-15
-    env:
-      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
     steps:
       - name: Checkout code
         id: checkout_with_submodules
@@ -42,9 +40,36 @@ jobs:
           ref: ${{ github.event.inputs.ref || github.ref }}
           fetch-depth: 0
 
-      - name: Validate Apple signing secrets
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Prepare macOS build
+        env:
+          SSN_SOCIALSTREAM_BRANCH: ${{ inputs.social_stream_sha && 'beta' || 'main' }}
+          SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
+          SSN_SOCIALSTREAM_REVISION: ${{ inputs.social_stream_sha }}
+        run: npm run prebuild:darwin
+
+      - name: Build, sign and notarize Intel and Apple Silicon packages
         shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
+          set -eo pipefail
           missing=()
           [ -n "$CSC_LINK" ] || missing+=("MAC_CSC_LINK")
           [ -n "$CSC_KEY_PASSWORD" ] || missing+=("MAC_CSC_KEY_PASSWORD")
@@ -56,31 +81,13 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26.x'
-          cache: false
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Prepare macOS build
-        run: npm run prebuild:darwin
-
-      - name: Build, sign, and notarize Intel macOS package
-        run: npx electron-builder --mac --x64 --publish never --config.mac.forceCodeSigning=true
-
-      - name: Build, sign, and notarize Apple Silicon macOS package
-        run: npx electron-builder --mac --arm64 --publish never --config.mac.forceCodeSigning=true
+          ./node_modules/.bin/electron-builder --mac --x64 --publish never --config.mac.forceCodeSigning=true
+          ./node_modules/.bin/electron-builder --mac --arm64 --publish never --config.mac.forceCodeSigning=true
 
       - name: Verify signatures and stapled tickets
         shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           shopt -s nullglob

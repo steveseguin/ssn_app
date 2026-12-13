@@ -133,7 +133,7 @@ jobs:
         include:
           - id: windows
             os: windows-latest
-            build_command: npm.cmd run build:win32 -- --publish=never
+            build_command: npm.cmd run prebuild:win32
             artifact_name: release-windows
             artifact_path: |
               dist/*.exe
@@ -141,15 +141,12 @@ jobs:
               dist/latest.yml
               dist/*.exe.blockmap
               dist/*.exe.sig
+              dist/windows-rollout.txt
           - id: linux
             os: ubuntu-latest
             build_command: npm run build:linux -- --publish never
             artifact_name: release-linux
             artifact_path: dist/*.AppImage
-    env:
-      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-      WIN_CSC_PFX_BASE64: ${{ secrets.WIN_CSC_PFX_BASE64 }}
-      VT_API_KEY: ${{ secrets.VT_API_KEY }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -177,28 +174,53 @@ jobs:
           go-version: '1.26.x'
           cache: false
 
-      - name: Restore Windows signing certificate
-        if: matrix.id == 'windows' && env.WIN_CSC_PFX_BASE64 != ''
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path certs | Out-Null
-          [System.IO.File]::WriteAllBytes(
-            "certs/socialstream.pfx",
-            [System.Convert]::FromBase64String($env:WIN_CSC_PFX_BASE64)
-          )
-
       - name: Install dependencies
         env:
           # The Linux AppImage excludes the optional CUDA provider during packaging.
           ONNXRUNTIME_NODE_INSTALL_CUDA: ${{ matrix.id == 'linux' && 'skip' || '' }}
         run: npm install
 
-      - name: Build desktop app
+      - name: Prepare Windows resources or build Linux
         env:
           SSN_SOCIALSTREAM_BRANCH: ${{ needs.prepare.outputs.channel == 'artifact' && 'beta' || 'main' }}
           SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
           SSN_SOCIALSTREAM_REVISION: ${{ needs.prepare.outputs.channel == 'artifact' && inputs.social_stream_sha || '' }}
         run: ${{ matrix.build_command }}
+
+      - name: Package and sign Windows
+        if: matrix.id == 'windows'
+        shell: pwsh
+        env:
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_PFX_BASE64: ${{ secrets.WIN_CSC_PFX_BASE64 }}
+          RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = Join-Path $env:RUNNER_TEMP "ssapp-$([guid]::NewGuid()).pfx"
+          $builderArgs = @('--win', '--publish=never')
+          try {
+            if ($env:WIN_CSC_PFX_BASE64) {
+              [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WIN_CSC_PFX_BASE64))
+              Remove-Item Env:WIN_CSC_PFX_BASE64
+              $builderArgs += "--config.win.signtoolOptions.certificateFile=$cert"
+              $env:SSAPP_SIGNING_CERT = $cert
+            } elseif ($env:RELEASE_CHANNEL -ne 'dev') {
+              throw 'A numbered release needs the Windows signing certificate'
+            }
+            & .\node_modules\.bin\electron-builder.cmd @builderArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+            if ($env:SSAPP_SIGNING_CERT -and $env:RELEASE_CHANNEL -eq 'dev' -and
+                !(Test-Path -LiteralPath 'dist/socialstreamninja-setup-0.0.0.exe.sig' -PathType Leaf)) {
+              throw 'Missing signed developer installer signature'
+            }
+            if ($env:RELEASE_CHANNEL -ne 'dev') {
+              $policy = node scripts/windows-update-release.js sign dist prerelease 100
+              if ($LASTEXITCODE -ne 0) { throw 'Windows rollout signing failed' }
+              $policy | Set-Content -LiteralPath dist/windows-rollout.txt -Encoding utf8NoBOM
+            }
+          } finally {
+            if (Test-Path -LiteralPath $cert) { Remove-Item -LiteralPath $cert }
+          }
 
       - name: Install Linux test display tools
         if: matrix.id == 'linux'
@@ -225,7 +247,6 @@ jobs:
           }
           $setup = 'dist/socialstreamninja-setup-${{ needs.prepare.outputs.version }}.exe'
           $assets = @($setup, 'dist/latest.yml', "$setup.blockmap")
-          if ($env:WIN_CSC_PFX_BASE64) { $assets += "$setup.sig" }
           foreach ($asset in $assets) {
             if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing Windows update asset $asset" }
           }
@@ -251,6 +272,8 @@ jobs:
 
       - name: Submit Windows executables to VirusTotal
         if: matrix.id == 'windows'
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: node scripts/submit-virustotal.js --dir dist
 
       - name: Upload build artifacts

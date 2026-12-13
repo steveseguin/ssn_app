@@ -14,8 +14,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const { _electron } = require('playwright-core');
 const { build, Platform, Arch } = require('electron-builder');
-const { signUpdate } = require('../../customSign');
-const { verifySignature } = require('../../resources/desktop-update-signature');
+const { signUpdate, signPolicy } = require('../../customSign');
+const { verifySignature, readPolicy } = require('../../resources/desktop-update-signature');
 
 const root = path.resolve(__dirname, '../..');
 const { build: options } = require('../../package.json');
@@ -52,6 +52,9 @@ async function buildFixture(dir, version, key) {
 	fs.writeFileSync(path.join(projectDir, 'bootstrap.js'), '// Replaced by the isolated launcher');
 	fs.writeFileSync(path.join(projectDir, 'test.nsi'), [
 		'Name "SSApp update test"', 'RequestExecutionLevel user', 'SilentInstall silent', 'Section',
+		'IfFileExists "' + path.join(dir, 'fail-once') + '" 0 proceed',
+		'Delete "' + path.join(dir, 'fail-once') + '"',
+		'SetErrorLevel 1', 'Quit', 'proceed:',
 		'SetOutPath "' + target + '"',
 		'File "' + path.join(projectDir, 'package.json') + '"',
 		'File "' + path.join(projectDir, 'payload.bin') + '"',
@@ -80,9 +83,37 @@ async function buildFixture(dir, version, key) {
 	const files = ['latest.yml', setup(version), setup(version) + '.blockmap', setup(version) + '.sig'];
 	const assets = files.map(name => {
 		const bytes = fs.readFileSync(path.join(output, name));
-		return { name, size: bytes.length, state: 'uploaded', digest: 'sha256:' + hash(bytes) };
+		return { name, size: bytes.length, state: 'uploaded', digest: 'sha256:' + hash(bytes),
+			browser_download_url: 'https://github.com/steveseguin/social_stream/releases/download/v' + version + '/' + name };
 	});
-	return { tag_name: 'v' + version, prerelease: version === preview, draft: false, assets };
+	return { tag_name: 'v' + version, prerelease: version === preview, draft: false, immutable: true, assets };
+}
+
+async function makePolicies(dir, releases, key) {
+	const now = Date.now();
+	const variants = {};
+	for (const release of releases) {
+		const version = release.tag_name.slice(1);
+		const installer = fs.readFileSync(path.join(dir, release.tag_name, setup(version)));
+		const details = { version, digest: 'sha256:' + hash(installer),
+			sha512: crypto.createHash('sha512').update(installer).digest('base64'),
+			channel: release.prerelease ? 'prerelease' : 'stable' };
+		const sign = (percent, issued) => signPolicy({ ...details, percent, issued }, key.file, key.password);
+		release.body = await sign(100, now);
+		if (version === stable) {
+			variants.expired = await sign(100, now - 181 * 86400000);
+			variants.small = await sign(5, now - 2000);
+			variants.larger = await sign(25, now - 1000);
+			variants.pause = await sign(0, now + 1000);
+			variants.resume = await sign(100, now + 2000);
+			const check = { ...release, ...details };
+			assert.throws(() => readPolicy(check));
+			assert.equal(readPolicy(check, [crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey,
+				key.publicKey]).percent, 100);
+			assert.throws(() => readPolicy({ ...check, prerelease: true }, key.publicKey));
+		}
+	}
+	return variants;
 }
 
 async function exercise(dir) {
@@ -92,6 +123,7 @@ async function exercise(dir) {
 	process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
 	const key = makeTestKey(dir);
 	const releases = [await buildFixture(dir, stable, key), await buildFixture(dir, preview, key)];
+	const policies = await makePolicies(dir, releases, key);
 	fs.unlinkSync(key.file);
 	if (fuzz) fuzz.checkAssets(dir, stable, preview, key.publicKey);
 	const requests = [];
@@ -105,6 +137,7 @@ async function exercise(dir) {
 		if (intercept?.(request, res)) return;
 		if (offline) return res.writeHead(503).end();
 		if (url === '/api') return res.end(JSON.stringify(releases));
+		if (url.startsWith('/tags/')) return res.end(JSON.stringify(releases.find(r => r.tag_name === url.slice(6))));
 		const [, tag, name] = url.split('/');
 		const release = releases.find(r => r.tag_name === tag);
 		if (!release?.assets.some(a => a.name === name)) return res.writeHead(404).end();
@@ -179,20 +212,41 @@ async function exercise(dir) {
 		app = null;
 	};
 	const marker = version => path.join(dir, version + '.installed');
+	const config = path.join(dir, 'profile', 'config.json');
+	fs.mkdirSync(path.dirname(config), { recursive: true });
+	fs.writeFileSync(config, JSON.stringify({ desktopUpdateState: { cohort: 16 } }));
 	const cache = path.join(dir, 'cache', 'ssapp-updater-qa-updater');
 	const context = { dir, releases, cache, requests, menu, state, until, phase, setHandler: fn => { intercept = fn; } };
 	try {
+		if (fuzz) {
+			await fuzz.checkPublished(dir, releases[0], key.publicKey, server.address().port);
+			requests.length = 0;
+		}
 		const signature = releases[0].assets.pop();
 		await launch();
 		await phase('manual');
 		assert.equal((await state()).version, stable);
 		releases[0].assets.push(signature);
 		await click('Close');
+		const original = releases[0].body;
+		for (const [body, expected] of [
+			['', 'paused'], [policies.expired, 'paused'], [policies.small, 'staged'],
+			[policies.larger, 'available'], [policies.small, 'error'],
+			[original.replace(' stable 100 ', ' stable 50 '), 'error'],
+		]) {
+			releases[0].body = body;
+			const before = requests.length;
+			await menu('Check for updates');
+			await until(async () => requests.length > before && (await state()).phase === expected);
+			assert(!(await state()).onQuit);
+		}
+		console.log('Signed 5% and 25% rollouts, stale policy, expiry and altered rollout checks passed.');
+		releases[0].body = original;
 		await menu('Check for updates');
 		await phase('available');
 		assert.equal((await state()).version, stable);
 		assert.equal(await menu('Automatically'), false);
-		assert.deepEqual(requests.map(r => r.url), ['/api', '/api']);
+		assert(requests.length >= 2 && requests.every(r => r.url === '/api'));
 		if (fuzz) await fuzz.checkFeed(context);
 		await click('Download update');
 		await phase('error');
@@ -202,6 +256,15 @@ async function exercise(dir) {
 		console.log('Unrecognized publisher rejected before transfer. No automatic downloads by default.');
 
 		await app.evaluate(() => { global.updateFixture.trustFixture = true; });
+		await app.evaluate(() => { global.updateFixture.lowDisk = true; });
+		await click('Retry');
+		await phase('available');
+		await click('Download update');
+		await phase('error');
+		assert(!requests.some(r => r.url.endsWith('.exe')));
+		await click('Close');
+		assert.match(await app.evaluate(() => global.updateFixture.dialogs.at(-1).message), /MB free/);
+		await app.evaluate(() => { global.updateFixture.lowDisk = false; });
 		corrupt = true;
 		await menu('Automatically', true);
 		await phase('error');
@@ -234,11 +297,61 @@ async function exercise(dir) {
 		await menu('Include', false);
 		await phase('ready');
 		assert.equal((await state()).version, stable);
+		releases[0].body = policies.pause;
+		await quit();
+		await delay(900);
+		assert(!fs.existsSync(marker(stable)));
+		assert(requests.some(r => r.url === '/tags/v' + stable));
+		await launch(['--qa-pinned-updates']);
+		await phase('paused');
+		releases[0].body = policies.resume;
+		await menu('Check for updates');
+		await phase('ready');
+		await app.evaluate(() => { global.updateFixture.lowDisk = true; });
+		await quit();
+		await delay(900);
+		assert(!fs.existsSync(marker(stable)));
+		await launch(['--qa-pinned-updates']);
+		await phase('ready');
+		offline = true;
+		await click('Restart and update');
+		await phase('error');
+		assert(!(await state()).onQuit);
+		assert.equal(await app.evaluate(({ app }) => app.getVersion()), '0.4.60');
+		offline = false;
+		await click('Retry');
+		await phase('ready');
+		offline = true;
+		await quit();
+		await delay(900);
+		assert(!fs.existsSync(marker(stable)));
+		offline = false;
+		console.log('Withdrawal, low disk and offline recheck blocked queued installations.');
+
+		// The NSIS fixture exits with an error on this attempt only.
+		await launch(['--qa-pinned-updates']);
+		await phase('ready');
+		const failure = path.join(dir, 'fail-once');
+		fs.writeFileSync(failure, '');
+		await quit();
+		await until(() => !fs.existsSync(failure));
+		assert(!fs.existsSync(marker(stable)));
+		assert.equal(JSON.parse(fs.readFileSync(config)).desktopUpdateState.attempt.version, stable);
+		await launch(['--qa-pinned-updates']);
+		await phase('recovery');
+		assert(!(await state()).onQuit);
+		await quit();
+		await delay(900);
+		assert(!fs.existsSync(marker(stable)), 'A failed installer was retried without approval');
+		await launch(['--qa-pinned-updates']);
+		await phase('recovery');
+		await click('Retry update');
+		await phase('ready');
 		await page.evaluate(() => localStorage.setItem('update-test', 'retained'));
 		await quit();
 		await until(() => fs.existsSync(marker(stable)));
 		assert.match(fs.readFileSync(marker(stable), 'utf8'), /--updated \/S/);
-		console.log('Offline startup and automatic installation on quit passed.');
+		console.log('Offline startup, failed NSIS installation, manual retry and install on quit passed.');
 
 		// Simulate the previous installer retained by a differential NSIS build.
 		fs.copyFileSync(path.join(dir, 'v' + stable, setup(stable)), path.join(cache, 'installer.exe'));
@@ -251,6 +364,7 @@ async function exercise(dir) {
 		fs.utimesSync(abandoned, 1, 1);
 		await launch(['--qa-pinned-updates', '--closetotray']);
 		await phase('current');
+		assert(!JSON.parse(fs.readFileSync(config)).desktopUpdateState.attempt);
 		assert(!fs.existsSync(path.join(pending, setup(stable))), 'Installed copy left in pending cache');
 		assert(!fs.existsSync(abandoned));
 		assert(fs.existsSync(recent) && fs.existsSync(unrelated));
@@ -341,8 +455,14 @@ async function exercise(dir) {
 		await launch();
 		await phase('current');
 		assert.equal(await app.evaluate(({ app }) => app.getVersion()), preview);
+		await quit();
+		const previousRequests = requests.length;
+		await launch();
+		await phase('current');
+		assert.equal(requests.length, previousRequests, 'Recent current result was not reused');
 		await menu('Include', false);
 		await phase('current');
+		assert(requests.length > previousRequests, 'Channel selection did not refresh the feed');
 		await quit();
 		console.log('Tampered cache rejected, restart requested, prerelease installed and downgrade skipped.');
 	} finally {

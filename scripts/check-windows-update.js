@@ -56,7 +56,7 @@ function checkWindowsUpdate(dir, version, key) {
 	assert.equal(info.sha512, file.sha512, 'Conflicting checksums in latest.yml');
 	const digest = 'sha256:' + sha256.digest('hex');
 	assert(verifySignature(version, digest, signature, key), 'Installer signature does not match the trusted key');
-	return { name, digest, blocks: sizes.length };
+	return { name, digest, sha512: file.sha512, blocks: sizes.length };
 }
 
 if (require.main === module) {

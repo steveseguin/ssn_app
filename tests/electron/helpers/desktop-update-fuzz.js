@@ -5,7 +5,9 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { checkWindowsUpdate } = require('../../../scripts/check-windows-update');
+const { verifyRelease } = require('../../../scripts/windows-update-release');
 
 const seed = Number(process.env.SSAPP_UPDATE_SEED || 20261213) >>> 0;
 let random = seed;
@@ -35,6 +37,24 @@ function checkAssets(dir, stable, preview, key) {
 	console.log('Matched Windows build accepted, mismatched files and untrusted key rejected.');
 }
 
+async function checkPublished(dir, release, key, port) {
+	const folder = path.join(dir, release.tag_name);
+	const version = release.tag_name.slice(1);
+	const build = { ...checkWindowsUpdate(folder, version, key), version, channel: 'stable', percent: 100 };
+	const download = url => fetch('http://127.0.0.1:' + port + '/' + url.split('/download/')[1]);
+	const check = (data, options) => verifyRelease(folder, build, data, { key, download, ...options });
+	await check({ ...release, draft: true, immutable: false }, { draft: true });
+	await check(release);
+	await assert.rejects(check({ ...release, immutable: false }), /not locked/);
+	await assert.rejects(check({ ...release, prerelease: true }), /Wrong release channel/);
+	await assert.rejects(check({ ...release, assets: release.assets.slice(1) }), /Expected one upload/);
+	const mismatched = structuredClone(release);
+	mismatched.assets[1].digest = mismatched.assets[0].digest;
+	await assert.rejects(check(mismatched), /Wrong GitHub digest/);
+	await assert.rejects(check(release, { download: async () => new Response('incomplete') }));
+	console.log('Draft hashes, immutable public downloads and mismatched release checks passed.');
+}
+
 async function checkFeed({ releases, requests, menu, state, until, setHandler }) {
 	console.log('Desktop update fuzz seed', seed);
 	const [stable, preview] = releases;
@@ -47,10 +67,11 @@ async function checkFeed({ releases, requests, menu, state, until, setHandler })
 		// Only scramble their display order after the outcome is known.
 		for (const source of releases) {
 			const release = structuredClone(source);
-			const kind = pick(['ok', 'ok', 'draft', 'missing', 'unsigned', 'uploading', 'no digest', 'no map', 'no yml']);
+			const kind = pick(['ok', 'ok', 'draft', 'missing', 'unsigned', 'uploading', 'mutable', 'no digest', 'no map', 'no yml']);
 			const installer = release.assets.find(a => a.name.endsWith('.exe'));
 			if (kind === 'missing') continue;
 			if (kind === 'draft') release.draft = true;
+			if (kind === 'mutable') release.immutable = false;
 			if (kind === 'uploading') installer.state = 'new';
 			if (kind === 'no digest') installer.digest = null;
 			if (kind === 'unsigned') release.assets = release.assets.filter(a => !a.name.endsWith('.sig'));
@@ -63,7 +84,7 @@ async function checkFeed({ releases, requests, menu, state, until, setHandler })
 		}
 		page.push({ ...stable, tag_name: 'dev-build' }, { ...stable, tag_name: 'v0.4.60' });
 		if (pick([true, false])) page.reverse();
-		const status = pick([200, 200, 200, 200, 403, 503, 429, 200]);
+		const status = i === 6 ? 403 : i === 7 ? 429 : pick([200, 200, 200, 200, 502, 503, 504, 200]);
 		const longHistory = i === 127;
 		if (longHistory) {
 			expected = 'available';
@@ -80,7 +101,7 @@ async function checkFeed({ releases, requests, menu, state, until, setHandler })
 					...preview, tag_name: 'v1.0.' + n, assets: [],
 				}))));
 			}
-			return res.writeHead(status).end(JSON.stringify(page));
+			return res.writeHead(status, { 'Retry-After': '1' }).end(JSON.stringify(page));
 		});
 		const before = requests.length;
 		await menu('Include', include);
@@ -89,6 +110,13 @@ async function checkFeed({ releases, requests, menu, state, until, setHandler })
 		assert.deepEqual([s.phase, s.version, s.onQuit], [expected, version, false], 'feed case ' + i);
 		assert(requests.slice(before).every(r => r.url === '/api' || r.url === '/latest'));
 		statuses[s.phase] = (statuses[s.phase] || 0) + 1;
+		if (status === 403 || status === 429) {
+			const count = requests.length;
+			await menu('Check for updates');
+			await until(async () => (await state()).phase === 'error');
+			assert.equal(requests.length, count, 'Retry-After was ignored');
+			await delay(1050);
+		}
 	}
 	setHandler(null);
 	console.log('128 release checks passed', statuses);
@@ -197,4 +225,4 @@ async function checkTransfers({ releases, cache, dir, requests, menu, phase, sta
 	console.log('17 installer transfer trials passed', { full, differential, rejected });
 }
 
-module.exports = { checkAssets, checkFeed, checkTransfers };
+module.exports = { checkAssets, checkPublished, checkFeed, checkTransfers };

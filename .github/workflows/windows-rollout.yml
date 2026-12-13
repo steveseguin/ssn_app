@@ -1,0 +1,78 @@
+name: Verify or sign a Windows rollout
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        description: Published desktop version, without v
+        required: true
+      channel:
+        type: choice
+        options: [prerelease, stable]
+        required: true
+      percent:
+        type: choice
+        options: ["0", "5", "25", "100"]
+        required: true
+      operation:
+        type: choice
+        options: [verify, sign]
+        description: Verify the live rollout or generate a replacement note for review
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  rollout:
+    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      PERCENT: ${{ inputs.percent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Get the published Windows build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numbered desktop release' }
+          $repo = 'steveseguin/social_stream'
+          $tag = "v$env:VERSION"
+          $locked = gh api "repos/$repo/releases/tags/$tag" --jq '.immutable'
+          if ($LASTEXITCODE -ne 0 -or $locked -ne 'true') { throw 'Expected an immutable release' }
+          $file = "socialstreamninja-setup-$env:VERSION.exe"
+          gh release download $tag -R $repo -D dist -p latest.yml -p $file -p "$file.sig" -p "$file.blockmap"
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          npm install --prefix "$env:RUNNER_TEMP/checks" --ignore-scripts --no-audit --no-fund '@noble/hashes@1.8.0' 'js-yaml@4.3.2'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install release check dependencies' }
+          "NODE_PATH=$env:RUNNER_TEMP/checks/node_modules" >> $env:GITHUB_ENV
+      - name: Check the live policy and downloads
+        if: inputs.operation == 'verify'
+        run: node scripts/windows-update-release.js verify dist $env:CHANNEL $env:PERCENT
+      - name: Sign a new policy for the verified installer
+        if: inputs.operation == 'sign'
+        shell: pwsh
+        env:
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_PFX_BASE64: ${{ secrets.WIN_CSC_PFX_BASE64 }}
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP "ssapp-$([guid]::NewGuid()).pfx"
+          try {
+            [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WIN_CSC_PFX_BASE64))
+            Remove-Item Env:WIN_CSC_PFX_BASE64
+            $env:SSAPP_SIGNING_CERT = $cert
+            node scripts/windows-update-release.js sign dist $env:CHANNEL $env:PERCENT
+            if ($LASTEXITCODE -ne 0) { throw 'Rollout signing failed' }
+          } finally {
+            if (Test-Path -LiteralPath $cert) { Remove-Item -LiteralPath $cert }
+          }

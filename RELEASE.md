@@ -7,6 +7,7 @@
 - This repository builds the desktop wrapper binary, but the Social Stream project home is `steveseguin/social_stream`.
 - App release tags and release artifacts belong in `steveseguin/social_stream`.
 - Create new GitHub releases as **pre-releases**. Steve will promote them to full releases when ready.
+- New releases in `steveseguin/social_stream` are immutable, including prereleases. Keep them in draft until every intended Windows, Linux and Mac download is attached and verified. After publication you can edit the notes and prerelease flag, but you cannot add or replace files.
 - If Steve says to "ship a release", confirm the target and scope before creating tags, releases, or uploading artifacts.
 
 ## Repository Roles
@@ -70,6 +71,8 @@ Both platform prebuilds clean `dist/`. Copy the Windows files elsewhere before s
 
 ```powershell
 $version = "0.4.12"
+$socialStreamSha = git -C ..\social_stream rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $socialStreamSha -notmatch '^[a-f0-9]{40}$') { throw "Check the tested beta commit" }
 $releaseRoot = Join-Path $env:TEMP ("ssapp-v{0}-release-{1}" -f $version, [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
 $windowsArtifacts = Join-Path $releaseRoot "windows"
 $linuxArtifacts = Join-Path $releaseRoot "linux"
@@ -84,7 +87,9 @@ For a numbered beta-backed pre-release, these environment variables are required
 cd C:\Users\steve\Code\ssapp
 $env:SSN_SOCIALSTREAM_BRANCH = "beta"
 $env:SSN_SOCIALSTREAM_OUTPUT_BRANCH = "main"
+$env:SSN_SOCIALSTREAM_REVISION = $socialStreamSha
 npm run build:win32
+if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
 npm run check:windows-update
 if ($LASTEXITCODE -ne 0) { throw "Windows update verification failed" }
 ```
@@ -126,7 +131,7 @@ Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_portable.zip" -De
 Build under WSL2 after saving the Windows files:
 
 ```powershell
-wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/c/Users/steve/Code/ssapp && export SSN_SOCIALSTREAM_BRANCH=beta && export SSN_SOCIALSTREAM_OUTPUT_BRANCH=main && npm run build:linux'
+wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/Users/steve/Code/ssapp && export SSN_SOCIALSTREAM_BRANCH=beta SSN_SOCIALSTREAM_OUTPUT_BRANCH=main SSN_SOCIALSTREAM_REVISION=$socialStreamSha && npm run build:linux"
 ```
 
 The output must again say it cloned `social_stream.git#beta` and updated the bundled `main` source.
@@ -171,10 +176,11 @@ Get-ChildItem -LiteralPath $releaseRoot -Recurse -File | Get-FileHash -Algorithm
 - State plainly that the build has not completed broad real-world testing and may contain issues.
 - Summarize all important user-facing changes since the previous release.
 - Include the standard screenshot and a downloads table containing only files that will actually be uploaded.
+- Append the single signed Windows rollout comment at the end of the Markdown source. The Windows Actions artifact includes this line in `windows-rollout.txt`. Copy its contents into the notes and keep the text file out of the downloads. To generate it locally, run `npm run --silent sign:windows-rollout -- "$windowsArtifacts" prerelease 100`. The signing script checks the complete build first. Keep the line intact when editing notes.
 
 ### 9. Publish only to Social Stream
 
-Create the tag and pre-release in `steveseguin/social_stream`, targeting `beta`:
+Prepare a draft in `steveseguin/social_stream`. Set `$socialStreamSha` to the tested full beta commit used for the packages. Keep the draft unpublished until the agreed platforms are ready.
 
 ```powershell
 gh release create "v$version" `
@@ -187,27 +193,40 @@ gh release create "v$version" `
     "$windowsArtifacts/socialstreamninja_win_v${version}_portable.zip" `
     "$linuxArtifacts/socialstreamninja_linux_v${version}_x86_64.AppImage" `
     -R steveseguin/social_stream `
-    --target beta `
+    --target "$socialStreamSha" `
     --title "v$version PRE-RELEASE — Untested Build" `
     --notes-file RELEASE_NOTES.md `
-    --prerelease
+    --prerelease --draft
+if ($LASTEXITCODE -ne 0) { throw "Draft creation failed" }
 ```
 
 Never run this command against `steveseguin/ssn_app`.
+
+Attach any planned macOS files now, using the procedure below. Check the file list against the release scope, sizes and hashes of the staged packages. The draft check reads the private draft through the authorized GitHub CLI. It checks all four updater digests, expected channel and signed rollout. Publish only after confirming the draft includes all intended downloads.
+
+```powershell
+gh release view "v$version" -R steveseguin/social_stream --json isDraft,isPrerelease,assets,targetCommitish
+npm run check:published-update -- "$windowsArtifacts" prerelease 100 --draft
+if ($LASTEXITCODE -ne 0) { throw "Draft validation failed" }
+gh release edit "v$version" -R steveseguin/social_stream --draft=false --prerelease
+if ($LASTEXITCODE -ne 0) { throw "Publication failed" }
+```
 
 ### 10. Verify the public release
 
 ```powershell
 gh release view "v$version" -R steveseguin/social_stream --json name,tagName,isPrerelease,isDraft,targetCommitish,url,body,assets
+npm run check:published-update -- "$windowsArtifacts" prerelease 100
+if ($LASTEXITCODE -ne 0) { throw "Public Windows validation failed" }
 ```
 
 Confirm all of the following:
 
 - The title explicitly says `PRE-RELEASE` and `Untested Build` when requested.
 - `isPrerelease` is `true` and `isDraft` is `false`.
-- The target is `beta`.
+- The tag points to the tested beta commit.
 - Every expected file is in the `uploaded` state and its byte size matches the local file.
-- Verify GitHub's SHA-256 digest for the setup executable matches the local installer. Windows updates require a verified publisher signature. A release missing update metadata or the installer digest remains available for manual download.
+- The public check requires a locked release, verifies the signed rollout and streams all four Windows update downloads to compare SHA-256 and size against GitHub and the local build. If verification fails, remove the rollout line while investigating. Ship a new version to correct any published file.
 - The download links point to `steveseguin/social_stream/releases/download/...`.
 - Important source fixes exist at the release tag, not merely on a later branch commit.
 - Both local repositories are clean after the release.
@@ -266,10 +285,24 @@ The Windows signing hook uses the same PFX to sign the version and SHA-256 diges
 
 Use the same `latest.yml` filename for each numbered release. The app checks the GitHub prerelease flag, then requests metadata from the selected release tag. Promoting a release keeps its existing assets. The desktop prerelease preference is separate from the Beta toggle for web content.
 
+### Rollout and withdrawal
+
+The signed comment authorizes a particular version, SHA-256, SHA-512, channel, percentage and issue/expiry time. The installed app remembers newer instructions it has seen for that version. It requires an immutable release and rechecks the live tag before installing. A missing, expired or invalid approval stops automatic installation. The user can still download releases manually.
+
+1. Start at 100% of users who opted into prereleases. Test the first official update between two numbered, signed builds. Install the first manually in a clean Windows test profile, enable prereleases and automatic downloads, and confirm the next build installs on quit. Verify version, signature, launch, preserved settings, live streaming protection and uninstall.
+2. For promotion, generate a new comment with `npm run --silent sign:windows-rollout -- "$windowsArtifacts" stable 5`. In the GitHub release editor replace the previous comment and clear the prerelease flag in the same save. Confirm with `npm run check:published-update -- "$windowsArtifacts" stable 5`.
+3. After checking the first group, repeat signing and verification for 25 and then 100. Each profile keeps its assigned group. These increases require operator approval. Renew the signed comment before 180 days if this version is still offered. An expired comment does not stop the installed app from running.
+4. To pause immediately, remove the whole comment from the release notes. To record a signed pause, replace it with a fresh 0% approval. Sign a newer approval to resume. A pause leaves already installed copies running. Publish a higher version for anyone who already installed an affected build.
+
+If the signing certificate is only in Actions, run **Verify or sign a Windows rollout** in `ssn_app` on main. Enter the published version without the v, the target channel and the percentage. The sign operation prints a replacement comment for review. Paste it into the corresponding release and run verify with the same inputs. This workflow has read-only repository permissions.
+
+Recent up-to-date results may be reused for 15 minutes. Help → Desktop updates → Check for updates refreshes the feed, subject to GitHub's retry interval. A queued install needs a live approval. If the app starts on the old version after handing off to NSIS, it offers a retry and suppresses repeated unattended installs of that version. An app that cannot launch needs manual repair with a known good installer.
+
 ### Long-term compatibility
 
 - Keep the `socialstream.electron` app ID, package name, installer markers and `steveseguin/social_stream` release location stable. Use increasing `vMAJOR.MINOR.PATCH` tags and the GitHub prerelease flag. Preserve old block maps and publish each build once. To correct a broken build, publish a higher version. Already installed clients skip equal versions and downgrades.
-- Keep a protected backup of the Windows signing key and plan for certificate renewal. The current updater checks an RSA-2048 public key and a 256-byte signature. A certificate renewal with the same key preserves that check. Test any new key or signature format before switching. Clients that skip a transition release will still trust the old key and may need a manual upgrade.
+- Keep an encrypted offline backup of the Windows signing identity, with the password held separately. Test recovery on an isolated Windows machine by signing a test build and verifying it against the shipped public key. Keep private keys out of Git, release staging and build artifacts. The current format uses RSA-2048 and a 256-byte signature. Renewing with the same key preserves trust.
+- Before rotating, append the next trusted public key to `publisherKeys` in `resources/desktop-update-signature.js`. Ship this transition build signed with the old identity, then test updates signed with the new identity. Retire the old pin in a later release. Clients that skipped the transition can require manual installation. If trust in a signer is lost, pause the affected releases and distribute a verified replacement through an independent trusted channel.
 - Keep the full installer available. A differential download saves bandwidth but still reconstructs and verifies a complete installer. Missing or unusable block maps, missing prior installers and failed ranges can trigger a full download. A missing signature, manifest or GitHub digest leaves a manual download. A failed verification requires a retry or manual download.
 - Allow free space for the previous installer, the pending installer, and extraction. Startup removes copies of already installed versions and temporary installer fragments older than 48 hours. It keeps a newer deferred update and the cached installer used for differential updates. A normal uninstall clears known updater files and preserves the user profile.
 - Before promotion, upgrade from the previous signed version on a test machine. Check install-on-quit, restart, profile and voice preferences, and uninstall. Confirm the app starts and captures normally. Keep the previous installer and a settings backup available for manual recovery. Automatic rollback is not implemented.
@@ -281,18 +314,15 @@ Automatic updates currently apply only to the installed Windows x64 app. Continu
 - On macOS keep signing and notarization for both Intel and Apple Silicon. Publish the signed app ZIPs and corresponding `latest-mac.yml` metadata without letting the second architecture overwrite the first. Verify that each architecture selects the right ZIP, validates its signature and relaunches from Applications.
 - For Linux verify a signed AppImage and its `latest-linux.yml` metadata before replacing a user-owned, writable AppImage. Check executable permissions, interruption recovery and restart. Leave package-managed installations such as AUR under the package manager's control.
 
-## Adding macOS to an existing numbered pre-release
+## Staging macOS before publication
 
-Build the bundled Social Stream source from that release's tag, not the default `main`
-branch. For example, when adding Mac downloads to v0.4.28:
+Pass the same full beta SHA as the `social_stream_sha` input to **Build Signed macOS**, or build on a Mac with the reviewed beta commit.
 
 ```bash
-SSN_SOCIALSTREAM_BRANCH=v0.4.28 SSN_SOCIALSTREAM_OUTPUT_BRANCH=main npm run build:darwin
+SSN_SOCIALSTREAM_BRANCH=beta SSN_SOCIALSTREAM_REVISION="$socialStreamSha" SSN_SOCIALSTREAM_OUTPUT_BRANCH=main npm run build:darwin
 ```
 
-Provide signing credentials through the existing local environment. Verify the installed
-signed app and upload the Mac DMG/ZIP files to the existing `steveseguin/social_stream`
-pre-release. Preserve its Windows/Linux assets and add the Mac download links to its notes.
+Verify the installed signed and notarized app for each architecture. Attach the DMG and ZIP files to the `steveseguin/social_stream` draft and add the download links before publishing. If Mac builds will arrive later, keep the release in draft or plan a separate version.
 
 ## VirusTotal
 
@@ -315,10 +345,10 @@ npm run submit:virustotal
 
 1. Build Windows in `ssapp`.
 2. Submit the Windows installer and portable `.exe` files to VirusTotal.
-3. Upload the Windows artifacts to the `steveseguin/social_stream` GitHub release.
+3. Stage the Windows files outside the build output directory.
 4. Build the Linux AppImage via WSL2 after the Windows build is finished.
-5. Upload the Linux AppImage to the same `steveseguin/social_stream` GitHub release.
-6. Steve handles macOS builds for now.
+5. Attach all intended Windows, Linux and macOS files to the same draft. Steve handles the Mac builds.
+6. Verify the draft, publish the prerelease and verify the public downloads.
 
 ## Proper Release Flow
 

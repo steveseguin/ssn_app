@@ -5,8 +5,8 @@ const path = require('path');
 const { createHash } = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { getSignToolPath } = require('app-builder-lib/out/toolsets/windows');
-const { signedMessage, verifySignature } = require('./resources/desktop-update-signature');
+const { signedMessage, verifySignature, policyFields, policyMessage, formatPolicy } =
+	require('./resources/desktop-update-signature');
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -88,6 +88,10 @@ async function signUpdate(installer, version, certificateFile, password) {
 	const hash = createHash('sha256');
 	for await (const chunk of fs.createReadStream(installer)) hash.update(chunk);
 	const digest = 'sha256:' + hash.digest('hex');
+	return { digest, signature: await signMessage(signedMessage(version, digest), certificateFile, password) };
+}
+
+async function signMessage(message, certificateFile, password) {
 	const script = [
 		"$ErrorActionPreference = 'Stop'",
 		'$flags = [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet',
@@ -101,12 +105,20 @@ async function signUpdate(installer, version, certificateFile, password) {
 	const { stdout } = await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
 		windowsHide: true, timeout: 30000,
 		env: { ...process.env, SSAPP_PFX: certificateFile, SSAPP_PASSWORD: password,
-			SSAPP_UPDATE_MESSAGE: signedMessage(version, digest).toString('base64') },
+			SSAPP_UPDATE_MESSAGE: message.toString('base64') },
 	});
-	return { digest, signature: Buffer.from(stdout.trim(), 'base64') };
+	return Buffer.from(stdout.trim(), 'base64');
 }
 
 exports.signUpdate = signUpdate;
+exports.signPolicy = async function(details, certificateFile, password) {
+	loadLocalEnvFiles();
+	const file = certificateFile || resolveCertificateFile(process.env.SSAPP_SIGNING_CERT || 'certs/socialstream.pfx');
+	const secret = password || getPassword();
+	if (!file || !secret) throw Error('Windows signing certificate and password required');
+	const fields = policyFields(details);
+	return formatPolicy(fields, await signMessage(policyMessage(fields), file, secret));
+};
 
 exports.default = async function(configuration, packager) {
 	loadLocalEnvFiles();
@@ -137,6 +149,7 @@ exports.default = async function(configuration, packager) {
 	};
 
 	const isWin = process.platform === 'win32';
+	const { getSignToolPath } = require('app-builder-lib/out/toolsets/windows');
 	const winCodeSign = packager?.config?.toolsets?.winCodeSign;
 	const toolInfo = await getSignToolPath(winCodeSign, isWin);
 	const args = configuration.computeSignToolArgs(isWin);
