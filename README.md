@@ -128,6 +128,8 @@ npm run start2
 
 This repository contains the desktop application. The shared chat sources, overlays, and web interface live in [social_stream](https://github.com/steveseguin/social_stream). To work on those, load a neighboring checkout with **File > Load Social Stream From Folder**. On Linux, `npm run start-linux` uses `../social_stream`.
 
+Install Go 1.26 or newer to build the native Chunkcast publisher. The x64 and arm64 packages include it automatically. For a source run, use `npm run build:chunkcast` before starting SSApp. Without the helper, source runs use the browser publisher. To build from a local [Chunkcast SDK](https://github.com/steveseguin/chunkcast-sdk) checkout, set `SSAPP_CHUNKCAST_SOURCE` to its `go` directory.
+
 Build with `npm run build:win32`, `npm run build:darwin`, or `npm run build:linux`. Read [contributing](CONTRIBUTING.md), [code signing](CODE_SIGNING.md), and the [release guide](RELEASE.md) before preparing a distribution.
 
 ---

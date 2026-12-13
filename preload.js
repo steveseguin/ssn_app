@@ -943,6 +943,7 @@ function configureContextBridge(){
 				return await ipcRenderer.invoke('tts', {text, settings});
 			  },
 
+			  ttsGpuUsage: () => ipcRenderer.invoke('tts:gpu-usage'),
 			  edgeTtsVoices: async (refresh = false) => ipcRenderer.invoke('edge-tts:voices', refresh),
 			  edgeTts: async (text, settings = {}) => ipcRenderer.invoke('edge-tts:synthesize', { ...settings, text }),
 
@@ -1328,6 +1329,7 @@ try {
 				return await ipcRenderer.invoke('tts', {text, settings});
 			},
 
+			ttsGpuUsage: () => ipcRenderer.invoke('tts:gpu-usage'),
 			edgeTtsVoices: async (refresh = false) => ipcRenderer.invoke('edge-tts:voices', refresh),
 			edgeTts: async (text, settings = {}) => ipcRenderer.invoke('edge-tts:synthesize', { ...settings, text }),
 

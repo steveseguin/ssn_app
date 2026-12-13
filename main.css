@@ -3651,6 +3651,8 @@ input:checked + .slider:before {
 }
 #multistream-page .restream-icon img { width: 100%; height: 100%; object-fit: contain; }
 #video-restream [data-destination-id] > .restream-identity { flex: 1 1 9rem; }
+#video-restream .restream-viewer-links { display: grid; gap: 6px; }
+#video-restream .restream-viewer-links button { margin: 0; }
 #video-restream [data-source-name] { min-width: 0; }
 .multistream-tools { margin: 18px 0; color: var(--text-secondary); font-size: 14px; }
 .multistream-tools p { margin: 8px 0; }

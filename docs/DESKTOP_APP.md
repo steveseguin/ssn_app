@@ -155,6 +155,7 @@ If port `3001` is already in use, Event Flow's local media features remain unava
    | Twitch | Your Twitch stream key. SSApp fills in the server. |
    | YouTube | The stream URL and stream key from YouTube Studio's Live Control Room. |
    | Kick | The server URL and stream key from your Kick broadcaster dashboard. |
+   | Chunkcast | Leave the defaults for a one-time broadcast. No account, server or key is needed. |
    | TikTok LIVE | The server URL and stream key from TikTok, or the local pair shown by your TikTok relay. |
    | Custom RTMP | A name, an RTMP or RTMPS server URL, and its key. If the service gives you a complete publishing URL, paste it into **Server URL** and leave **Stream key** empty. |
 
@@ -173,6 +174,12 @@ Choose **Edit > Video output** for each stopped destination.
 Check the encoder shown on the running destination. If the selected hardware encoder cannot start, SSApp tries the CPU once. A rejected stream key or invalid RTMPS certificate still needs attention.
 
 For SRT, SRTLA, RTSP and UDP inputs, save destinations with matching Transcode settings before starting them to share one video encode. Each upload still uses its own connection. If FFmpeg reports that it cannot relay AV1 over MPEG-TS, choose H.264 on the sending encoder.
+
+### Share a Chunkcast broadcast
+
+With any Multistream input, choose **Add destination... > Chunkcast**, then **Save destination** and **Start**. Click **Copy viewer link** to share the full link or **Open viewer** to watch in your browser. Anyone with the link can watch. Reconnecting keeps the link. After **Stop**, the next **Start** creates a new one.
+
+The card shows the audience and how many peers connect directly to you. Upload can be idle until someone joins, or exceed the video bitrate when you send to several peers.
 
 ### Go live again
 

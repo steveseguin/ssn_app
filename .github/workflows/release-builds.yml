@@ -169,6 +169,11 @@ jobs:
         with:
           node-version: "22"
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
       - name: Restore Windows signing certificate
         if: matrix.id == 'windows' && env.WIN_CSC_PFX_BASE64 != ''
         shell: pwsh

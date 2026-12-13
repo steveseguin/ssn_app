@@ -131,9 +131,10 @@ async function restreamStatus(relay, logLimit) {
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,
 				continuity: job.continuity?.stats(now),
 				queuedBytes: job.child.stdin.writableLength, msSinceOutput: age(job.rate.last),
-				msSinceFrame: age(job.lastVideo), reconnecting: !!job.waitingToReconnect,
+				msSinceFrame: age(job.lastVideo), reconnecting: !!(job.waitingToReconnect || job.chunkcast?.reconnecting),
 			}),
 		};
+		if (job?.chunkcast?.stats) item.chunkcast = job.chunkcast.stats;
 		if (job?.whip) diagnostics.push(job.whip.stats().then(stats => { item.whip = stats; }));
 		return item;
 	});

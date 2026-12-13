@@ -111,6 +111,7 @@
     "submit:virustotal": "node scripts/submit-virustotal.js --dir dist",
     "test": "electron .",
     "build": "run-os",
+    "build:chunkcast": "node scripts/buildChunkcast.js",
     "check:submodules": "node scripts/check-submodules.js",
     "check:fallback-dependencies": "node scripts/updateSocialStreamFallback.js --check",
     "test:fallback-dependencies": "node tests/electron/fallback-dependencies-regression.js",
@@ -364,7 +365,7 @@
         "releaseType": "release"
       }
     ],
-    "afterPack": "./scripts/prunePackagedNativeBinaries.js",
+    "afterPack": "./scripts/buildChunkcast.js",
     "afterSign": "./afterSign.js",
     "afterAllArtifactBuild": "./afterPack.js"
   },
