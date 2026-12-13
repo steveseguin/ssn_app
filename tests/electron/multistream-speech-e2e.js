@@ -5,6 +5,7 @@
 // macOS: node tests/electron/multistream-speech-e2e.js --encoder=videotoolbox --outputs=4 --seconds=60 --voice=mesm --stress
 // --luid=0,12345 --vendor=intel selects and verifies the WebGPU adapter independently of FFmpeg.
 // --device=webgpu or --device=wasm checks the backend actually reported by speech synthesis.
+// --voice=paradee or --voice=kale opens a desktop dock and requires native CPU synthesis.
 // --stress adds CPU load, speech variations, link stalls, disconnects and hardware encoder failure.
 // Requires FFmpeg on PATH with libx264, SRT, AAC and RTMP. The first speech run downloads model data.
 const assert = require('node:assert/strict');
@@ -44,8 +45,9 @@ assert(Number.isInteger(duration) && duration >= 10 && duration <= 14400);
 if (values.stress) assert(count >= 4 && duration >= 60, 'Stress needs four outputs and at least 60 seconds');
 assert(['cpu', 'amf', 'nvenc', 'qsv', 'videotoolbox'].includes(values.encoder));
 assert(values.encoder !== 'videotoolbox' || process.platform === 'darwin', 'Apple VideoToolbox requires macOS');
-assert(['off', 'kokoro', 'cpu', 'kittenmini', 'mesm'].includes(values.voice));
-assert(!values.device || (values.voice !== 'off' && ['wasm', 'webgpu'].includes(values.device)));
+assert(['off', 'kokoro', 'cpu', 'kittenmini', 'mesm', 'paradee', 'kale'].includes(values.voice));
+const expectNative = ['paradee', 'kale'].includes(values.voice);
+assert(!values.device || (!expectNative && values.voice !== 'off' && ['wasm', 'webgpu'].includes(values.device)));
 assert(!values.luid || /^\d+,\d+$/.test(values.luid));
 assert(fs.existsSync(path.join(source, 'dock.html')), 'Set SSAPP_SOURCE to a Social Stream checkout');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-benchmark-'));
@@ -143,29 +145,47 @@ async function addDestination(page, name, server, transcode) {
 	await form.waitFor({ state: 'hidden' });
 }
 
-async function startSpeech(page) {
+async function waitForSpeech(evaluate, predicate, timeout, interval, arg) {
+	const deadline = Date.now() + timeout;
+	while (!await evaluate(predicate, arg)) {
+		if (Date.now() >= deadline) throw Error('Timed out waiting for the speech dock');
+		await delay(interval);
+	}
+}
+
+async function startSpeech(app, page) {
 	const provider = values.voice === 'cpu' ? 'kokoro' : values.voice;
 	const url = pathToFileURL(path.join(source, 'dock.html'));
 	url.search = new URLSearchParams({
 		session: randomUUID().replaceAll('-', ''), tts: 'en-US', ttsprovider: provider,
+		...(expectNative && { ttsdiagnostics: '1' }),
 		kokororuntime: 'worker', kokoroplayback: 'stream', voicekokoro: 'af_aoede',
 		...(values.voice === 'cpu' && { kokorodevice: 'wasm', kokorodtype: 'q8' }),
 	});
-	await page.evaluate(src => {
-		const dock = document.createElement('iframe');
-		dock.id = 'benchmarkDock';
-		dock.style.cssText = 'position:fixed;pointer-events:none;opacity:0';
-		dock.src = src;
-		document.body.appendChild(dock);
-	}, url.href);
-	// An unrelated resource may keep the load event pending after the dock
-	// has initialized speech. Poll independently of animation frames.
-	await page.waitForFunction(name => {
-		const dock = document.getElementById('benchmarkDock').contentWindow;
-		return dock.document.readyState !== 'loading' && dock.TTS?.TTSProvider === name && typeof dock.TTS.speak === 'function';
-	}, provider, { polling: 100, timeout: 45000 });
-	await page.evaluate(() => {
-		const dock = document.getElementById('benchmarkDock').contentWindow;
+	// Only a real desktop dock gets the native inference bridge. Keep the
+	// embedded browser path for the existing browser engine benchmarks.
+	if (expectNative) {
+		const opened = app.waitForEvent('window');
+		await page.evaluate(src => ipcRenderer.sendSync('createWindow', { url: src, visible: true, muted: true }), url.href);
+		page = await opened;
+		await page.waitForLoadState('domcontentloaded');
+	} else {
+		await page.evaluate(src => {
+			const dock = document.createElement('iframe');
+			dock.id = 'benchmarkDock';
+			dock.style.cssText = 'position:fixed;pointer-events:none;opacity:0';
+			dock.src = src;
+			document.body.appendChild(dock);
+		}, url.href);
+	}
+	const win = await app.browserWindow(page);
+	const target = expectNative ? 'window' : 'document.getElementById("benchmarkDock").contentWindow';
+	const evaluate = (fn, arg) => win.evaluate((w, script) => w.webContents.executeJavaScript(script),
+		'(' + fn + ')(' + target + ',' + JSON.stringify(arg) + ')');
+	// External widgets can delay the load event long after speech is ready.
+	await waitForSpeech(evaluate, (dock, name) => dock.document.readyState !== 'loading' &&
+		dock.TTS?.TTSProvider === name && typeof dock.TTS.speak === 'function', 45000, 100, provider);
+	await evaluate(dock => {
 		const original = dock.AudioBufferSourceNode.prototype.start;
 		dock.AudioBufferSourceNode.prototype.start = function (...args) {
 			const row = dock.benchmarkSpeech;
@@ -189,11 +209,11 @@ async function startSpeech(page) {
 			return original.apply(this, args);
 		};
 	});
+	return evaluate;
 }
 
-async function speak(page, index) {
-	await page.evaluate(({ i, vary }) => {
-		const dock = document.getElementById('benchmarkDock').contentWindow;
+async function speak(evaluate, index) {
+	await evaluate((dock, { i, vary }) => {
 		// Interrupt a warm worker before its first progress callback, then
 		// require the normal message below to complete on the same dock.
 		if (vary && (i === 1 || i === 2)) {
@@ -221,15 +241,16 @@ async function speak(page, index) {
 			'The soft train is here.' : 'Welcome to the stream. Message number ' + (i + 1) + '.';
 		dock.TTS.speak(text, true);
 	}, { i: index, vary: !!values.stress });
-	await page.waitForFunction(() => {
-		const dock = document.getElementById('benchmarkDock').contentWindow;
+	await waitForSpeech(evaluate, dock => {
 		const row = dock.benchmarkSpeech;
 		return row.started && row.started === row.ended && !dock.TTS.premiumQueueActive;
-	}, null, { polling: 50, timeout: 90000 });
-	const row = await page.evaluate(() => {
-		const dock = document.getElementById('benchmarkDock').contentWindow;
+	}, 90000, 50);
+	const row = await evaluate((dock, native) => {
+		// Kokoro settings describe the browser fallback even during native synthesis.
+		if (native) return { ...dock.benchmarkSpeech, route: dock.TTS.speechStats?.route };
 		return { ...dock.benchmarkSpeech, device: dock.TTS.kokoroDevice, dtype: dock.TTS.kokoroDtype };
-	});
+	}, expectNative);
+	if (expectNative) assert(row.route?.includes('Native CPU'), 'Unexpected desktop speech route: ' + row.route);
 	const expected = values.device || (values.voice === 'cpu' && 'wasm');
 	if (expected) assert.equal(row.device, expected, 'Unexpected speech backend at message ' + (index + 1));
 	assert(!row.gainMismatch, 'Incorrect speech volume at message ' + (index + 1));
@@ -323,7 +344,7 @@ async function benchmark() {
 		checkEncoders(live);
 
 		const speech = values.voice !== 'off';
-		if (speech) await withDeadline(startSpeech(page), 'dock startup');
+		const evaluateSpeech = speech && await withDeadline(startSpeech(app, page), 'dock startup');
 		const deadline = Date.now() + duration * 1000;
 		let nextUpdate = Date.now() + 60000;
 		results.speech = [];
@@ -333,7 +354,7 @@ async function benchmark() {
 			if (stressError) throw stressError;
 			if (speech) {
 				const index = results.speech.length;
-				results.speech.push(await withDeadline(speak(page, index), 'speech message ' + (index + 1)));
+				results.speech.push(await withDeadline(speak(evaluateSpeech, index), 'speech message ' + (index + 1)));
 			} else await delay(1000);
 			assert(!results.dialog, 'An unexpected dialog interrupted the benchmark');
 			const state = await withDeadline(status(), 'output status');
@@ -376,7 +397,7 @@ async function benchmark() {
 			}
 		}
 		if (speech) {
-			console.log('Speech backends', [...new Set(results.speech.map(row => row.device + '/' + row.dtype))]);
+			console.log('Speech backends', [...new Set(results.speech.map(row => row.route || row.device + '/' + row.dtype))]);
 			const times = results.speech.slice(1).map(row => row.firstMs).sort((a, b) => a - b);
 			if (times.length) console.log('Warm speech p50 / p95 (ms)', ...[0.5, 0.95].map(p => Math.round(times[Math.ceil(times.length * p) - 1])));
 		}

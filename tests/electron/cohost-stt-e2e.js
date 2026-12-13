@@ -77,6 +77,8 @@ function requestJson(port, pathname, body) {
 				}
 			});
 		});
+		// A stalled renderer must not hold the whole fixture matrix open.
+		if (!testActualQwen) request.setTimeout(30000, () => request.destroy(new Error('Timed out waiting for ' + pathname)));
 		request.on('error', reject);
 		if (payload) request.write(payload);
 		request.end();
@@ -151,6 +153,7 @@ async function run() {
 		`--use-file-for-fake-audio-capture=${audioFixture}`,
 		...electronAppArgs,
 		'--running-from-source',
+		'--multiinstance',
 		'--filesource',
 		socialStreamRoot,
 		'--remote-control',
