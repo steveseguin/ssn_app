@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { createRequire } = require('node:module');
-const { availableParallelism } = require('node:os');
+const { availableParallelism, freemem } = require('node:os');
 
 // Only accept the exact graphs used in the shared speech worker. Kitten 2
 // includes its existing float CumSum adjustment. Never accept paths or URLs.
@@ -42,11 +42,23 @@ function parseRequest(data) {
 	return { model, ids, style, speed };
 }
 
-// The desktop TTS queue serializes all requests, including requests from
-// different docks. Share warm weights and keep at most one partial transfer.
+// Docks share the desktop queue. Their model transfers can interleave even
+// though the queue runs just one chunk or inference at a time.
 const sessions = new Map();
+const uploads = new Map();
+// One deadline per pinned model. A second dock can take over if the first
+// one closes or cancels while reading its local cache or transferring bytes.
+const pendingUntil = new Map();
+const LOAD_GRACE_MS = 1000;
+const MAX_MODELS = 2;
 const threads = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2)));
-let upload;
+
+// Allow two active voices to stay warm on machines with headroom. This is a
+// budget for model bytes. ORT also needs working memory during synthesis.
+function modelBudget() {
+	const free = freemem() / (1024 ** 3);
+	return (free >= 4 ? 400 : free >= 2 ? 192 : 128) * 1024 ** 2;
+}
 
 async function release(model) {
 	const entry = sessions.get(model);
@@ -58,10 +70,11 @@ async function release(model) {
 async function load(model, bytes) {
 	if (createHash('sha256').update(bytes).digest('hex') !== model) throw new Error('Speech model checksum mismatch.');
 	const descriptor = models.get(model);
+	const budget = modelBudget();
 	let total = descriptor.size;
 	for (const key of sessions.keys()) total += models.get(key).size;
 	for (const key of sessions.keys()) {
-		if (sessions.size < 2 && total <= 128 * 1024 * 1024) break;
+		if (sessions.size < MAX_MODELS && total <= budget) break;
 		total -= models.get(key).size;
 		await release(key);
 	}
@@ -81,23 +94,34 @@ async function load(model, bytes) {
 async function infer({ model, offset, bytes, ids, style, speed }) {
 	let entry = sessions.get(model);
 	if (!entry) {
-		if (!bytes) return { offset: upload?.model === model ? upload.offset : 0 };
-		if (upload?.model !== model) {
-			if (offset !== 0) return null;
-			clearTimeout(upload?.timer);
-			upload = { model, offset: 0, data: new Uint8Array(models.get(model).size) };
+		let upload = uploads.get(model);
+		if (!bytes) {
+			const now = performance.now();
+			const pending = now < (pendingUntil.get(model) || 0);
+			if (!pending) pendingUntil.set(model, now + LOAD_GRACE_MS);
+			return { offset: upload?.offset || 0, pending };
 		}
-		if (offset !== upload.offset) return { offset: upload.offset };
+		if (!upload) {
+			if (offset !== 0 || uploads.size >= MAX_MODELS) return null;
+			const size = models.get(model).size;
+			let total = size;
+			for (const pending of uploads.values()) total += pending.data.byteLength;
+			if (uploads.size && total > modelBudget()) return null;
+			upload = { offset: 0, data: new Uint8Array(size) };
+			uploads.set(model, upload);
+		}
+		if (offset !== upload.offset) return { offset: upload.offset, pending: true };
 		upload.data.set(new Uint8Array(bytes), offset);
 		upload.offset += bytes.byteLength;
 		clearTimeout(upload.timer);
 		if (upload.offset < upload.data.length) {
-			upload.timer = setTimeout(() => { upload = null; }, 30000).unref();
+			pendingUntil.set(model, performance.now() + LOAD_GRACE_MS);
+			upload.timer = setTimeout(() => uploads.delete(model), 30000).unref();
 			return { offset: upload.offset };
 		}
-		const data = upload.data;
-		upload = null;
-		entry = await load(model, data);
+		uploads.delete(model);
+		pendingUntil.delete(model);
+		entry = await load(model, upload.data);
 	}
 	clearTimeout(entry.timer);
 	sessions.delete(model);

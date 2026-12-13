@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '../..');
 const source = process.env.SSAPP_SOURCE || path.resolve(root, '../social_stream');
 const base = pathToFileURL(source + path.sep).href;
 
-async function exercise({ base, vendor }) {
+async function exercise({ base, vendor, testShared }) {
 	const cpu = vendor === 'cpu';
 	const adapter = !cpu && await navigator.gpu?.requestAdapter();
 	if (!cpu && (!adapter || (vendor && adapter.info.vendor !== vendor))) throw Error('Requested GPU unavailable');
@@ -110,6 +110,65 @@ async function exercise({ base, vendor }) {
 		}
 	}
 	client.stopWorker();
+	if (cpu && testShared) {
+		// Launch two different models together. A transfer in one worker
+		// must not interrupt the other or evict it after each line.
+		const peers = [new window.SSNNeuralTTS.Client(), new window.SSNNeuralTTS.Client()];
+		const settings = [
+			{ engine: 'kokoro', dtype: 'q8', voice: 'af_heart' },
+			{ engine: 'kittenmini', dtype: 'auto', voice: 'en-eleanor' },
+		].map(model => ({ ...model, device: 'wasm', threads: 1, speed: 1, stream: true, playbackOnly: true, noCache: true }));
+		try {
+			const ready = await Promise.all(peers.map((peer, i) => peer.preload(settings[i])));
+			if (ready.some(r => r.accelerator !== 'native')) throw Error('Concurrent CPU warmup failed');
+			let transferred = 0;
+			for (const peer of peers) {
+				peer.worker.addEventListener('message', event => {
+					transferred += event.data.inference?.bytes?.byteLength || 0;
+				});
+			}
+			for (const text of ['Good morning.', 'Welcome back.']) {
+				for (const [i, peer] of peers.entries()) {
+					const r = await peer.generate({ ...settings[i], text }, () => {});
+					if (r.accelerator !== 'native' || r.cached || !(r.audioMs > 100) || transferred) {
+						throw Error('Shared CPU model was lost or transferred again');
+					}
+				}
+			}
+			// Both workers now switch to the same cold full-precision graph.
+			// Only one copy of the model should pass through the renderers.
+			const full = { ...settings[0], dtype: 'fp32', text: 'Ready, set, go.' };
+			const pair = await Promise.all(peers.map(peer => peer.generate(full, () => {})));
+			if (transferred !== 325532232 || pair.some(r => r.accelerator !== 'native' || !(r.audioMs > 100))) {
+				throw Error('Concurrent docks did not share a single Full Kokoro load');
+			}
+		} finally {
+			peers.forEach(peer => peer.stopWorker());
+		}
+	}
+	if (!cpu && /^Win/.test(navigator.platform) && navigator.hardwareConcurrency >= 8 &&
+		['xe-lpg', 'turing', 'rdna-4'].includes(adapter.info.architecture)) {
+		const intel = adapter.info.architecture === 'xe-lpg';
+		for (const [engine, voice, dtype, precision, native] of [
+			['kokoro', 'af_heart', 'q8', 'q8', true],
+			['kokoro', 'af_heart', 'auto', 'fp32', intel],
+			['kittenmini', 'en-eleanor', 'auto', 'int8', intel],
+		]) {
+			const options = {
+				engine, voice, dtype, device: 'auto', speed: 1, stream: true, playbackOnly: true, noCache: true,
+			};
+			await client.preload(options);
+			let starts = 0;
+			const r = await client.speak({ ...options, text: 'Hello.' }, { onStart() { starts++; } });
+			const backend = r.accelerator || r.device;
+			if (backend !== (native ? 'native' : 'webgpu') || r.dtype !== precision || starts !== 1 || r.cached) {
+				throw Error(engine + ' automatic mode chose the wrong device or precision');
+			}
+			results.push({ engine: engine + ' auto', speaker: voice, backend, dtype: r.dtype, cached: false,
+				inferenceMs: Math.round(r.generationMs) });
+		}
+		client.stopWorker();
+	}
 	return { vendor: cpu ? 'cpu' : adapter.info.vendor, architecture: cpu ? '' : adapter.info.architecture, results };
 }
 
@@ -132,7 +191,7 @@ async function run() {
 				const main = await app.firstWindow();
 				await (await app.browserWindow(main)).evaluate(win => win.webContents.setAudioMuted(true));
 				await main.waitForFunction(() => window.stateManager?.initialized && typeof configReady !== 'undefined' && configReady);
-				const run = await main.evaluate(exercise, { base, vendor });
+				const run = await main.evaluate(exercise, { base, vendor, testShared: os.freemem() >= 4 * 1024 ** 3 });
 				console.log('Electron', await app.evaluate(() => process.versions.electron), run.vendor, run.architecture);
 				console.table(run.results);
 			} finally {
