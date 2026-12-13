@@ -27,6 +27,35 @@ const models = new Map([
 	// Paradee 8M b569f5e and Kale Nano 5421c97
 	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee' }],
 	['4d5269974de4fba7a66f947608a9a5381b4e39c1a8a6073df6001ab7e7f76288', { size: 14767138, engine: 'kale' }],
+	// MiaoMint/MeloTTS-ONNX 7a50512b. Bounds match each graph's embedding tables.
+	['ec2ace54bb2343ea78a4db94f5dab01a8ad1c110b696ed8cdb50a41f67e7d657', { size: 170609358, engine: 'melo', vocab: 219, tones: 16, sid: 0 }], // ja
+	['137350733443bd77e05934c043c2753856dbb0c9649f1a6681f91a225e8d849b', { size: 170609357, engine: 'melo', vocab: 219, tones: 16, sid: 0 }], // ko
+	['13a8a5a771fd58e5de0fa1e04295937664a1a4d2ef9456035cbb3c97b17070d6', { size: 170518732, engine: 'melo', vocab: 112, tones: 11, sid: 1 }], // zh
+	// rhasspy/piper-voices 5e5cbfd8, the on-demand voices in SSNPiperVoices.
+	['ba17e4a57f2f4a9da5947bc0066c461d2684a36d4085faf63c434ae8ce8ff795', { size: 76768179, engine: 'piper' }], // af_ZA-google-medium
+	['5d0ae8af36a00ac6813517b2af47bc4cda42e88ece04f6076ae3b0f5479c57c8', { size: 63511038, engine: 'piper' }], // sq_AL-edon-medium
+	['29afdb42cad95c8785384fb5bdc666f5c5915da9a7a80ec5a314835893745dec', { size: 63221984, engine: 'piper' }], // eu_ES-maider-medium
+	['825dd8c2315957e0287a14b9744eca1852a688bc369ae33cf8d005b28d9e4ab1', { size: 76782515, engine: 'piper' }], // bn_BD-google-medium
+	['2305bc55def71c799fbfc866d15415f57a3465097b7bf9be41a14a26574ad6f3', { size: 63221984, engine: 'piper' }], // bg_BG-dimitar-medium
+	['d210b23fe4752d116136c34c47fe4777ddb78d79dd5076a50a483034d5df0e1d', { size: 63221984, engine: 'piper' }], // ca_ES-upc_ona-medium
+	['e4a55ec42364c5a2d060bf51ef7525b141b24cd56426f61a3702b44f68f5f21f', { size: 76757937, engine: 'piper' }], // et_EE-news-medium
+	['3ca9fb3092215ee92edfc019b43feb0115ff4dfe638eb34474833ab1de840952', { size: 62950044, engine: 'piper' }], // el_GR-rapunzelina-medium
+	['3286099de6e8850145f4a0fc8e4b294b7f3120af77e756e4fa71b4329bbb04d7', { size: 76821427, engine: 'piper' }], // gu_IN-google-medium
+	['134086669d0c0565672a4d9db812d8a8578d8dfc8f675a3f730456cf535bd1f2', { size: 63221984, engine: 'piper' }], // hu_HU-anna-medium
+	['f64afb21c0545537f03606f86ea9870235184da53947b4f7c3d4286fb5a9a7b3', { size: 76841907, engine: 'piper' }], // kn_IN-google-medium
+	['9d855a47c22e2b94795be9e0eb9e8c4c02ce251dc89461dede94de20ff08bd8e', { size: 63511038, engine: 'piper' }], // lv_LV-aivars-medium
+	['c6a6e32a2e0791e0651a2df6758c46d06f1edf7c7041a0c2671657836343ccf0', { size: 76768179, engine: 'piper' }], // mr_IN-google-medium
+	['e8c2f4c8381bec787bec81cedf6d0b32ddeb5eaeb136cc1c554014614eefe443', { size: 63221984, engine: 'piper' }], // fa_IR-amir-medium
+	['d322ded1f1daffeab41bbacd43d6f62ac83a4a5d4d63a297aa39f345f506b358', { size: 63221984, engine: 'piper' }], // pl_PL-gosia-medium
+	['dc957b3851683c0f036490bf4cd5e951faa7bc6cf207a539dd9f54427abdd530', { size: 76772275, engine: 'piper' }], // si_LK-google-medium
+	['5e157712483b66d99289e663ca5728bceb4b4e48d84d837c58796b2f9690de16', { size: 63221984, engine: 'piper' }], // sk_SK-lili-medium
+	['9222ed93ef425524ad4be0b083369af8ea8db18455576a6016b154192f4ed38c', { size: 63200492, engine: 'piper' }], // sl_SI-artur-medium
+	['1a2c7e0e2aa79dc5992dd4c09a49e780d6604faa71b9e2219d0ea863c760f523', { size: 76831667, engine: 'piper' }], // ta_IN-google-medium
+	['414aa5960d91ceb6e45bbdf8c27fdc71af09f205130d7be4e99470f3c2cfa57d', { size: 63516050, engine: 'piper' }], // te_IN-padmavathi-medium
+	['12a880820fa1088643a46c8d483624ca7df7bdca945c3496f5f9fa4386c75317', { size: 63221984, engine: 'piper' }], // uk_UA-lada-medium
+	['dd90575d8729222b1a90b3fc7137118588f7e3c89c41e4b88dfc8e4194313522', { size: 64832023, engine: 'piper' }], // ur_PK-fasih-medium
+	['17f58be9ccfdb33330a7cee6ebb4729458779f62fe030f8d1147f6135ba65e27', { size: 63221984, engine: 'piper' }], // uz_UZ-cv30fd02-medium
+	['411b513cd35975b4248cbaa8e3e5a9d9a3b8db6b77680b821e37b75d984be329', { size: 77061326, engine: 'piper' }], // cy_GB-bu_tts-medium
 ]);
 
 function finiteVector(values, length, limit) {
@@ -43,7 +72,25 @@ function parseRequest(data) {
 		return { model, bytes, offset };
 	}
 	if (ids === undefined) return { model };
-	const { engine } = models.get(model);
+	const descriptor = models.get(model);
+	const { engine } = descriptor;
+	if (engine === 'melo') {
+		const { tones, speaker } = data;
+		if (!Array.isArray(ids) || ids.length < 3 || ids.length > 320 ||
+			!ids.every(id => Number.isInteger(id) && id >= 0 && id < descriptor.vocab) ||
+			!Array.isArray(tones) || tones.length !== ids.length ||
+			!tones.every(tone => Number.isInteger(tone) && tone >= 0 && tone < descriptor.tones) ||
+			speaker !== descriptor.sid) return null;
+		return { model, ids, tones, speaker };
+	}
+	if (engine === 'piper') {
+		const { scales } = data;
+		// Match the browser decoder's length limit, including slow voices.
+		if (!finiteVector(scales, 3, 4) || scales[0] < 0 || scales[0] > 1 || scales[2] < 0 || scales[2] > 1 ||
+			scales[1] < 0.1 || !Array.isArray(ids) || ids.length < 3 || ids.length * Math.max(1, scales[1]) > 600 ||
+			!ids.every(id => Number.isInteger(id) && id >= 0 && id < 256)) return null;
+		return { model, ids, scales };
+	}
 	const vocabSize = engine ? 178 : 65536;
 	if (!Array.isArray(ids) || ids.length < 2 || ids.length > 512 ||
 		!ids.every(id => Number.isInteger(id) && id >= 0 && id < vocabSize) ||
@@ -102,10 +149,12 @@ async function load(model, bytes) {
 	const ort = createRequire(kokoro.resolve('@huggingface/transformers'))('onnxruntime-node');
 	const graph = descriptor.optimize ? require('./tts-cpu-graph').optimizeSpeechGraph(bytes) : bytes;
 	// These small graphs see little benefit beyond four threads.
-	const modelThreads = descriptor.engine ? Math.min(4, threads) : threads;
+	const small = descriptor.engine === 'paradee' || descriptor.engine === 'kale';
+	const modelThreads = small ? Math.min(4, threads) : threads;
 	const session = await ort.InferenceSession.create(graph, {
 		executionProviders: ['cpu'],
 		graphOptimizationLevel: 'all',
+		enableMemPattern: descriptor.engine !== 'piper',
 		intraOpNumThreads: modelThreads,
 		interOpNumThreads: 1,
 		extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
@@ -113,7 +162,7 @@ async function load(model, bytes) {
 	return { session, ort, threads: modelThreads };
 }
 
-async function infer({ model, offset, bytes, ids, style, speed, speaker, extra }) {
+async function infer({ model, offset, bytes, ids, style, speed, speaker, extra, scales, tones }) {
 	let entry = sessions.get(model);
 	if (!entry) {
 		let upload = uploads.get(model);
@@ -153,9 +202,28 @@ async function infer({ model, offset, bytes, ids, style, speed, speaker, extra }
 	let output;
 	try {
 		if (!ids) return { ready: true, threads };
-		feeds.input_ids = new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]);
-		if (speaker !== undefined) feeds.voice = new ort.Tensor('int64', BigInt64Array.of(BigInt(speaker)), [1]);
-		else feeds.style = new ort.Tensor('float32', style, [1, 256]);
+		const tokens = new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]);
+		if (tones) {
+			// Match the browser's full-precision MeloTTS synthesis settings.
+			feeds.x = tokens;
+			feeds.x_lengths = new ort.Tensor('int64', BigInt64Array.of(BigInt(ids.length)), [1]);
+			feeds.tones = new ort.Tensor('int64', BigInt64Array.from(tones, BigInt), [1, ids.length]);
+			feeds.sid = new ort.Tensor('int64', BigInt64Array.of(BigInt(speaker)), [1]);
+			feeds.noise_scale = new ort.Tensor('float32', [0.6], [1]);
+			feeds.length_scale = new ort.Tensor('float32', [1], [1]);
+			feeds.noise_scale_w = new ort.Tensor('float32', [0.8], [1]);
+		} else if (scales) {
+			feeds.input = tokens;
+			feeds.input_lengths = new ort.Tensor('int64', BigInt64Array.of(BigInt(ids.length)), [1]);
+			feeds.scales = new ort.Tensor('float32', scales, [3]);
+			// The on-demand multi-speaker packs select speaker zero in the browser.
+			if (session.inputNames.includes('sid')) feeds.sid = new ort.Tensor('int64', BigInt64Array.of(0n), [1]);
+		} else {
+			feeds.input_ids = tokens;
+			if (speaker !== undefined) feeds.voice = new ort.Tensor('int64', BigInt64Array.of(BigInt(speaker)), [1]);
+			else feeds.style = new ort.Tensor('float32', style, [1, 256]);
+			feeds.speed = new ort.Tensor('float32', [speed], [1]);
+		}
 		if (extra) {
 			// The same 84 values and layout as Kale's .extra.bin voice file.
 			feeds.voice_prosody = new ort.Tensor('float32', extra.slice(0, 32), [1, 32]);
@@ -165,11 +233,13 @@ async function infer({ model, offset, bytes, ids, style, speed, speaker, extra }
 				feeds['voice_' + name] = new ort.Tensor('float32', [extra[80 + i]], [1, 1]);
 			});
 		}
-		feeds.speed = new ort.Tensor('float32', [speed], [1]);
 		output = await session.run(feeds);
-		const samples = output[session.outputNames[0]].data.slice();
-		if (!samples.length || !samples.every(Number.isFinite)) throw new Error('Invalid CPU speech samples.');
-		return { samples, threads };
+		const samples = output[session.outputNames[0]].data;
+		if (!samples.length) throw new Error('Invalid CPU speech samples.');
+		for (let i = 0; i < samples.length; i++) {
+			if (!Number.isFinite(samples[i])) throw new Error('Invalid CPU speech samples.');
+		}
+		return { samples: samples.slice(), threads };
 	} finally {
 		for (const tensor of Object.values(feeds)) tensor.dispose();
 		if (output) for (const tensor of Object.values(output)) tensor.dispose();

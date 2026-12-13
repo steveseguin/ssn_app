@@ -31,13 +31,20 @@ async function exercise({ base, vendor, testShared }) {
 		['kitten', 'Rosie', 'Jasper', 'nano'],
 		['paradee', 'en-heart', 'en-fable'],
 		['kale', 'kenzie', 'jack'],
+		['piper', 'pl_PL-gosia-medium', 'af_ZA-google-medium'],
+		['melo', 'ja', 'ko'],
 	] : [
 		['kokoro', 'af_aoede', 'af_heart'],
 		['kittenmini', 'en-eleanor', 'en-martha'],
 		['kitten', 'Rosie', 'Jasper'],
+		['melo', 'ja', 'ko'],
 	];
 	for (const [engine, voice, other, model = 'nano', dtype = 'auto'] of cases) {
 		const gpu = !cpu && engine !== 'kitten';
+		const [greeting, response, check, rate] = engine === 'melo' ?
+			['こんにちは。', '안녕하세요.', 'ありがとうございます。', 44100] : engine === 'piper' ?
+				['Dzień dobry.', 'Goeie môre almal.', 'Dziękuję za oglądanie.', 22050] :
+				['Hello.', 'Welcome to the live stream.', 'Welcome to the live stream.', 24000];
 		const options = {
 			engine, voice, model, speed: 1, dtype, device: gpu ? 'webgpu' : 'wasm',
 			stream: true, playbackOnly: true, threads: 1,
@@ -54,7 +61,7 @@ async function exercise({ base, vendor, testShared }) {
 			if (gpu && !first.chunks) throw Error(engine + ' skipped the initial GPU warmup');
 			let cancelled = false, emitted = false;
 			try {
-				await client.speak({ ...options, text: 'This line should be skipped.' }, {
+				await client.speak({ ...options, text: greeting }, {
 					onProgress(event) {
 						if (!cancelled && event.gpuInference === gpu) {
 							cancelled = true;
@@ -68,7 +75,7 @@ async function exercise({ base, vendor, testShared }) {
 				if (!cancelled || emitted || !/cancelled/i.test(error.message)) throw error;
 			}
 		}
-		const lines = [[voice, 'Hello.'], [other, 'Welcome to the live stream.'], [voice, 'Hello.']];
+		const lines = [[voice, greeting], [other, response], [voice, greeting]];
 		for (const [index, [speaker, text]] of lines.entries()) {
 			let starts = 0;
 			const start = performance.now();
@@ -90,9 +97,10 @@ async function exercise({ base, vendor, testShared }) {
 			async function measure(forceWasm) {
 				let samples = 0, energy = 0, peak = 0;
 				const result = await client.generate({
-					...options, forceWasm, noCache: true, text: 'Welcome to the live stream.',
+					...options, forceWasm, noCache: true, text: check,
 				}, event => {
 					if (!event.chunk) return;
+					if (event.sampleRate !== rate) throw Error(engine + ' changed the sample rate');
 					samples += event.chunk.length;
 					for (const value of event.chunk) {
 						energy += value * value;
@@ -106,7 +114,7 @@ async function exercise({ base, vendor, testShared }) {
 			}
 			const native = await measure(false);
 			const wasm = await measure(true);
-			if (Math.abs(native.samples - wasm.samples) > 4800 || Math.abs(native.db - wasm.db) > 2) {
+			if (Math.abs(native.samples - wasm.samples) > rate * 0.2 || Math.abs(native.db - wasm.db) > 2) {
 				throw Error(engine + ' desktop speech differs from the browser reference');
 			}
 		}
@@ -144,6 +152,30 @@ async function exercise({ base, vendor, testShared }) {
 			if (transferred !== 325532232 || pair.some(r => r.accelerator !== 'native' || !(r.audioMs > 100))) {
 				throw Error('Concurrent docks did not share a single Full Kokoro load');
 			}
+
+			// Close the first worker with an upload in flight. The second one
+			// must resume at a confirmed offset and speak with the complete graph.
+			const melo = { ...settings[0], engine: 'melo', voice: 'ja', dtype: 'auto' };
+			let interrupted = false, resumedAt;
+			peers[0].worker.addEventListener('message', ({ data }) => {
+				if (data.inference?.bytes && data.inference.offset >= 6 * 1024 * 1024 && !interrupted) {
+					interrupted = true;
+					peers[0].cancel();
+				}
+			});
+			try {
+				await peers[0].preload(melo);
+				throw Error('Melo transfer finished before cancellation');
+			} catch (error) {
+				if (!interrupted || !/cancelled/i.test(error.message)) throw error;
+			}
+			peers[1].worker.addEventListener('message', ({ data }) => {
+				if (data.inference?.bytes && resumedAt === undefined) resumedAt = data.inference.offset;
+			});
+			const resumed = await peers[1].generate({ ...melo, text: 'こんにちは。' }, () => {});
+			if (!(resumedAt > 0) || resumed.accelerator !== 'native' || !(resumed.audioMs > 100)) {
+				throw Error('Melo did not resume the interrupted upload');
+			}
 		} finally {
 			peers.forEach(peer => peer.stopWorker());
 		}
@@ -155,13 +187,15 @@ async function exercise({ base, vendor, testShared }) {
 			['kokoro', 'af_heart', 'q8', 'q8', true],
 			['kokoro', 'af_heart', 'auto', 'fp32', intel],
 			['kittenmini', 'en-eleanor', 'auto', 'int8', intel],
+			['melo', 'zh', 'auto', 'fp32', intel],
 		]) {
 			const options = {
 				engine, voice, dtype, device: 'auto', speed: 1, stream: true, playbackOnly: true, noCache: true,
 			};
 			await client.preload(options);
 			let starts = 0;
-			const r = await client.speak({ ...options, text: 'Hello.' }, { onStart() { starts++; } });
+			const text = engine === 'melo' ? '你好。' : 'Hello.';
+			const r = await client.speak({ ...options, text }, { onStart() { starts++; } });
 			const backend = r.accelerator || r.device;
 			if (backend !== (native ? 'native' : 'webgpu') || r.dtype !== precision || starts !== 1 || r.cached) {
 				throw Error(engine + ' automatic mode chose the wrong device or precision');
