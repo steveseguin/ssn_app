@@ -19161,9 +19161,11 @@ function sendSttStatus(request, status) {
     } catch (_) { }
 }
 
+const isolateWhisper = isMac || process.platform === "win32";
+
 function stopSttWorker(worker) {
     try {
-        if (isMac) worker.kill();
+        if (isolateWhisper) worker.kill();
         else worker.terminate();
     } catch (_) { }
 }
@@ -19172,9 +19174,9 @@ function createSttWorker() {
     sttWorkerCreateCount += 1;
     const cacheDir = getSttModelCacheDir();
     fs.mkdirSync(cacheDir, { recursive: true });
-    // Mac ONNX bindings can crash the whole app when Whisper and Kokoro
-    // use separate Node threads in one process. Start the helper on demand.
-    const worker = isMac
+    // Whisper and Kokoro can crash on macOS or load conflicting ONNX DLLs on Windows
+    // when Node threads share one process. Start the helper only for transcription.
+    const worker = isolateWhisper
         ? electron.utilityProcess.fork(STT_WORKER_PATH, [], {
             serviceName: 'SSApp Whisper',
             env: { ...process.env, SSAPP_STT_MODEL_ID: STT_MODEL_ID, SSAPP_STT_MODEL_CACHE_DIR: cacheDir },
@@ -19268,7 +19270,7 @@ function processSttQueue() {
         });
         const message = { id: request.id, audioBuffer: request.audioBuffer };
         // UtilityProcess can clone audio but only transfers MessagePorts.
-        if (isMac) worker.postMessage(message);
+        if (isolateWhisper) worker.postMessage(message);
         else worker.postMessage(message, [request.audioBuffer]);
     } catch (error) {
         if (sttActiveRequest === request) sttActiveRequest = null;

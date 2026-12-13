@@ -56,6 +56,35 @@ function createNoiseGenerator(seed) {
 	};
 }
 
+async function compareWhisperFeatures() {
+	const { WhisperProcessor, WhisperFeatureExtractor, Tensor } = await import('@huggingface/transformers');
+	const { shortClipProcessor } = require('../../resources/whisper-features');
+	const featureExtractor = new WhisperFeatureExtractor({
+		feature_extractor_type: 'WhisperFeatureExtractor',
+		sampling_rate: 16000, n_fft: 400, hop_length: 160, feature_size: 80,
+		n_samples: 480000, nb_max_frames: 3000,
+		padding_side: 'right', padding_value: 0, return_attention_mask: false,
+	});
+	const original = new WhisperProcessor({}, { feature_extractor: featureExtractor });
+	const fast = shortClipProcessor(original, Tensor);
+	assert.notStrictEqual(fast, original);
+	const noise = createNoiseGenerator(0x57484953);
+	for (const length of [4000, 4159, 4160, 4161, 320000]) {
+		const audio = new Float32Array(length);
+		if (length !== 4000) {
+			for (let i = 0; i < length; i++) audio[i] = noise() * 0.002;
+			audio[length - 1] = 1; // Last sample must survive the final overlapping windows.
+		}
+		const expected = (await original(audio)).input_features;
+		const actual = (await fast(audio)).input_features;
+		assert.deepStrictEqual(actual.dims, expected.dims);
+		assert.deepStrictEqual(actual.data, expected.data, 'Whisper features changed at ' + length + ' samples');
+		expected.dispose();
+		actual.dispose();
+	}
+	console.log('[cohost-stt-matrix] Whisper input features match the full 30-second processor');
+}
+
 function writeVariant(source, target, transform) {
 	const output = Buffer.from(source);
 	const data = inspectPcm16Wave(output);
@@ -94,6 +123,7 @@ function runE2e(variant) {
 
 async function run() {
 	assert(fs.existsSync(fixturePath), `Missing fixture: ${fixturePath}`);
+	await compareWhisperFeatures();
 	const source = fs.readFileSync(fixturePath);
 	inspectPcm16Wave(source);
 	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-cohost-stt-audio-'));

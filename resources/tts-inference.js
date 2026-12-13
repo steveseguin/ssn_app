@@ -24,7 +24,15 @@ const models = new Map([
 	['9fd6e76de4423df29f6f6585f95ede212dc1b5a16b7a486072041bfb6c495fc3', { size: 7953526 }], // fr
 	['4780c2f50d3f58a316ab97538be9fe0a0aef71f3e5f7ac41daa009781a01a2b8', { size: 7953526 }], // ru
 	['939c7307bba4f1df5972697330ee9e4d48842fa1c1a4bbdc4e0bb3f41eb9dc89', { size: 7953526 }], // hi
+	// Paradee 8M b569f5e and Kale Nano 5421c97
+	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee' }],
+	['4d5269974de4fba7a66f947608a9a5381b4e39c1a8a6073df6001ab7e7f76288', { size: 14767138, engine: 'kale' }],
 ]);
+
+function finiteVector(values, length, limit) {
+	return Array.isArray(values) && values.length === length &&
+		values.every(x => Number.isFinite(x) && Math.abs(x) <= limit);
+}
 
 function parseRequest(data) {
 	if (!models.has(data?.model)) return null;
@@ -35,10 +43,22 @@ function parseRequest(data) {
 		return { model, bytes, offset };
 	}
 	if (ids === undefined) return { model };
+	const { engine } = models.get(model);
+	const vocabSize = engine ? 178 : 65536;
 	if (!Array.isArray(ids) || ids.length < 2 || ids.length > 512 ||
-		!ids.every(id => Number.isInteger(id) && id >= 0 && id < 65536) ||
-		!Array.isArray(style) || style.length !== 256 || !style.every(x => Number.isFinite(x) && Math.abs(x) <= 100) ||
+		!ids.every(id => Number.isInteger(id) && id >= 0 && id < vocabSize) ||
 		!Number.isFinite(speed) || speed < 0.5 || speed > 3) return null;
+	if (engine && speed !== 1) return null;
+	if (engine === 'paradee') {
+		const { speaker } = data;
+		if (!Number.isInteger(speaker) || speaker < 0 || speaker >= 8) return null;
+		return { model, ids, speaker, speed };
+	}
+	if (!finiteVector(style, 256, 100)) return null;
+	if (engine === 'kale') {
+		if (!finiteVector(data.extra, 84, 1000)) return null;
+		return { model, ids, style, speed, extra: data.extra };
+	}
 	return { model, ids, style, speed };
 }
 
@@ -81,17 +101,19 @@ async function load(model, bytes) {
 	const kokoro = createRequire(require.resolve('kokoro-js'));
 	const ort = createRequire(kokoro.resolve('@huggingface/transformers'))('onnxruntime-node');
 	const graph = descriptor.optimize ? require('./tts-cpu-graph').optimizeSpeechGraph(bytes) : bytes;
+	// These small graphs see little benefit beyond four threads.
+	const modelThreads = descriptor.engine ? Math.min(4, threads) : threads;
 	const session = await ort.InferenceSession.create(graph, {
 		executionProviders: ['cpu'],
 		graphOptimizationLevel: 'all',
-		intraOpNumThreads: threads,
+		intraOpNumThreads: modelThreads,
 		interOpNumThreads: 1,
 		extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
 	});
-	return { session, ort };
+	return { session, ort, threads: modelThreads };
 }
 
-async function infer({ model, offset, bytes, ids, style, speed }) {
+async function infer({ model, offset, bytes, ids, style, speed, speaker, extra }) {
 	let entry = sessions.get(model);
 	if (!entry) {
 		let upload = uploads.get(model);
@@ -126,13 +148,23 @@ async function infer({ model, offset, bytes, ids, style, speed }) {
 	clearTimeout(entry.timer);
 	sessions.delete(model);
 	sessions.set(model, entry);
-	const { session, ort } = entry;
+	const { session, ort, threads } = entry;
 	const feeds = {};
 	let output;
 	try {
 		if (!ids) return { ready: true, threads };
 		feeds.input_ids = new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]);
-		feeds.style = new ort.Tensor('float32', style, [1, 256]);
+		if (speaker !== undefined) feeds.voice = new ort.Tensor('int64', BigInt64Array.of(BigInt(speaker)), [1]);
+		else feeds.style = new ort.Tensor('float32', style, [1, 256]);
+		if (extra) {
+			// The same 84 values and layout as Kale's .extra.bin voice file.
+			feeds.voice_prosody = new ort.Tensor('float32', extra.slice(0, 32), [1, 32]);
+			feeds.voice_prosody_col = new ort.Tensor('float32', extra.slice(32, 64), [1, 32, 1]);
+			feeds.voice_sound = new ort.Tensor('float32', extra.slice(64, 80), [1, 16]);
+			['pitch_floor', 'clamp_tail', 'clamp_thr', 'unvoice_hz'].forEach((name, i) => {
+				feeds['voice_' + name] = new ort.Tensor('float32', [extra[80 + i]], [1, 1]);
+			});
+		}
 		feeds.speed = new ort.Tensor('float32', [speed], [1]);
 		output = await session.run(feeds);
 		const samples = output[session.outputNames[0]].data.slice();

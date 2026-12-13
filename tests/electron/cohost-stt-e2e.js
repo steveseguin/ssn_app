@@ -12,7 +12,7 @@ const { spawn } = require('child_process');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const executableOverride = String(process.env.SSAPP_E2E_EXECUTABLE || '').trim();
-const electronPath = executableOverride ? path.resolve(executableOverride) : require('electron');
+const electronPath = executableOverride ? path.resolve(executableOverride) : process.env.SSAPP_TEST_ELECTRON || require('electron');
 const electronAppArgs = executableOverride ? [] : ['.'];
 const socialStreamRootPath = path.resolve(repoRoot, '..', 'social_stream');
 const socialStreamRoot = pathToFileURL(socialStreamRootPath + path.sep).href;
@@ -24,7 +24,7 @@ const testTtsLifecycle = process.env.SSAPP_STT_TEST_TTS === '1';
 const testActualQwen = process.env.SSAPP_STT_ACTUAL_QWEN === '1';
 const qwenProvider = String(process.env.SSAPP_STT_QWEN_PROVIDER || 'localqwen').trim();
 if (!/^localqwen(?:2b)?$/.test(qwenProvider)) throw new Error(`Unsupported Qwen test provider: ${qwenProvider}`);
-const modelCacheDir = path.resolve(repoRoot, '.codex-tmp', 'whisper-cache');
+const modelCacheDir = path.resolve(process.env.SSAPP_STT_MODEL_CACHE_DIR || path.join(repoRoot, '.codex-tmp', 'whisper-cache'));
 const userDataOverride = String(process.env.SSAPP_STT_USER_DATA_DIR || '').trim();
 const userDataDir = userDataOverride
 	? path.resolve(userDataOverride)
@@ -295,6 +295,8 @@ async function run() {
 			const responseType = document.getElementById('responseType');
 			responseType.value = ${testTtsLifecycle ? "'audio'" : "'text'"};
 			responseType.dispatchEvent(new Event('change', { bubbles: true }));
+			// Greeting is opt-in. The lifecycle and silence checks both expect it.
+			document.getElementById('greetOnConnect').checked = ${testTtsLifecycle || !expectSpeech};
 			const video = document.getElementById('videoSource');
 			const testDevices = window.__cohostE2eDevices || [];
 			video.innerHTML = '';
@@ -404,12 +406,11 @@ async function run() {
 				assert(statusPhases.includes('model-download-needed'), `Cold start did not report its download: ${JSON.stringify(statusPhases)}`);
 			}
 			if (testTtsLifecycle) {
-				const ttsState = await execInWindow(port, cohostWindow.id, `({
-					calls: window.__desktopTtsCalls || [],
-					events: window.__desktopRecognitionEvents || []
-				})`, 'read TTS recognition lifecycle');
-				assert(ttsState.calls.length >= 2, `Expected greeting and response TTS calls: ${JSON.stringify(ttsState)}`);
-				assert(ttsState.events.filter(event => event === 'start').length >= 2 && ttsState.events.includes('stop'), `Recognition did not pause and resume around TTS: ${JSON.stringify(ttsState)}`);
+				await waitForExecResult(port, cohostWindow.id, `(() => {
+					const events = window.__desktopRecognitionEvents;
+					return window.__desktopTtsCalls.length >= 2 && events.filter(event => event === 'start').length >= 2 &&
+						events.includes('stop') && events.lastIndexOf('start') > events.lastIndexOf('stop');
+				})()`, 'wait for greeting and response with recognition resumed', 15000);
 			}
 			if (testActualQwen) {
 				const qwenResult = await waitForExecResult(port, cohostWindow.id, `(() => {
@@ -468,6 +469,15 @@ async function run() {
 					return true;
 				})()`, 'mute local STT');
 				const mutedPromptCount = await waitForStablePromptCount(port, cohostWindow.id, 9000);
+				if (testTtsLifecycle) {
+					// The greeting stub tests microphone coordination. Also run real
+					// Kokoro between two real Whisper turns to catch native conflicts.
+					const wavSize = await execInWindow(port, cohostWindow.id, `(async () => {
+						const wav = await window.ninjafy.tts('Welcome back.', { voice: 'af_heart' });
+						return wav.byteLength;
+					})()`, 'synthesize after transcription');
+					assert(wavSize > 4844, 'Kokoro returned too little audio after Whisper');
+				}
 				await execInWindow(port, cohostWindow.id, `document.getElementById('muteMic').click(); true;`, 'unmute local STT');
 				await waitForExecResult(port, cohostWindow.id, `(window.__desktopSttPrompts || []).length > ${mutedPromptCount}`, 'wait for STT after unmute', 60000);
 			}

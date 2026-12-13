@@ -29,6 +29,8 @@ async function exercise({ base, vendor, testShared }) {
 		['kitten', 'Rosie', 'Jasper', 'micro'],
 		['kitten', 'Rosie', 'Jasper', 'mini'],
 		['kitten', 'Rosie', 'Jasper', 'nano'],
+		['paradee', 'en-heart', 'en-fable'],
+		['kale', 'kenzie', 'jack'],
 	] : [
 		['kokoro', 'af_aoede', 'af_heart'],
 		['kittenmini', 'en-eleanor', 'en-martha'],

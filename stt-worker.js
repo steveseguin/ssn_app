@@ -1,6 +1,8 @@
 'use strict';
 
 const threads = require('worker_threads');
+const { availableParallelism } = require('node:os');
+const { shortClipProcessor } = require('./resources/whisper-features');
 const parentPort = process.parentPort || threads.parentPort;
 const workerData = process.parentPort
 	? { modelId: process.env.SSAPP_STT_MODEL_ID, cacheDir: process.env.SSAPP_STT_MODEL_CACHE_DIR }
@@ -61,8 +63,16 @@ async function getTranscriber() {
 			cache_dir: cacheDir || null,
 			device: 'cpu',
 			dtype: 'q8',
+			session_options: {
+				intraOpNumThreads: Math.min(8, availableParallelism()),
+				interOpNumThreads: 1,
+				extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
+			},
 			progress_callback: handleModelProgress,
 		});
+		if (modelId === DEFAULT_MODEL_ID) {
+			transcriber.processor = shortClipProcessor(transcriber.processor, transformers.Tensor);
+		}
 		postStatus('model-ready', { modelLoadCount });
 		return transcriber;
 	})().catch((error) => {
