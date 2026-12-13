@@ -31,6 +31,8 @@ async function exercise({ base, vendor, testShared }) {
 		['kitten', 'Rosie', 'Jasper', 'nano'],
 		['paradee', 'en-heart', 'en-fable'],
 		['kale', 'kenzie', 'jack'],
+		['kaletiny', 'kenzie', 'jack'],
+		['nanoedge', 'af_heart', 'af_aoede'],
 		['piper', 'pl_PL-gosia-medium', 'af_ZA-google-medium'],
 		['melo', 'ja', 'ko'],
 	] : [
@@ -94,10 +96,11 @@ async function exercise({ base, vendor, testShared }) {
 		if (cpu) {
 			// Compare uncached samples after playback. Backend rounding and breath
 			// noise can vary, but duration and loudness should stay close.
-			async function measure(forceWasm) {
+			async function measure(forceWasm, expectBrowser = forceWasm) {
 				let samples = 0, energy = 0, peak = 0;
 				const result = await client.generate({
-					...options, forceWasm, noCache: true, text: check,
+					...options, forceWasm, noCache: true,
+					text: engine === 'kaletiny' ? 'I read a book yesterday. Today I will read a new one.' : check,
 				}, event => {
 					if (!event.chunk) return;
 					if (event.sampleRate !== rate) throw Error(engine + ' changed the sample rate');
@@ -107,12 +110,34 @@ async function exercise({ base, vendor, testShared }) {
 						peak = Math.max(peak, Math.abs(value));
 					}
 				});
-				if ((result.accelerator === 'native') === forceWasm || samples < 2400 || !(peak > 0.01 && peak <= 1)) {
+				if ((result.accelerator === 'native') === expectBrowser || samples < 2400 || !(peak > 0.01 && peak <= 1)) {
 					throw Error(engine + ' invalid CPU audio or wrong runtime');
 				}
 				return { samples, db: 10 * Math.log10(energy / samples) };
 			}
 			const native = await measure(false);
+			if (['kaletiny', 'nanoedge', 'kittenmini'].includes(engine)) {
+				// Lose the desktop session after warmup. The worker must replay
+				// this request locally, with no missing or duplicated speech.
+				let declined = false;
+				function decline(event) {
+					if (!event.data.inference?.ids) return;
+					event.stopImmediatePropagation();
+					declined = true;
+					event.ports[0].postMessage(null);
+					event.ports[0].close();
+				}
+				const worker = client.worker;
+				worker.addEventListener('message', decline, true);
+				try {
+					const fallback = await measure(false, true);
+					if (!declined || Math.abs(fallback.samples - native.samples) > rate * 0.2) {
+						throw Error(engine + ' failed to recover browser playback');
+					}
+				} finally {
+					worker.removeEventListener('message', decline, true);
+				}
+			}
 			const wasm = await measure(true);
 			if (Math.abs(native.samples - wasm.samples) > rate * 0.2 || Math.abs(native.db - wasm.db) > 2) {
 				throw Error(engine + ' desktop speech differs from the browser reference');

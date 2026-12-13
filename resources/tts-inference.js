@@ -25,8 +25,12 @@ const models = new Map([
 	['4780c2f50d3f58a316ab97538be9fe0a0aef71f3e5f7ac41daa009781a01a2b8', { size: 7953526 }], // ru
 	['939c7307bba4f1df5972697330ee9e4d48842fa1c1a4bbdc4e0bb3f41eb9dc89', { size: 7953526 }], // hi
 	// Paradee 8M b569f5e and Kale Nano 5421c97
-	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee' }],
-	['4d5269974de4fba7a66f947608a9a5381b4e39c1a8a6073df6001ab7e7f76288', { size: 14767138, engine: 'kale' }],
+	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee', maxThreads: 4 }],
+	['4d5269974de4fba7a66f947608a9a5381b4e39c1a8a6073df6001ab7e7f76288', { size: 14767138, engine: 'kale', maxThreads: 4 }],
+	// Kale Tiny ceb6082 with Ettin sentence context.
+	['8f255ef6f2b22c130cce15bdf92c5d420a821b2e5e39dbdef34064d52d6dc495', { size: 79902853, engine: 'kaletiny' }],
+	// Nano Edge 4a13cf6 and SSN's float32 decoder, including external weights.
+	['b408844964560e019a60614736f526425cba70aeead6ebbf8c5eef62498c965f', { size: 17856979, engine: 'nanoedge', maxThreads: 6 }],
 	// MiaoMint/MeloTTS-ONNX 7a50512b. Bounds match each graph's embedding tables.
 	['ec2ace54bb2343ea78a4db94f5dab01a8ad1c110b696ed8cdb50a41f67e7d657', { size: 170609358, engine: 'melo', vocab: 219, tones: 16, sid: 0 }], // ja
 	['137350733443bd77e05934c043c2753856dbb0c9649f1a6681f91a225e8d849b', { size: 170609357, engine: 'melo', vocab: 219, tones: 16, sid: 0 }], // ko
@@ -106,6 +110,22 @@ function parseRequest(data) {
 		if (!finiteVector(data.extra, 84, 1000)) return null;
 		return { model, ids, style, speed, extra: data.extra };
 	}
+	if (engine === 'kaletiny') {
+		const { extra, ettinIds, wordWeights, wordIndices } = data;
+		// Ettin includes the previous sentence. Each row averages the subword
+		// tokens for one word, and each phoneme selects one of those rows.
+		if (!finiteVector(extra, 20, 1000) ||
+			!Array.isArray(ettinIds) || ettinIds.length < 2 || ettinIds.length > 512 ||
+			// The 50,368-entry remap table also covers added start/end tokens.
+			!ettinIds.every(id => Number.isInteger(id) && id >= 0 && id < 50368) ||
+			!(wordWeights instanceof Float32Array)) return null;
+		const words = wordWeights.length / ettinIds.length;
+		if (!Number.isInteger(words) || words < 1 || words > 256 ||
+			!wordWeights.every(x => x >= 0 && x <= 1) ||
+			!Array.isArray(wordIndices) || wordIndices.length !== ids.length ||
+			!wordIndices.every(i => Number.isInteger(i) && i >= 0 && i < words)) return null;
+		return { model, ids, style, speed, extra, ettinIds, wordWeights, wordIndices };
+	}
 	return { model, ids, style, speed };
 }
 
@@ -134,6 +154,65 @@ async function release(model) {
 	await entry.session.release().catch(() => {});
 }
 
+// Treat all three Nano Edge stages as one cached voice. Keep intermediate
+// features and sample-rate noise in this worker, off the renderer IPC path.
+async function loadNanoEdge(ort, bytes, options) {
+	const stages = [];
+	const release = () => Promise.all(stages.map(stage => stage.release()));
+	async function stage(name, start, data, end) {
+		const session = await ort.InferenceSession.create(bytes.subarray(start, data), {
+			...options,
+			// The two small text stages don't benefit enough to keep separate thread pools.
+			intraOpNumThreads: name === 'decoder' ? options.intraOpNumThreads : 1,
+			externalData: [{ path: name + '.onnx.data', data: bytes.subarray(data, end) }],
+		});
+		stages.push(session);
+		return session;
+	}
+	try {
+		// Fixed offsets in the checksummed graph/data pairs from compact-engines.js.
+		await stage('text_encoder', 0, 406025, 6209033);
+		await stage('text_frames', 6209033, 6318758, 6592422);
+		await stage('decoder', 6592422, 7316411, bytes.length);
+	} catch (error) {
+		await release().catch(() => {});
+		throw error;
+	}
+	const [encoder, frames, decoder] = stages;
+	async function run({ input_ids: ids, style, speed }) {
+		const temps = {};
+		try {
+			// Match the worker's space tag (1) and unknown tag (0).
+			temps.tags = new ort.Tensor('int64', ids.data.map(id => id === 16n ? 1n : 0n), ids.dims);
+			const encoded = await encoder.run({ ids, tags: temps.tags, style, speed });
+			Object.assign(temps, encoded);
+			const count = encoded.dur.data.reduce((sum, n) => sum + Number(n), 0);
+			if (count < 1 || count > 2400) throw new Error('Invalid Nano Edge frame count.');
+			temps.frames = new ort.Tensor('float32', new Float32Array(count), [count]);
+			const features = await frames.run({ ...encoded, style, frames: temps.frames });
+			Object.assign(temps, features);
+			// Same white breath noise and slow pitch jitter as noiseInputs() in SSN.
+			const length = features.f0.data.length * 300;
+			const noise = new Float32Array(length), jitter = new Float32Array(length);
+			let slow = 0;
+			for (let i = 0; i < length; i += 2) {
+				const radius = Math.sqrt(-2 * Math.log(1 - Math.random()));
+				const angle = 2 * Math.PI * Math.random();
+				noise[i] = radius * Math.cos(angle);
+				noise[i + 1] = radius * Math.sin(angle);
+				slow += 0.00652 * (Math.random() + Math.random() - 1 - slow);
+				jitter[i] = jitter[i + 1] = slow * 2;
+			}
+			temps.noise = new ort.Tensor('float32', noise, [1, length]);
+			temps.jitter = new ort.Tensor('float32', jitter, [1, length]);
+			return await decoder.run({ ...features, style, noise: temps.noise, jitter: temps.jitter });
+		} finally {
+			for (const tensor of Object.values(temps)) tensor.dispose();
+		}
+	}
+	return { run, release, outputNames: decoder.outputNames };
+}
+
 async function load(model, bytes) {
 	if (createHash('sha256').update(bytes).digest('hex') !== model) throw new Error('Speech model checksum mismatch.');
 	const descriptor = models.get(model);
@@ -148,21 +227,22 @@ async function load(model, bytes) {
 	const kokoro = createRequire(require.resolve('kokoro-js'));
 	const ort = createRequire(kokoro.resolve('@huggingface/transformers'))('onnxruntime-node');
 	const graph = descriptor.optimize ? require('./tts-cpu-graph').optimizeSpeechGraph(bytes) : bytes;
-	// These small graphs see little benefit beyond four threads.
-	const small = descriptor.engine === 'paradee' || descriptor.engine === 'kale';
-	const modelThreads = small ? Math.min(4, threads) : threads;
-	const session = await ort.InferenceSession.create(graph, {
+	const modelThreads = Math.min(threads, descriptor.maxThreads || threads);
+	const options = {
 		executionProviders: ['cpu'],
 		graphOptimizationLevel: 'all',
 		enableMemPattern: descriptor.engine !== 'piper',
 		intraOpNumThreads: modelThreads,
 		interOpNumThreads: 1,
 		extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
-	});
+	};
+	const session = descriptor.engine === 'nanoedge' ?
+		await loadNanoEdge(ort, graph, options) : await ort.InferenceSession.create(graph, options);
 	return { session, ort, threads: modelThreads };
 }
 
-async function infer({ model, offset, bytes, ids, style, speed, speaker, extra, scales, tones }) {
+async function infer(request) {
+	const { model, offset, bytes, ids, style, speed, speaker, extra, scales, tones } = request;
 	let entry = sessions.get(model);
 	if (!entry) {
 		let upload = uploads.get(model);
@@ -225,12 +305,22 @@ async function infer({ model, offset, bytes, ids, style, speed, speaker, extra, 
 			feeds.speed = new ort.Tensor('float32', [speed], [1]);
 		}
 		if (extra) {
-			// The same 84 values and layout as Kale's .extra.bin voice file.
-			feeds.voice_prosody = new ort.Tensor('float32', extra.slice(0, 32), [1, 32]);
-			feeds.voice_prosody_col = new ort.Tensor('float32', extra.slice(32, 64), [1, 32, 1]);
-			feeds.voice_sound = new ort.Tensor('float32', extra.slice(64, 80), [1, 16]);
+			const { ettinIds, wordWeights, wordIndices } = request;
+			if (ettinIds) {
+				const length = ettinIds.length;
+				feeds.ettin_ids = new ort.Tensor('int64', BigInt64Array.from(ettinIds, BigInt), [1, length]);
+				// The tokenizer emits one unpadded sentence at a time.
+				feeds.ettin_mask = new ort.Tensor('int64', new BigInt64Array(length).fill(1n), [1, length]);
+				feeds.wavg = new ort.Tensor('float32', wordWeights, [1, wordWeights.length / length, length]);
+				feeds.widx = new ort.Tensor('int64', BigInt64Array.from(wordIndices, BigInt), [1, ids.length]);
+			} else {
+				feeds.voice_prosody = new ort.Tensor('float32', extra.slice(0, 32), [1, 32]);
+				feeds.voice_prosody_col = new ort.Tensor('float32', extra.slice(32, 64), [1, 32, 1]);
+			}
+			// Both Kale voice files end with the same 20 sound and pitch values.
+			feeds.voice_sound = new ort.Tensor('float32', extra.slice(-20, -4), [1, 16]);
 			['pitch_floor', 'clamp_tail', 'clamp_thr', 'unvoice_hz'].forEach((name, i) => {
-				feeds['voice_' + name] = new ort.Tensor('float32', [extra[80 + i]], [1, 1]);
+				feeds['voice_' + name] = new ort.Tensor('float32', [extra[extra.length - 4 + i]], [1, 1]);
 			});
 		}
 		output = await session.run(feeds);

@@ -5,7 +5,7 @@
 // macOS: node tests/electron/multistream-speech-e2e.js --encoder=videotoolbox --outputs=4 --seconds=60 --voice=mesm --stress
 // --luid=0,12345 --vendor=intel selects and verifies the WebGPU adapter independently of FFmpeg.
 // --device=webgpu or --device=wasm checks the backend actually reported by speech synthesis.
-// --voice=paradee or --voice=kale opens a desktop dock and requires native CPU synthesis.
+// Paradee, both Kale models and Nano Edge use a desktop dock and require native CPU synthesis.
 // --stress adds CPU load, speech variations, link stalls, disconnects and hardware encoder failure.
 // Requires FFmpeg on PATH with libx264, SRT, AAC and RTMP. The first speech run downloads model data.
 const assert = require('node:assert/strict');
@@ -45,8 +45,9 @@ assert(Number.isInteger(duration) && duration >= 10 && duration <= 14400);
 if (values.stress) assert(count >= 4 && duration >= 60, 'Stress needs four outputs and at least 60 seconds');
 assert(['cpu', 'amf', 'nvenc', 'qsv', 'videotoolbox'].includes(values.encoder));
 assert(values.encoder !== 'videotoolbox' || process.platform === 'darwin', 'Apple VideoToolbox requires macOS');
-assert(['off', 'kokoro', 'cpu', 'kittenmini', 'mesm', 'paradee', 'kale'].includes(values.voice));
-const expectNative = ['paradee', 'kale'].includes(values.voice);
+const nativeVoices = ['paradee', 'kale', 'kaletiny', 'nanoedge'];
+assert(['off', 'kokoro', 'cpu', 'kittenmini', 'mesm', ...nativeVoices].includes(values.voice));
+const expectNative = nativeVoices.includes(values.voice);
 assert(!values.device || (!expectNative && values.voice !== 'off' && ['wasm', 'webgpu'].includes(values.device)));
 assert(!values.luid || /^\d+,\d+$/.test(values.luid));
 assert(fs.existsSync(path.join(source, 'dock.html')), 'Set SSAPP_SOURCE to a Social Stream checkout');
