@@ -1177,6 +1177,12 @@ function configureContextBridge(){
 		if (window.top === window && ['https://socialstream.ninja', 'https://beta.socialstream.ninja'].includes(location.origin)
 			&& /^\/(?:beta\/)?(?:(?:(?:es|pt-br|ru|fr|de|ja|zh-cn|zh-tw|it|pl|ko|uk|ar|tr|cs|th|et)\/)?docs\/overlay-gallery|overlays\/editor)\.html$/.test(location.pathname)) {
 			const galleryPath = location.pathname;
+			if (galleryPath.endsWith('/docs/overlay-gallery.html')) {
+				contextBridge.exposeInMainWorld('ssappApplyChatPreset', (path, design) => {
+					if (location.pathname !== galleryPath || !navigator.userActivation.isActive) return Promise.resolve(false);
+					return ipcRenderer.invoke('ssapp:apply-chat-preset', path, design);
+				});
+			}
 			contextBridge.exposeInMainWorld('ssappGallerySession', () => {
 				if (location.pathname !== galleryPath || !navigator.userActivation.isActive) return null;
 				return ipcRenderer.sendSync('storageGet', ['streamID', 'password']);

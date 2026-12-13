@@ -305,6 +305,7 @@
         "provider": "generic",
         "url": "https://github.com/steveseguin/social_stream/releases/latest/download/"
       },
+      "asarUnpack": "node_modules/{bare-buffer,bare-fs,bare-path,bare-url}/prebuilds/**/*",
       "target": [
         {
           "target": "nsis",
@@ -331,6 +332,7 @@
       }
     },
     "linux": {
+      "asarUnpack": "node_modules/{bare-buffer,bare-fs,bare-path,bare-url}/prebuilds/**/*",
       "category": "Network;Chat",
       "icon": "assets/icons/png/256x256.png",
       "artifactName": "socialstreamninja_linux_v${version}_${arch}.${ext}",

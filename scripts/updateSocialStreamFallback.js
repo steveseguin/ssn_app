@@ -2,7 +2,7 @@ const fs = require('fs-extra');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { checkFallbackDependencies, isExcludedFallbackPath } = require('./check-fallback-dependencies');
+const { checkFallbackDependencies, createFallbackMatcher, isExcludedFallbackPath } = require('./check-fallback-dependencies');
 
 const REPO_URL = process.env.SSN_SOCIALSTREAM_REPO || 'https://github.com/steveseguin/social_stream.git';
 const BRANCH = process.env.SSN_SOCIALSTREAM_BRANCH || 'main';
@@ -70,6 +70,10 @@ const BASE_PATTERNS = [
     '/*.txt',
     '/actions/**',
     '/audio/**',
+    // Sound packs play from the website. Keep local effects and music used by games and the sound library.
+    '!/audio/packs/*/*.wav',
+    '!/audio/studio/ambience/*.ogg',
+    '!/audio/studio/music/listen-*.ogg',
     '/icons/**',
     '/js/**',
     '/libs/**',
@@ -131,6 +135,7 @@ const BASE_PATTERNS = [
     '/themes/featured-styles/artwork/**',
     '/img/**',
     '/sources/**',
+    '!/sources/graveyard/**',
     '/translations/**',
     '/thirdparty/NotoColorEmoji.ttf',
     '/thirdparty/NotoColorEmoji.full.ttf',
@@ -206,29 +211,8 @@ function normalizePatterns(basePatterns, extraPatterns) {
     return normalized;
 }
 
-function globToRegExp(pattern) {
-    const normalized = String(pattern || '').replace(/^\/+/, '').replace(/\\/g, '/');
-    let expression = '^';
-    for (let index = 0; index < normalized.length; index += 1) {
-        const character = normalized[index];
-        if (character === '*') {
-            if (normalized[index + 1] === '*') {
-                expression += '.*';
-                index += 1;
-            } else {
-                expression += '[^/]*';
-            }
-        } else if (character === '?') {
-            expression += '[^/]';
-        } else {
-            expression += character.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
-        }
-    }
-    return new RegExp(`${expression}$`);
-}
-
 function copyLocalFallback(sourceRoot, fallbackRoot, sparsePatterns) {
-    const matchers = sparsePatterns.map(globToRegExp);
+    const included = createFallbackMatcher(sparsePatterns);
     let copiedFiles = 0;
 
     function visit(directory) {
@@ -242,7 +226,7 @@ function copyLocalFallback(sourceRoot, fallbackRoot, sparsePatterns) {
                 continue;
             }
             if (!entry.isFile() && !entry.isSymbolicLink()) continue;
-            if (!matchers.some((matcher) => matcher.test(relativePath))) continue;
+            if (!included(relativePath)) continue;
             const destination = path.join(fallbackRoot, relativePath);
             fs.ensureDirSync(path.dirname(destination));
             fs.copySync(absolutePath, destination, { dereference: true });

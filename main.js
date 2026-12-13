@@ -804,6 +804,22 @@ function shouldUseTransparentWindowForUrl(url) {
     );
 }
 
+function isGameplayChat(url, features) {
+    return /(?:^|,)\s*ssngamechat=1(?:,|$)/.test(features) && hasUrlSearchParam(url, 'transparent') &&
+        (isSocialStreamRemoteUrl(url) || url.startsWith('file:')) &&
+        /\/(?:themes\/(?:compact-(?:clean|classic|glass)|vertical-chat)|stream-chat)\.html$/.test(getUrlPathForMatch(url));
+}
+
+function enableGameplayChat(view, url) {
+    view.setAlwaysOnTop(true);
+    // The frame has no title bar. Leave message text available for the
+    // existing right-click menu, including per-window click-through.
+    view.webContents.on('dom-ready', () => {
+        if (view.webContents.getURL() !== url) return;
+        view.webContents.insertCSS('.message .name, #chat .sender { -webkit-app-region: drag; }').catch(() => {});
+    });
+}
+
 function applyPlatformWindowCompatibility(config) {
     if (!config || typeof config !== 'object') return config;
     if (shouldUseWin10TransparencyCompat(config.frame, config.transparent)) {
@@ -4851,6 +4867,19 @@ ipcMain.handle('socialstream:resolve-cache-url', async (_event, relativePath, op
     }
 });
 
+ipcMain.handle('ssapp:apply-chat-preset', async (event, preset, design) => {
+    const sender = event.senderFrame;
+    if (!sender || sender !== event.sender.mainFrame || !mainWindow || mainWindow.isDestroyed()) return false;
+    if (!/^https:\/\/(?:beta\.)?socialstream\.ninja\/(?:beta\/)?(?:[a-z-]+\/)?docs\/overlay-gallery\.html(?:[?#]|$)/.test(sender.url)) return false;
+    if (event.sender.session !== session.fromPartition(getUserSessionPartitionName(currentSessionName))) return false;
+    if (typeof preset !== 'string' || preset.length > 180 || typeof design !== 'string' || design.length > 8192) return false;
+    const background = mainWindow.webContents.mainFrame.frames.find(frame => matchesSocialStreamPagePath(frame.url, 'background'));
+    if (!background) return false;
+    // Only the packaged setting mapper can write settings. Treat the URL parameters as data.
+    return background.executeJavaScript('typeof applyGalleryChatPreset === "function" && applyGalleryChatPreset(' +
+        JSON.stringify(preset) + ',' + JSON.stringify(design) + ')');
+});
+
 ipcMain.handle('ssapp:get-environment', async () => {
     let hasFallback = false;
     try {
@@ -5068,6 +5097,11 @@ function saveWindowState(window) {
     store.set(stateKey, stateToSave);
 }
 
+function isChatEditorUrl(url) {
+    return isSocialStreamRemoteUrl(url) && matchesSocialStreamPagePath(url, 'docs/overlay-gallery') &&
+        new URLSearchParams(new URL(url).hash.slice(1)).get('edit') === '1';
+}
+
 function loadWindowState(url, isMainWindow = false) {
     if (!url) {
         return store.get("windowState"); // Fallback for main window
@@ -5076,6 +5110,11 @@ function loadWindowState(url, isMainWindow = false) {
     for (const key of getWindowStateKeys(url, isMainWindow)) {
         const savedState = store.get(key);
         if (savedState) return savedState;
+    }
+
+    if (isChatEditorUrl(url)) {
+        const area = getDisplayWorkAreaBounds(screen.getDisplayMatching(mainWindow.getBounds()));
+        return {width: Math.min(1200, area.width), height: Math.min(800, area.height), x: null, y: null};
     }
 
     // Return appropriate defaults based on window type
@@ -11063,6 +11102,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             }
 
             const view = new BrowserWindow(config);
+            if (isGameplayChat(url, features)) enableGameplayChat(view, url);
 
             if (process.platform === "win32" && restoredWindowBounds) {
                 const applyDesiredBounds = () => {
@@ -19657,6 +19697,20 @@ app.on("ready", () => {
                 }
             });
 
+            if (isChatEditorUrl(url) && matchesSocialStreamPagePath(contents.getURL(), 'recover') &&
+                (isSocialStreamRemoteUrl(contents.getURL()) || contents.getURL().startsWith('file:')) &&
+                contents.session === session.fromPartition(getUserSessionPartitionName(currentSessionName))) {
+                const bounds = resolveWindowBoundsForUrl(url);
+                overrideBrowserWindowOptions.width = bounds.width;
+                overrideBrowserWindowOptions.height = bounds.height;
+                overrideBrowserWindowOptions.webPreferences.preload = path.join(__dirname, 'preload.js');
+            }
+            if (isGameplayChat(url, features) && isSocialStreamRemoteUrl(contents.getURL()) &&
+                matchesSocialStreamPagePath(contents.getURL(), 'docs/overlay-gallery')) {
+                contents.once('did-create-window', (view, details) => {
+                    if (details.url === url) enableGameplayChat(view, url);
+                });
+            }
             return {
                 action: 'allow',
                 overrideBrowserWindowOptions

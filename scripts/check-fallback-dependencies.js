@@ -8,10 +8,30 @@ function isExcludedFallbackPath(file) {
     return normalized === 'cloud' || normalized.startsWith('cloud/');
 }
 
+function globToRegExp(pattern) {
+    const escaped = pattern.replace(/^\/+/, '').replace(/\\/g, '/').replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    const source = escaped.replace(/\*\*|\*|\?/g, token => {
+        if (token === '**') return '.*';
+        return token === '*' ? '[^/]*' : '[^/]';
+    });
+    return new RegExp('^' + source + '$');
+}
+
 function matchesPattern(file, pattern) {
-    const escaped = pattern.replace(/^\//, '').split('**').map(part => part.split('*')
-        .map(piece => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*');
-    return new RegExp(`^${escaped}$`).test(file);
+    return globToRegExp(pattern).test(file);
+}
+
+function createFallbackMatcher(patterns) {
+    // Git's last matching rule wins, including explicit SSN_FALLBACK_EXTRA paths.
+    const rules = patterns.map(pattern => ({
+        include: !pattern.startsWith('!'),
+        regex: globToRegExp(pattern.replace(/^!/, ''))
+    })).reverse();
+    return file => {
+        if (isExcludedFallbackPath(file)) return false;
+        const rule = rules.find(rule => rule.regex.test(file));
+        return !!rule && rule.include;
+    };
 }
 
 function findReferences(text, file, inventory) {
@@ -47,8 +67,8 @@ function checkFallbackDependencies(root, patterns, optionalPatterns = []) {
     const files = execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
         { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\0').filter(Boolean);
     const inventory = new Set(files);
-    const included = file => !isExcludedFallbackPath(file) && patterns.some(pattern => matchesPattern(file, pattern));
-    const optional = file => optionalPatterns.some(pattern => matchesPattern(file, pattern));
+    const included = createFallbackMatcher(patterns);
+    const optional = createFallbackMatcher(optionalPatterns);
     const missing = [];
     for (const file of files) {
         if (!included(file)) continue;
@@ -64,4 +84,4 @@ function checkFallbackDependencies(root, patterns, optionalPatterns = []) {
     if (missing.length) throw new Error(`Fallback bundle omits required local assets:\n${missing.join('\n')}\nUpdate the bundle patterns before releasing.`);
     return { checkedFiles: files.filter(included).length };
 }
-module.exports = { checkFallbackDependencies, findReferences, matchesPattern, isExcludedFallbackPath };
+module.exports = { checkFallbackDependencies, createFallbackMatcher, findReferences, matchesPattern, isExcludedFallbackPath };

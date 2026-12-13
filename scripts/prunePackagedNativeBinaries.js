@@ -17,6 +17,43 @@ function removeIfExists(targetPath) {
   return true;
 }
 
+function pruneOtherPlatforms(nodeModulesRoot, platform, archName) {
+  const target = platform + '-' + archName;
+  for (const name of ['bare-buffer', 'bare-fs', 'bare-path', 'bare-url', 'bufferutil', 'utf-8-validate']) {
+    const root = path.join(nodeModulesRoot, name, 'prebuilds');
+    if (!fs.existsSync(path.join(root, target))) continue;
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name !== target) removeIfExists(path.join(root, entry.name));
+    }
+  }
+
+  const img = path.join(nodeModulesRoot, '@img');
+  if (!fs.existsSync(path.join(img, 'sharp-' + target))) return;
+  const foreign = platform === 'win32' ? /^sharp-(?:libvips-)?linux(?:musl)?-/ : /^sharp-win32-/;
+  for (const name of fs.readdirSync(img)) {
+    if (foreign.test(name)) removeIfExists(path.join(img, name));
+  }
+}
+
+// Reusing node_modules across Sharp upgrades can leave old versioned binaries beside the current pair.
+function pruneOldWindowsSharp(nodeModulesRoot, archName) {
+  const root = path.join(nodeModulesRoot, '@img', 'sharp-win32-' + archName);
+  const lib = path.join(root, 'lib');
+  if (!fs.existsSync(lib) || !fs.existsSync(path.join(root, 'package.json')) || !fs.existsSync(path.join(root, 'versions.json'))) return;
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const versions = JSON.parse(fs.readFileSync(path.join(root, 'versions.json'), 'utf8'));
+  const binding = `sharp-win32-${archName}-${pkg.version}.node`;
+  const vips = `libvips-cpp-${versions.vips}.dll`;
+  if (!fs.existsSync(path.join(lib, binding)) || !fs.existsSync(path.join(lib, vips))) return;
+
+  for (const name of fs.readdirSync(lib)) {
+    if (name === binding || name === vips) continue;
+    if (/^(?:sharp-win32-(?:x64|arm64)-\d+\.\d+\.\d+\.node|libvips-cpp-\d+\.\d+\.\d+\.dll)$/.test(name)) {
+      fs.unlinkSync(path.join(lib, name));
+    }
+  }
+}
+
 function validateMacSharp(resourcesDir, archName) {
   const asar = require('@electron/asar');
   const archive = path.join(resourcesDir, 'app.asar');
@@ -49,6 +86,10 @@ module.exports = async function prunePackagedNativeBinaries(context) {
     ? context.packager.getResourcesDir(context.appOutDir)
     : path.join(context.appOutDir, 'resources');
   const nodeModulesRoot = path.join(resourcesDir, 'app.asar.unpacked', 'node_modules');
+  if (context.electronPlatformName === 'win32' || context.electronPlatformName === 'linux') {
+    pruneOtherPlatforms(nodeModulesRoot, context.electronPlatformName, archName);
+  }
+  if (context.electronPlatformName === 'win32') pruneOldWindowsSharp(nodeModulesRoot, archName);
   if (context.electronPlatformName === 'darwin') validateMacSharp(resourcesDir, archName);
   const onnxRoots = [
     path.join(nodeModulesRoot, 'onnxruntime-node', 'bin', 'napi-v3'),

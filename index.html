@@ -1246,7 +1246,7 @@
             const extraParams = Array.isArray(options.extraParams) ? options.extraParams.slice() : [];
             // Resolve the popup language after any network or cache lookup.
             const getFrameParams = () => buildFrameQueryParams(pageName === 'popup.html'
-                ? [...extraParams, ...getLanguageExtraParams(), 'desktopLanguage']
+                ? [...extraParams, ...getLanguageExtraParams(), 'desktopLanguage', 'gamechat']
                 : extraParams);
             const appendFrameParams = (baseUrl, localBaseUrl) => {
                 if (!baseUrl) {
