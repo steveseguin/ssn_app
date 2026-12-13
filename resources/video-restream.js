@@ -43,6 +43,10 @@ const HARDWARE_ENCODERS = new Map([
 	['qsv', ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-async_depth', '1', '-forced_idr', '1']],
 	['amf', ['-c:v', 'h264_amf', '-quality', 'balanced', '-usage', 'lowlatency', '-forced_idr', '1']],
 ]);
+if (process.platform === 'darwin') {
+	// Keep software fallback visible in SSApp. At 30 fps, 60 frames matches the two-second join interval.
+	HARDWARE_ENCODERS.set('videotoolbox', ['-c:v', 'h264_videotoolbox', '-realtime', '1', '-allow_sw', '0', '-g', '60']);
+}
 
 function videoEncoder(value) {
 	return HARDWARE_ENCODERS.has(value) ? value : 'cpu';
@@ -907,9 +911,11 @@ class VideoRestream {
 				if (child.mediaError) child.mediaErrorTime = Date.now();
 			}
 			if (share || selected === 'cpu') return;
-			const videoError = /h264_(?:nvenc|qsv|amf)/i.test(line) &&
+			const videoError = /h264_(?:nvenc|qsv|amf|videotoolbox)/i.test(line) &&
 				/unknown encoder|encoder .*not found|error (?:while )?opening encoder|could not open encoder|no capable devices/i.test(line);
-			if (videoError || /unrecognized option '(?:forced.idr|zerolatency|async_depth)'/i.test(line)) child.encoderFailed = true;
+			const vtError = selected === 'videotoolbox' &&
+				/unrecognized option '(?:realtime|allow_sw)'|cannot create compression session/i.test(line);
+			if (videoError || vtError || /unrecognized option '(?:forced.idr|zerolatency|async_depth)'/i.test(line)) child.encoderFailed = true;
 		});
 		const previousBytes = previousJob?.rate.bytes || 0;
 		const previousSeconds = previousJob?.seconds || 0;

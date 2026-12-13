@@ -66,7 +66,8 @@ class MultistreamStress {
 	close() {
 		this.abort.abort();
 		for (const link of this.links) link.close();
-		this.load?.kill();
+		// The synthetic FFmpeg load can outlive SIGTERM on macOS. It has no output file to finalize.
+		this.load?.kill('SIGKILL');
 		clearInterval(this.meter);
 	}
 
@@ -99,7 +100,7 @@ class MultistreamStress {
 			'-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=60',
 			'-an', '-filter_threads', '1', '-c:v', 'libx264', '-threads', String(threads), '-preset', 'veryfast',
 			'-f', 'null', '-',
-		], { windowsHide: true, stdio: 'ignore', timeout: (seconds + 15) * 1000 });
+		], { windowsHide: true, stdio: 'ignore', killSignal: 'SIGKILL', timeout: (seconds + 15) * 1000 });
 		this.load.once('error', error => { this.log.error = error.message; });
 		let prior = cpuTimes();
 		this.meter = setInterval(() => {

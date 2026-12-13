@@ -169,7 +169,7 @@ Choose **Edit > Video output** for each stopped destination.
 
 - **Auto** copies compatible H.264 video. An established upload that falls behind can retry at lower quality.
 - **Passthrough** keeps the original H.264 resolution and frame rate. Choose settings in OBS that the destination accepts.
-- **Transcode** limits the resolution and bitrate at up to 30 fps. The default **Video encoder** is CPU (x264). To reduce CPU use, try NVIDIA NVENC, Intel Quick Sync or AMD AMF. These require a compatible GPU, driver and FFmpeg build. Keep libx264 available for Auto and CPU fallback.
+- **Transcode** limits the resolution and bitrate at up to 30 fps. The default **Video encoder** is CPU (x264). Hardware options include NVIDIA NVENC, Intel Quick Sync and AMD AMF. On macOS, choose **Apple VideoToolbox** for hardware H.264 encoding with an FFmpeg build that includes `h264_videotoolbox`. Keep libx264 available for Auto and CPU fallback.
 
 Check the encoder shown on the running destination. If the selected hardware encoder cannot start, SSApp tries the CPU once. A rejected stream key or invalid RTMPS certificate still needs attention.
 

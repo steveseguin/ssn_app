@@ -611,7 +611,7 @@ function renderVideoDestinations(panel, status) {
         label.append(mode);
         if (effective.mode === 'transcode') {
             const encoder = entry.active ? entry.activeEncoder : entry.encoder;
-            const names = { nvenc: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', amf: 'AMD AMF', cpu: 'CPU' };
+            const names = { nvenc: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', amf: 'AMD AMF', videotoolbox: 'Apple VideoToolbox', cpu: 'CPU' };
             if (names[encoder]) mode.textContent += ' · ' + names[encoder];
             if (entry.active && encoder === 'cpu' && entry.encoder !== 'cpu') mode.textContent += ' (fallback)';
         }
@@ -1080,6 +1080,9 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         }
     };
     const form = panel.querySelector('form');
+    if (typeof process !== 'undefined' && process.platform === 'darwin') {
+        form.elements.encoder.add(new Option('Apple VideoToolbox', 'videotoolbox'), 1);
+    }
     let editing = null;
     resumePanel.busy = () => busy || signin.disabled || !form.classList.contains('hidden');
     const dashboard = form.querySelector('[data-dashboard]');

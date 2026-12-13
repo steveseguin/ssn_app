@@ -2,6 +2,7 @@
 
 // Run from the SSApp checkout. All media endpoints are local to this test.
 // node tests/electron/multistream-speech-e2e.js --encoder=qsv --outputs=4 --seconds=60 --voice=kokoro
+// macOS: node tests/electron/multistream-speech-e2e.js --encoder=videotoolbox --outputs=4 --seconds=60 --voice=mesm --stress
 // --luid=0,12345 --vendor=intel selects and verifies the WebGPU adapter independently of FFmpeg.
 // --device=webgpu or --device=wasm checks the backend actually reported by speech synthesis.
 // --stress adds CPU load, speech variations, link stalls, disconnects and hardware encoder failure.
@@ -41,7 +42,8 @@ const count = Number(values.outputs);
 assert(Number.isInteger(count) && count >= 1 && count <= 8);
 assert(Number.isInteger(duration) && duration >= 10 && duration <= 14400);
 if (values.stress) assert(count >= 4 && duration >= 60, 'Stress needs four outputs and at least 60 seconds');
-assert(['cpu', 'amf', 'nvenc', 'qsv'].includes(values.encoder));
+assert(['cpu', 'amf', 'nvenc', 'qsv', 'videotoolbox'].includes(values.encoder));
+assert(values.encoder !== 'videotoolbox' || process.platform === 'darwin', 'Apple VideoToolbox requires macOS');
 assert(['off', 'kokoro', 'cpu', 'kittenmini', 'mesm'].includes(values.voice));
 assert(!values.device || (values.voice !== 'off' && ['wasm', 'webgpu'].includes(values.device)));
 assert(!values.luid || /^\d+,\d+$/.test(values.luid));
@@ -248,6 +250,7 @@ async function benchmark() {
 		executablePath: process.env.SSAPP_ELECTRON || require('electron'), cwd: root,
 		env: { ...process.env, SSAPP_USER_DATA_DIR: profile },
 		args: ['.', '--running-from-source', '--multiinstance', '--filesource=' + pathToFileURL(source + path.sep).href,
+			...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
 			...(values.luid ? ['--use-adapter-luid=' + values.luid] : [])],
 	});
 	try {
@@ -413,7 +416,8 @@ async function benchmark() {
 		throw error;
 	} finally {
 		stress?.close();
-		for (const child of processes) child.kill();
+		// A test receiver can still be blocked waiting for a connection.
+		for (const child of processes) child.kill('SIGKILL');
 		// An unresponsive renderer can prevent Electron's normal close from
 		// completing. Only exit the isolated app we launched for this test.
 		if (results.error) {
