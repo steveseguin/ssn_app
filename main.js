@@ -272,6 +272,9 @@ function notifyStartupFrameFailure(contents, url) {
     const target = new URL(url);
     if (target.protocol !== 'https:' || target.searchParams.get('ssapp') !== '2'
         || !/^\/(?:beta\/)?(?:popup|background)(?:\.html)?$/.test(target.pathname)) return;
+    // Electron reports the final URL after a redirect. The iframe keeps its
+    // original .html src, which the renderer compares including channel and query.
+    if (!target.pathname.endsWith('.html')) target.pathname += '.html';
     contents.send('ssapp:startup-frame-failed', target.href);
 }
 

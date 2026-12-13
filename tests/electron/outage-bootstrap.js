@@ -7,7 +7,7 @@ const { app, session, BrowserWindow } = require('electron');
 const root = path.resolve(__dirname, '../..');
 const site = path.resolve(process.env.SOCIAL_STREAM_SOURCE_DIR || path.join(root, '../social_stream'));
 app.setAppPath(root);
-global.__outage = { phase: 'offline', requests: [] };
+global.__outage = { phase: process.argv.includes('--test-start-online') ? 'online' : 'offline', requests: [] };
 const installed = new WeakSet();
 function installTransport(target) {
 	if (installed.has(target)) return;

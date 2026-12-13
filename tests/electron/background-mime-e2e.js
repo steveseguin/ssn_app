@@ -13,7 +13,7 @@ const { execFileSync } = require('child_process');
 const { _electron } = require('playwright-core');
 // Hidden background frames can stop animation frames on macOS; poll readiness by timer.
 const root = path.resolve(__dirname, '../..');
-const site = path.resolve(root, '../social_stream');
+const site = path.resolve(process.env.SOCIAL_STREAM_SOURCE_DIR || path.join(root, '../social_stream'));
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
 (async () => {
@@ -22,11 +22,29 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', ()
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
         '-days', '1', '-subj', '/CN=cache.socialstream.ninja'], { stdio: 'ignore', windowsHide: true });
     let phase = 'page-mime';
+    let fault;
     const seen = [];
     const sockets = new Set();
     const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
         const url = new URL(req.url, 'https://' + req.headers.host);
         const relative = decodeURIComponent(url.pathname).replace(/^\/steveseguin\/social_stream\/(main|beta)\//, '/').replace(/^\/(?:beta\/)?/, '');
+        // Let the app's initial fetch validate the real HTML. Only the iframe
+        // follows the redirect and encounters the failed document transfer.
+        if (fault && req.headers['sec-fetch-dest'] === 'iframe') {
+            if (relative === fault.panel + '.html') {
+                res.writeHead(302, { location: url.pathname.slice(0, -5) + url.search, 'cache-control': 'no-store' });
+                return res.end();
+            }
+            if (relative === fault.panel) {
+                seen.push({ phase, path: relative, host: url.hostname, failure: fault.failure });
+                if (fault.failure === 'empty') {
+                    res.writeHead(204, { 'cache-control': 'no-store' });
+                    return res.end();
+                }
+                res.writeHead(200, { 'content-type': 'text/html', 'content-length': 32768, connection: 'close' });
+                return res.end('<html><body>Incomplete');
+            }
+        }
         const file = path.resolve(site, relative || 'index.html');
         if (!file.startsWith(site + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
         const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
@@ -55,7 +73,7 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', ()
     let runtimeOutput = '';
     try {
         app = await _electron.launch({ executablePath: require('electron'), cwd: root,
-            args: [path.join(__dirname, 'outage-bootstrap.js'), '--multiinstance', '--no-hwa', '--ignore-certificate-errors'],
+            args: [path.join(__dirname, 'outage-bootstrap.js'), '--test-start-online', '--multiinstance', '--no-hwa', '--ignore-certificate-errors'],
             env: { ...process.env, SSAPP_USER_DATA_DIR: profile, SSAPP_PREFER_LOCAL_ASSETS: '0' } });
         for (const stream of [app.process().stdout, app.process().stderr]) {
             stream.on('data', chunk => {
@@ -64,7 +82,9 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', ()
             });
         }
         const main = await app.firstWindow();
-        await main.waitForFunction(() => document.getElementById('frame2').src.startsWith('file:'));
+        // The TLS test can start from the fixture site even before packaging
+        // creates an offline bundle. The startup outage test covers offline boot.
+        await main.waitForFunction(() => document.getElementById('frame2').src.startsWith('https:'));
         await app.evaluate(async ({ BrowserWindow, session }, proxyPort) => {
             const sessions = new Set([session.defaultSession, ...BrowserWindow.getAllWindows().map(w => w.webContents.session)]);
             for (const s of sessions) {
@@ -95,6 +115,40 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', ()
             console.log('PASS real HTTPS', phase);
         }
         await main.screenshot({ path: path.join(output, 'editor.png') });
+        for (const panel of ['background', 'popup']) {
+            const background = panel === 'background';
+            const page = background ? 'event-flow-editor' : 'streams';
+            const retry = main.locator('#' + panel + '-load-retry');
+            for (const failure of ['empty', 'truncated']) {
+                phase = panel + '-' + failure;
+                fault = { panel, failure };
+                await main.reload({ waitUntil: 'domcontentloaded' });
+                await main.locator('[data-page="' + page + '"]').click();
+                await retry.waitFor({ state: 'visible', timeout: 15000 });
+                const sibling = main.frames().find(frame => frame.url().includes(background ? '/popup.html' : '/background.html'));
+                assert(sibling, 'Unaffected panel loaded');
+                const original = await sibling.evaluate(() => performance.timeOrigin);
+                await main.waitForTimeout(1000);
+                const attempts = seen.filter(row => row.phase === phase && row.failure).map(row => row.host);
+                const cache = 'cache.socialstream.ninja';
+                const hosted = 'socialstream.ninja';
+                assert.deepStrictEqual(attempts, background ? [cache, cache] : [hosted, hosted, cache], phase);
+                fault = null;
+                await retry.click();
+                await main.waitForFunction(() => ['frame1', 'frame2'].every(id => {
+                    const frame = document.getElementById(id);
+                    return frame.src.startsWith('https:') && !frame.startup;
+                }), null, { polling: 100, timeout: 15000 });
+                const restored = main.frames().find(frame => frame.url().includes('/' + panel + '.html'));
+                assert(restored, 'The requested panel was reloaded');
+                await restored.waitForFunction(isBackground => isBackground
+                    ? window.ssappBackgroundLoadState?.status === 'ready' && window.streamID === 'mimefixture'
+                    : window.ssapp && typeof window.update === 'function', background, { polling: 100, timeout: 10000 });
+                assert(await retry.isHidden(), 'Retry prompt cleared after recovery');
+                assert.strictEqual(await sibling.evaluate(() => performance.timeOrigin), original, 'Sibling kept its state');
+                console.log('PASS real HTTPS redirected', phase);
+            }
+        }
         fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(seen, null, 2));
         // Deliver replies queued before shutdown after their real target window closes.
         await app.evaluate(({ BrowserWindow, ipcMain }, output) => {
