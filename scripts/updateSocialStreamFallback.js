@@ -102,6 +102,8 @@ const BASE_PATTERNS = [
     '/settings/**',
     '/shared/**',
     // The popup opens Grand Prix and Pixel Pals previews locally.
+    '/games/catalog.js',
+    '/games/phraseguess.html',
     '/games/grandprix.html',
     '/games/grandprix.js',
     '/games/pixelpals.html',

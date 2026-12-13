@@ -265,6 +265,16 @@ function isSocialStreamRemoteUrl(urlValue) {
     }
 }
 
+// No DOMContentLoaded is delivered for a 204 or a broken document transfer.
+function notifyStartupFrameFailure(contents, url) {
+    if (!mainWindow || mainWindow.isDestroyed() || contents !== mainWindow.webContents
+        || !isSocialStreamRemoteUrl(url)) return;
+    const target = new URL(url);
+    if (target.protocol !== 'https:' || target.searchParams.get('ssapp') !== '2'
+        || !/^\/(?:beta\/)?(?:popup|background)(?:\.html)?$/.test(target.pathname)) return;
+    contents.send('ssapp:startup-frame-failed', target.href);
+}
+
 // Classify the download's window, not individual embedded frames. Preserve local/app
 // exports and configured main-page recordings; protect against external-window collisions.
 function isExternalAutoDownload(webContents, filesource) {
@@ -4534,6 +4544,58 @@ async function resolveBundledSocialStreamRoot(branch = 'main') {
     return null;
 }
 
+// Keep the last startup problem for each panel in this window only, so
+// enabling reports after a failure can include it in the existing snapshot.
+let startupDiagnostics = {};
+const backgroundDownloads = new WeakMap();
+
+function panelStartupDetails(panel, status, resource, timing) {
+    const path = String(resource || '').split(/[?#]/, 1)[0].replace(/^\.\//, '');
+    const valid = panel === 'popup' ? /^popup\.(?:html|js)$/.test(path)
+        : /^(?:background\.html|[\w-]+(?:\/[\w-]+)*\.js)$/.test(path);
+    return {
+        panel, status,
+        resource: valid && path.length <= 180 ? path : panel + '.html',
+        elapsedMs: Math.max(0, Math.round(Number(timing?.elapsedMs) || 0)),
+        recoveryAttempts: Math.max(0, Math.round(Number(timing?.recoveryAttempts) || 0))
+    };
+}
+
+ipcMain.on('ssapp:panel-startup', async (event, details) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+        || event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    const { panel, status, resource } = details || {};
+    if (!['popup', 'background'].includes(panel)
+        || !['failed', 'stalled', 'retrying', 'recovered'].includes(status)) return;
+    const startup = panelStartupDetails(panel, status, resource, details);
+    // Script failures already carry the loader's full diagnostics below.
+    if (panel === 'background' && status === 'failed' && startup.resource !== 'background.html') return;
+    const previous = startupDiagnostics[panel];
+    if (panel === 'popup' && (status === 'recovered' || (status === 'retrying' && previous?.status === 'stalled'))
+        && previous?.resource) startup.resource = previous.resource;
+    startupDiagnostics[panel] = startup;
+    if (panel === 'popup' && status === 'stalled') {
+        // A parser-blocking script can hold DOMContentLoaded indefinitely.
+        // Ask only about the menu entry point, never collect the page URL.
+        try {
+            const frame = event.sender.mainFrame.frames.find(child =>
+                isSocialStreamRemoteUrl(child.url) && matchesSocialStreamPagePath(child.url, 'popup'));
+            if (frame && await Promise.race([
+                frame.executeJavaScript(`(() => {
+                    const script = document.scripts[document.scripts.length - 1];
+                    return document.readyState === 'loading' && !!script?.src
+                        && new URL(script.src).pathname === new URL('./popup.js', location.href).pathname;
+                })()`),
+                new Promise(resolve => setTimeout(resolve, 500, false))
+            ])) startup.resource = 'popup.js';
+        } catch (_) { /* The frame may already have navigated. */ }
+        if (startupDiagnostics[panel] !== startup) return;
+    }
+    if (status === 'failed' || status === 'stalled') {
+        reporter.report(panel + '_load_failed', panel + ' startup ' + status, { startup });
+    }
+});
+
 async function getBackgroundDiagnostics(expectedUrl) {
     if (!mainWindow || mainWindow.isDestroyed()) return null;
     const frame = mainWindow.webContents.mainFrame.frames.find(child => {
@@ -4565,7 +4627,10 @@ async function getBackgroundDiagnostics(expectedUrl) {
             sanitizerLoaded: typeof window.filterXSS === 'function',
             loader: window.ssappBackgroundLoadState || null, customScripts };
     })()`);
-    return { ...dependencies, url: frame.url };
+    const download = backgroundDownloads.get(frame);
+    const resource = dependencies.loader?.currentScript || dependencies.loader?.failures?.[0]?.script;
+    const scriptRetries = resource && download?.path === resource ? download.retries : 0;
+    return { ...dependencies, url: frame.url, scriptRetries };
 }
 
 function backgroundReportContext(dependencies) {
@@ -4672,7 +4737,7 @@ ipcMain.handle('ninjachatter:audience-room', async (event, request = {}) => {
     throw new Error('Unsupported audience connection operation.');
 });
 
-ipcMain.handle('socialstream:background-dependencies', async (event, expectedUrl) => {
+ipcMain.handle('socialstream:background-dependencies', async (event, expectedUrl, timing) => {
     if (!mainWindow || mainWindow.isDestroyed()
         || event.sender !== mainWindow.webContents
         || event.senderFrame !== mainWindow.webContents.mainFrame) {
@@ -4681,8 +4746,14 @@ ipcMain.handle('socialstream:background-dependencies', async (event, expectedUrl
     // Read only the selected child frame. The file:// app UI cannot inspect a
     // healthy HTTPS background directly because of browser origin isolation.
     const dependencies = await getBackgroundDiagnostics(expectedUrl);
-    if (dependencies?.loader?.status === 'failed') {
-        reporter.report('background_load_failed', 'Background initialization failed', backgroundReportContext(dependencies));
+    if (dependencies?.loader?.status === 'failed' && !dependencies.loader.pageFailed) {
+        const resource = dependencies.loader.currentScript || dependencies.loader.failures?.[0]?.script;
+        const startup = panelStartupDetails('background', 'failed', resource, timing || startupDiagnostics.background);
+        if (timing) startup.recoveryAttempts += dependencies.scriptRetries;
+        startupDiagnostics.background = startup;
+        reporter.report('background_load_failed', 'Background initialization failed', {
+            ...backgroundReportContext(dependencies), startup
+        });
     }
     return dependencies;
 });
@@ -4696,8 +4767,12 @@ ipcMain.handle('socialstream:fetch-background-script', async (event, relativePat
     }
     const target = new URL(relativePath, frame.url);
     if (target.origin !== new URL(frame.url).origin) throw new Error('Background scripts must use their own source origin.');
-    return require('./resources/background-script-loader').fetchBackgroundScript(target.href,
-        (url, options) => event.sender.session.fetch(url, options));
+    const download = { path: relativePath, retries: -1 };
+    backgroundDownloads.set(frame, download);
+    return require('./resources/background-script-loader').fetchBackgroundScript(target.href, (url, options) => {
+        download.retries++;
+        return event.sender.session.fetch(url, options);
+    });
 });
 
 ipcMain.handle('socialstream:resolve-file-url', async (_event, relativePath, options = {}) => {
@@ -10732,6 +10807,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         });
         wc.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
             if (isMainFrame === false) return;
+            if (!_isInPlace) startupDiagnostics = {};
             if (!_isInPlace) localMediaService?.videoFeeds.releasePreviews();
             mainWindowReadyForInjectorToasts = false;
         });
@@ -10764,13 +10840,20 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
     mainWindow.args = args; // storing settings
     if (mainWindow && mainWindow.webContents) {
         mainWindow.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+            if (details.statusCode === 204 && details.resourceType === 'subFrame'
+                && mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id) {
+                // Let Chromium finish the no-content navigation before retrying the same URL.
+                setTimeout(notifyStartupFrameFailure, 150, mainWindow.webContents, details.url);
+            }
             // Only normalize the two bootstrap resources in our own app window.
             // The HTML is checked by resolveSocialStreamPage before navigation;
             // subsequent scripts are downloaded and parsed by the recovery bridge.
             if (mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id && details.statusCode === 200
                 && isSocialStreamRemoteUrl(details.url)) {
                 const resourcePath = getUrlPathForMatch(details.url);
-                const mime = details.resourceType === 'subFrame' && /^\/(?:beta\/)?background\.html$/.test(resourcePath)
+                const mime = details.resourceType === 'subFrame' && (/^\/(?:beta\/)?background\.html$/.test(resourcePath)
+                    || (/^\/(?:beta\/)?background$/.test(resourcePath) && details.url.startsWith('https:')
+                        && new URL(details.url).searchParams.get('ssapp') === '2'))
                     ? 'text/html; charset=utf-8'
                     : details.resourceType === 'script' && /^\/(?:beta\/)?loader\.js$/.test(resourcePath)
                         ? 'application/javascript; charset=utf-8' : null;
@@ -11844,7 +11927,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         event.preventDefault();
     });
 
-    mainWindow.webContents.on("did-fail-load", function (e) {
+    mainWindow.webContents.on("did-fail-load", function (e, errorCode, description, url, isMainFrame) {
+        // ERR_CONTENT_LENGTH_MISMATCH. Never retry cancellations during a channel switch.
+        if (!isMainFrame && errorCode === -354) notifyStartupFrameFailure(this, url);
         console.error("failed to load");
         console.error(e);
         //quitApp();
@@ -20622,7 +20707,8 @@ async function sendErrorReportingEnabledSnapshot() {
             {
                 trigger: 'enable_error_reporting',
                 platform: process.platform,
-                backgroundDiagnostics: await getBackgroundReportContext(),
+                startupDiagnostics,
+                backgroundDiagnostics: await getBackgroundReportContext(2000),
                 tiktokDiagnostics: await getTikTokDiagnosticReportContext(),
                 llmDiagnostics: llmRequestDiagnostics.getRecent()
             }
@@ -20686,6 +20772,7 @@ async function promptAndSendManualIssueReport() {
                 trigger: 'manual_issue_report',
                 description: cleanedDescription,
                 platform: process.platform,
+                startupDiagnostics,
                 backgroundDiagnostics: await getBackgroundReportContext(2000),
                 connectionDiagnostics: await getManualConnectionReportContext(),
                 tiktokDiagnostics: await getTikTokDiagnosticReportContext(),

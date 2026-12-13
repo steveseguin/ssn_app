@@ -345,14 +345,56 @@ const ssappFallbackBridge = {
 	}
 };
 
+// Recover a missing menu document or entry script. Runtime errors and
+// optional shared/*/popup.js scripts must not reload a working menu.
+if (window.top !== window && location.protocol === 'https:'
+	&& ['cache.socialstream.ninja', 'socialstream.ninja', 'beta.socialstream.ninja'].includes(location.hostname)
+	&& /^\/(?:beta\/)?popup(?:\.html)?$/.test(location.pathname)
+	&& new URLSearchParams(location.search).get('ssapp') === '2') {
+	let reported = false;
+	const reportPopup = (type, resource) => {
+		if (reported) return;
+		reported = true;
+		window.parent.postMessage({ type, resource, path: location.pathname }, '*');
+	};
+	document.addEventListener('DOMContentLoaded', () => {
+		// An empty or unparseable 200 response can fire load on the script tag.
+		// These declarations exist even when popup.js throws during execution.
+		if (process.contextIsolated) return;
+		if (typeof window.update !== 'function' && typeof window.miniTranslate !== 'function' && !window.ssapp) {
+			reportPopup('ssapp:popup-load-failed', document.querySelector('script[src*="popup.js"]') ? 'popup.js' : 'popup.html');
+		} else if (!window.ssapp && typeof window.popupStartupSettingsHydrated !== 'boolean') {
+			// The script started executing. Only a user action may run it again.
+			reportPopup('ssapp:popup-init-failed', 'popup.js');
+		} else {
+			reportPopup('ssapp:popup-ready');
+		}
+	});
+	document.addEventListener('error', event => {
+		if (!event.isTrusted || event.target?.tagName !== 'SCRIPT' || !event.target.src) return;
+		const script = new URL(event.target.src);
+		if (script.origin !== location.origin || script.pathname !== new URL('./popup.js', location.href).pathname) return;
+		reportPopup('ssapp:popup-load-failed', 'popup.js');
+	}, true);
+}
+
 // The static loader tag itself can be rejected by nosniff or receive an outage
 // page. DOMContentLoaded waits for that non-async tag, so this cannot race a
 // still-downloading original loader and execute it twice.
 document.addEventListener('DOMContentLoaded', async () => {
 	if (location.protocol !== 'https:'
 		|| !['cache.socialstream.ninja', 'socialstream.ninja', 'beta.socialstream.ninja'].includes(location.hostname)
-		|| !/^\/(?:beta\/)?background\.html$/.test(location.pathname)
+		|| !/^\/(?:beta\/)?background(?:\.html)?$/.test(location.pathname)
 		|| typeof window.loadScriptsInOrder === 'function') return;
+	// The mirror can redirect the app's background iframe to an extensionless URL.
+	const appFrame = window.top !== window && new URLSearchParams(location.search).get('ssapp') === '2';
+	if (location.pathname.endsWith('/background') && !appFrame) return;
+	// A cut-off page can have a valid title and stylesheet but no dashboard.
+	// Never inject the loader into a document missing the elements it uses.
+	if (appFrame && !document.querySelector('script[src*="loader.js"]') && !document.getElementById('debugOutput')) {
+		window.ssappBackgroundLoadState = { status: 'failed', pageFailed: true, currentScript: '', failures: [] };
+		return;
+	}
 	window.ssappBackgroundLoadState = { status: 'loading', currentScript: './loader.js', failures: [] };
 	try {
 		const result = await ssappFallbackBridge.fetchBackgroundScript('./loader.js');

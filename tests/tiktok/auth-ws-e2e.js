@@ -9,7 +9,7 @@ delete process.env.SSAPP_TIKTOK_AUTH_WS_ALLOWED_HOSTS;
 
 const FAKE_SESSION_ID = 'abc123def456';
 const FAKE_TT_TARGET_IDC = 'alisg';
-const EULER_HOST = 'tiktok.eulerstream.com';
+const EULER_HOST = 'api.eulerstream.com';
 
 let passed = 0;
 let failed = 0;
@@ -151,12 +151,36 @@ test('auto + session → authenticateWs=true in options', () => {
 	const m = createManager(FAKE_SESSION_ID, FAKE_TT_TARGET_IDC, 'auto');
 	const opts = m.buildConnectionOptions(false);
 	assert.strictEqual(opts.authenticateWs, true, 'authenticateWs should be true');
+	assert.strictEqual(new URL(tiktokConnector.SignConfig.basePath).host, EULER_HOST);
+	assert.deepStrictEqual(opts.session, {
+		cookie: { type: 'cookie', value: { sessionId: FAKE_SESSION_ID, ttTargetIdc: FAKE_TT_TARGET_IDC } }
+	});
 });
 
 test('auto + no session → no authenticateWs in options', () => {
 	const m = createManager(null, null, 'auto');
 	const opts = m.buildConnectionOptions(false);
 	assert.strictEqual(opts.authenticateWs, undefined, 'authenticateWs should not be set');
+	assert.strictEqual(opts.session, undefined);
+});
+
+test('auto does not forward the login to an overridden signing service', () => {
+	const serviceUrl = 'https://other.example';
+	const custom = createManager(FAKE_SESSION_ID, FAKE_TT_TARGET_IDC, 'auto', { serviceUrl });
+	assert.strictEqual(custom.buildConnectionOptions(false).session, undefined);
+	const config = tiktokConnector.SignConfig;
+	const original = config.basePath;
+	try {
+		const m = createManager(FAKE_SESSION_ID, FAKE_TT_TARGET_IDC, 'auto');
+		for (const url of [serviceUrl, `http://${EULER_HOST}`, `https://${EULER_HOST}.example`]) {
+			config.basePath = url;
+			const opts = m.buildConnectionOptions(false);
+			assert.strictEqual(opts.authenticateWs, undefined);
+			assert.strictEqual(opts.session, undefined);
+		}
+	} finally {
+		config.basePath = original;
+	}
 });
 
 test('auto + session + ttTargetIdc → signApiKey not set (no custom key)', () => {
@@ -188,6 +212,7 @@ test('legacy mode → authenticateWs never set', () => {
 	const m = createManager(FAKE_SESSION_ID, FAKE_TT_TARGET_IDC, 'auto');
 	const opts = m.buildConnectionOptions(true);
 	assert.strictEqual(opts.authenticateWs, undefined);
+	assert.strictEqual(opts.session, undefined);
 });
 
 test('custom + session + loopback → authenticateWs=true', () => {

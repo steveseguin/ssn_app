@@ -97,7 +97,7 @@ const env = {
     isDevMode: () => false
 };
 
-const EULER_SIGNING_HOST = 'tiktok.eulerstream.com';
+const EULER_SIGNING_HOST = 'api.eulerstream.com';
 let activeAuthWsHostRef = { count: 0, host: null };
 
 const SIGNING_SERVICE_HELP_URL = (process.env.SSAPP_TIKTOK_SIGNING_GUIDE_URL && process.env.SSAPP_TIKTOK_SIGNING_GUIDE_URL.trim())
@@ -4980,6 +4980,12 @@ class ConnectionManager {
             const authenticatedWsHost = this.resolveAuthenticatedWebsocketBootstrapHost();
             if (authenticatedWsHost) {
                 options.authenticateWs = true;
+                if (this.signingProvider === 'auto') {
+                    // The connector reads the WebSocket login from its per-connection cookie jar.
+                    options.session = {
+                        cookie: { type: 'cookie', value: { sessionId: this.sessionId, ttTargetIdc: this.ttTargetIdc } }
+                    };
+                }
             }
 
         const localProvider = usingLocalSigner
@@ -5171,6 +5177,13 @@ class ConnectionManager {
             return null;
         }
 
+        if (this.signingProvider === 'auto') {
+            // A custom URL or SIGN_API_URL override must not inherit the saved TikTok login.
+            const origin = `https://${EULER_SIGNING_HOST}`;
+            if (SignConfig.basePath !== origin || (this.signingConfig?.serviceUrl && this.signingConfig.serviceUrl !== origin)) {
+                return null;
+            }
+        }
         if (this.signingProvider === 'auto' || this.signingProvider === 'euler-ws') {
             this.authenticatedWsBootstrapHost = EULER_SIGNING_HOST;
             return EULER_SIGNING_HOST;
@@ -5951,6 +5964,7 @@ class ConnectionManager {
             apiKey: connectionOptions.signApiKey || defaultEulerApiKey,
             baseOptions: {
                 ...SignConfig.baseOptions,
+                ...(connectionOptions.session ? { maxRedirects: 0 } : {}),
                 headers: { ...defaultEulerHeaders },
                 timeout: this.signRequestTimeoutMs,
                 timeoutErrorMessage: `Sign server request timed out after ${this.signRequestTimeoutMs}ms`,

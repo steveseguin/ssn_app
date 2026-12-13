@@ -243,6 +243,10 @@
                 <div id="popup-handle" class="overlay-handle" role="button" tabindex="0" aria-controls="frame1"
                     aria-expanded="true" aria-label="Hide chat panel"
                     title="Hide chat panel">&#9654;</div>
+                <div id="popup-load-status" role="status" hidden>
+                    <span id="popup-load-message"></span>
+                    <button id="popup-load-retry" type="button">Retry loading</button>
+                </div>
                 <iframe id="frame1" class="loading" style="height:100%;width:100%"
                     allow="autoplay *; camera *; clipboard-write *; encrypted-media *; fullscreen *; geolocation *; microphone *; midi *; usb *"></iframe>
             </div>
@@ -1203,6 +1207,32 @@
             return [getSsappStaticBase(branch), getSsappHostedBase(branch)];
         }
 
+        // fetch resolves on headers. Allow slow downloads while bytes keep arriving.
+        async function readStartupText(response, timeoutMs) {
+            if (!response.body?.getReader) return response.text();
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let text = '';
+            let timer;
+            let timedOut = false;
+            try {
+                while (true) {
+                    timer = setTimeout(() => {
+                        timedOut = true;
+                        reader.cancel().catch(() => {});
+                    }, timeoutMs);
+                    const { done, value } = await reader.read();
+                    clearTimeout(timer);
+                    if (timedOut) throw new DOMException('Request timed out', 'AbortError');
+                    if (done) return text + decoder.decode();
+                    text += decoder.decode(value, { stream: true });
+                }
+            } finally {
+                clearTimeout(timer);
+                reader.releaseLock();
+            }
+        }
+
         async function resolveSocialStreamPage(pageName, options = {}) {
             const env = await ensureSsappEnvironment();
             const branch = options.branch || (isBetaMode ? 'beta' : 'main');
@@ -1292,7 +1322,10 @@
 
             const resolveRemote = async () => {
                 for (const remoteBranch of remoteBranches) {
-                    const remoteBases = getSsappRemoteBases(remoteBranch);
+                    if (options.popupMirrorOnly && remoteBranch !== branch) continue;
+                    const remoteBases = options.popupMirrorOnly
+                        ? [getSsappStaticBase(remoteBranch)]
+                        : getSsappRemoteBases(remoteBranch);
                     // Load settings alongside the channel's current speech scripts and workers.
                     // The static mirror can serve valid but older menus. Keep it for outages.
                     if (pageName === 'popup.html') remoteBases.reverse();
@@ -1304,7 +1337,9 @@
                             if (!response || !response.ok) {
                                 continue;
                             }
-                            const text = await response.text();
+                            const text = pageName === 'background.html' || pageName === 'popup.html'
+                                ? await readStartupText(response, originTimeoutMs)
+                                : await response.text();
                             validateRemoteHtmlPage(pageName, text);
                             return {
                                 url: appendFrameParams(rawUrl),
@@ -1363,7 +1398,7 @@
             }
 
             const remoteResult = await resolveRemote();
-            if (remoteResult) {
+            if (remoteResult || options.popupMirrorOnly) {
                 return remoteResult;
             }
 
@@ -11949,7 +11984,7 @@
                 lastError: clean(record?.lastFailure || source.error || ''),
                 connectionDiagnostics: record?.diagnostics || [],
                 recentEvents: (record?.recent || []).map(event => ({ ...event, message: clean(event.message), method: clean(event.method) })),
-                note: 'Recent connection events from this app session. Euler Proxy forwards the saved TikTok session when both session cookies are available. Standard mode uses the capture page login.'
+                note: 'Recent connection events from this app session. Auto (via Euler) and Euler Proxy forward the saved TikTok session when both session cookies are available. Standard mode uses the capture page login.'
             };
         }
 
@@ -13248,10 +13283,9 @@
                     sourcesDiv.appendChild(this.container);
                 }
             }
-            async handleToggle() {
+            handleToggle() {
                 const newBetaState = !stateManager.state.global.betaMode;
                 stateManager.updateGlobal({ betaMode: newBetaState });
-                isBetaMode = newBetaState;
 
                 const toggle = this.container.querySelector('.beta-toggle-switch');
                 toggle.classList.toggle('active', newBetaState);
@@ -13260,13 +13294,6 @@
                 label.textContent = translate(label.dataset.i18n);
 
                 Toast.info("Embedded Core Mode Changed", `Switched embedded core to ${newBetaState ? 'Beta' : 'Stable'} mode. Restart app or refresh page for full effect if issues arise.`);
-
-                if (!devmode && !sourcemode) {
-                    console.log(`Beta mode toggled. Now: ${newBetaState}. Re-initializing parts or consider app reload.`);
-                    await initializeApplication();
-                } else {
-                    console.log("Beta mode toggled, but dev/sourcemode active.");
-                }
             }
         }
 
@@ -13431,7 +13458,7 @@
         }
 
 
-        async function initializeConfig() {
+        async function initializeConfig(isCurrent = () => true) {
             configReady = false;
             const os = getOperatingSystem();
             const configFileName = getConfigFileName(os);
@@ -13483,6 +13510,7 @@
                 if (!candidate || !candidate.url) continue;
                 try {
                     const data = await fetchJsonResource(candidate.url, { timeoutMs: 5000 });
+                    if (!isCurrent()) return null;
                     if (data) {
                         config = data;
                         tagConfigSource(candidate.origin || 'remote', {
@@ -13509,6 +13537,7 @@
                 for (const fbBranch of fallbackBranches) {
                     try {
                         const bundledConfig = await window.ssappFallback.readJson(`settings/${configFileName}`, { branch: fbBranch });
+                        if (!isCurrent()) return null;
                         if (bundledConfig) {
                             config = bundledConfig;
                             tagConfigSource('bundled', {
@@ -13535,6 +13564,7 @@
                 }
             }
 
+            if (!isCurrent()) return null;
             if (!fallbackApplied) {
                 if (lastRemoteError) {
                     console.error('Failed to load remote config:', lastRemoteError);
@@ -14139,6 +14169,22 @@
                 manageWelcomePage();
             });
 
+            // Initial startup and the toggle share one load. If the selection changes
+            // mid-request, finish startup only after loading the selected channel.
+            let channelLoad;
+            function loadSelectedChannel() {
+                if (!channelLoad) {
+                    channelLoad = (async () => {
+                        while (true) {
+                            const selected = isBetaMode;
+                            const ready = await initializeApplication(() => selected === isBetaMode);
+                            if (selected === isBetaMode) return ready;
+                        }
+                    })().finally(() => { channelLoad = null; });
+                }
+                return channelLoad;
+            }
+
             stateManager.on('globalUpdated', ({ updates }) => {
                 if ('forceTikTokClassic' in updates || 'lastTikTokMode' in updates) {
                     const opts = {
@@ -14151,7 +14197,7 @@
                 if ('betaMode' in updates) {
                     isBetaMode = updates.betaMode;
                     console.log("Global betaMode updated, re-initializing application for full effect.");
-                    initializeApplication().catch(err => console.error('Failed to re-initialize application after beta toggle:', err));
+                    loadSelectedChannel().catch(err => console.error('Failed to re-initialize application after beta toggle:', err));
                 }
                 if (youtubeStatusManager && (
                     'youtubeAutoAdd' in updates ||
@@ -14164,9 +14210,9 @@
 
 
             initializeFeatures();
-            await checkForUpdates();
+            checkForUpdates();
 
-            let ready = await initializeApplication();
+            let ready = await loadSelectedChannel();
             if (ready) {
                 processSettingsAndCreateSources();
             } else {
@@ -14518,26 +14564,16 @@
                         if (cachedSsappEnvironment) cachedSsappEnvironment.localWebSocketPort = localWebSocketPort;
                         if (!await updateFrameLocalServerConnection(document.getElementById('frame2'))) await setupIframeSource();
                     }
-                    if (['serverStarted', 'serverStopped', 'serverPortChanged'].includes(args[0])
-                        && await updateFrameLocalServerConnection(document.getElementById('frame1'))) return;
-                    let expectedFrame1Src = "";
-                    try {
-                        const resolved = await resolveSocialStreamPage('popup.html', {
-                            versionParam: 'v=2',
-                            generatedLinkBase: (!sourcemode && !devmode) || forceHostedGeneratedLinks
-                                ? `${getSsappHostedBase(isBetaMode ? 'beta' : 'main')}/`
-                                : ''
-                        });
-                        expectedFrame1Src = resolved && resolved.url ? resolved.url : "";
-                    } catch (error) {
-                        console.error('Failed to resolve popup frame after main signal:', error);
-                    }
-                    // Resolution is asynchronous; another loader may already have navigated this frame.
-                    const popupFrame = document.getElementById("frame1");
-                    if (popupFrame && expectedFrame1Src && popupFrame.src !== expectedFrame1Src) {
-                        postLanguageToPopupFrameAfterLoad(popupFrame);
-                        popupFrame.src = expectedFrame1Src;
-                    }
+                    // The background sends serverStarted instead of loadPopup when the relay is on.
+                    const popup = document.getElementById('frame1');
+                    const channelChanged = popup?.popupChannel && popup.popupChannel !== (isBetaMode ? 'beta' : 'main');
+                    // A background retry sends loadPopup again. Keep the current menu
+                    // even when its preferred host has come back in the meantime.
+                    if (args[0] === 'loadPopup' && !channelChanged && popup?.popupChannel
+                        && document.getElementById('frame2')?.startup?.status === 'retrying') return;
+                    if (!channelChanged && ['serverStarted', 'serverStopped', 'serverPortChanged'].includes(args[0])
+                        && await updateFrameLocalServerConnection(popup)) return;
+                    await ensurePopupPanelLoaded(false, true);
                 });
 
                 ipcRenderer.on(`window-hidden`, (event, ...args) => {
@@ -15738,7 +15774,7 @@
                     : 'no response';
                 throw new Error(`fetch failed: ${statusLabel}`);
             }
-            const text = await response.text();
+            const text = useDeadline ? await readStartupText(response, options.timeoutMs ?? 5000) : await response.text();
             if (isLikelyHtmlDocument(text)) {
                 throw new Error('fetch failed: received HTML instead of JSON');
             }
@@ -15749,10 +15785,10 @@
             }
         }
 
-        async function loadManifest() {
+        async function loadManifest(isCurrent = () => true) {
+            const branchName = isBetaMode ? 'beta' : 'main';
             const env = await ensureSsappEnvironment();
             const hasFallbackBundle = !!(env && env.hasFallbackBundle);
-            const branchName = isBetaMode ? 'beta' : 'main';
             const candidateUrls = [];
             const normalizeBase = (base) => {
                 if (!base) return base;
@@ -15797,6 +15833,7 @@
                 if (!candidate || !candidate.url) continue;
                 try {
                     const data = await fetchJsonResource(candidate.url, { timeoutMs: 5000 });
+                    if (!isCurrent()) return null;
                     if (data) {
                         cachedManifest[candidate.url] = data;
                         data.url = candidate.url;
@@ -15819,6 +15856,7 @@
                 for (const fbBranch of fallbackBranches) {
                     try {
                         const bundledManifest = await window.ssappFallback.readJson('manifest.json', { branch: fbBranch });
+                        if (!isCurrent()) return null;
                         if (bundledManifest) {
                             bundledManifest.url = `bundled:${fbBranch}:manifest.json`;
                             cachedManifest[bundledManifest.url] = bundledManifest;
@@ -15866,8 +15904,9 @@
             if (isBetaMode) return getSsappStaticUrl('manifest.json', 'beta');
             return getSsappStaticUrl('manifest.json');
         }
-        async function initializeApplication() {
-            let newconfig = await initializeConfig();
+        async function initializeApplication(isCurrent = () => true) {
+            let newconfig = await initializeConfig(isCurrent);
+            if (!isCurrent()) return false;
             if (!newconfig) {
                 console.error("Failed to initialize configuration.");
                 Toast.error("Config Error", "Critical configuration failed to load.");
@@ -15875,12 +15914,14 @@
             }
             config = newconfig;
             const backgroundReady = await setupIframeSource();
+            if (!isCurrent()) return false;
             if (!backgroundReady) {
                 console.error("Failed to initialize background service.");
                 return false;
             }
 
-            let loadedManifest = await loadManifest();
+            let loadedManifest = await loadManifest(isCurrent);
+            if (!isCurrent()) return false;
             if (!loadedManifest) {
                 Toast.warning("Manifest Warning", "Failed to load remote manifest. Using cached version if available.");
                 const cached = localStorage.getItem('cachedManifest');
@@ -15896,12 +15937,70 @@
             console.log(config);
             return true;
         }
+        function recordPanelStartup(frame, status, resource) {
+            const startup = frame.startup;
+            if (!startup) return;
+            if (resource) startup.resource = resource;
+            if (!startup.resource || (startup.status === status && status !== 'retrying')) return;
+            startup.status = status;
+            ipcRenderer.send('ssapp:panel-startup', {
+                panel: frame.id === 'frame1' ? 'popup' : 'background',
+                status, resource: startup.resource, recoveryAttempts: startup.recoveryAttempts,
+                elapsedMs: Date.now() - startup.started
+            });
+        }
+
+        function monitorPopupStartup(frame) {
+            const status = document.getElementById('popup-load-status');
+            const message = document.getElementById('popup-load-message');
+            const retry = document.getElementById('popup-load-retry');
+            let timer;
+            frame.showLoadFailure = (resource, stalled = false) => {
+                clearTimeout(timer);
+                if (!frame.startup) frame.startup = { started: Date.now(), recoveryAttempts: 0 };
+                message.textContent = stalled ? 'The menu is taking longer to load.' : 'The menu could not load.';
+                status.hidden = false;
+                recordPanelStartup(frame, stalled ? 'stalled' : 'failed', resource);
+            };
+            frame.menuReady = () => {
+                clearTimeout(timer);
+                status.hidden = true;
+                recordPanelStartup(frame, 'recovered');
+                frame.startup = null;
+            };
+            new MutationObserver(() => {
+                clearTimeout(timer);
+                status.hidden = true;
+                if (!frame.src.startsWith('https:') || devmode || sourcemode) {
+                    frame.startup = null;
+                    return;
+                }
+                if (!frame.startup || frame.startup.channel !== frame.popupChannel) {
+                    frame.startup = { channel: frame.popupChannel, started: Date.now(), recoveryAttempts: 0 };
+                }
+                timer = setTimeout(() => frame.showLoadFailure('popup.html', true), 60000);
+            }).observe(frame, { attributes: true, attributeFilter: ['src'] });
+            retry.onclick = () => {
+                if (status.hidden) return;
+                status.hidden = true;
+                if (frame.startup) {
+                    frame.startup.recoveryAttempts++;
+                    recordPanelStartup(frame, 'retrying');
+                }
+                // Recheck the preferred host, even when the previous mirror also failed.
+                frame.popupMirrorBranch = '';
+                frame.popupRetried = false;
+                ensurePopupPanelLoaded(true);
+            };
+        }
+
         function monitorBackgroundDependencies(frame) {
             if (frame.dataset.dependencyMonitor) return;
             frame.dataset.dependencyMonitor = '1';
             let generation = 0;
+            let retriedPage = '';
             let timer;
-            const monitor = () => {
+            const monitor = (reason) => {
                 clearTimeout(timer);
                 const currentGeneration = ++generation;
                 const originalUrl = frame.src;
@@ -15911,28 +16010,60 @@
                 const retry = document.getElementById('background-load-retry');
                 if (status) status.hidden = true;
                 if (!/^https?:/.test(originalUrl)) return;
-                if (retry) retry.onclick = () => { frame.src = originalUrl; };
+                if (!frame.startup || frame.startup.url !== originalUrl) {
+                    frame.startup = { url: originalUrl, started, recoveryAttempts: 0 };
+                }
+                const reload = () => {
+                    if (frame.src !== originalUrl) return;
+                    if (status) status.hidden = true;
+                    frame.startup.recoveryAttempts++;
+                    recordPanelStartup(frame, 'retrying', frame.startup.resource || 'background.html');
+                    frame.src = originalUrl;
+                };
+                if (retry) retry.onclick = () => { if (!status?.hidden) reload(); };
                 let lastError = '';
                 const check = async () => {
                     if (generation !== currentGeneration || frame.src !== originalUrl) return;
                     let backgroundLoaded = false;
                     let sanitizerLoaded = false;
-                    let loader = null;
+                    let scriptRetries = 0;
+                    let loader = reason === 'failed' ? { status: 'failed', pageFailed: true } : null;
                     try {
-                        const dependencies = await ipcRenderer.invoke('socialstream:background-dependencies', originalUrl);
-                        backgroundLoaded = dependencies?.backgroundLoaded === true;
-                        sanitizerLoaded = dependencies?.sanitizerLoaded === true;
-                        loader = dependencies?.loader;
+                        if (!loader) {
+                            const dependencies = await ipcRenderer.invoke('socialstream:background-dependencies', originalUrl, {
+                                elapsedMs: Date.now() - frame.startup.started,
+                                recoveryAttempts: frame.startup.recoveryAttempts
+                            });
+                            backgroundLoaded = dependencies?.backgroundLoaded === true;
+                            sanitizerLoaded = dependencies?.sanitizerLoaded === true;
+                            loader = dependencies?.loader;
+                            scriptRetries = dependencies?.scriptRetries || 0;
+                        }
                     } catch (error) {
                         if (lastError !== error.message) console.warn('[Background] Readiness check failed:', error);
                         lastError = error.message;
                     }
                     if (generation !== currentGeneration || frame.src !== originalUrl) return;
                     if (backgroundLoaded && sanitizerLoaded && (!loader || loader.status === 'ready')) {
+                        retriedPage = '';
+                        recordPanelStartup(frame, 'recovered');
+                        frame.startup = null;
                         if (status) status.hidden = true;
                         return;
                     }
+                    if (loader?.pageFailed && retriedPage !== originalUrl) {
+                        retriedPage = originalUrl;
+                        reload();
+                        return;
+                    }
                     const failed = loader?.status === 'failed' || (!loader && Date.now() - started >= 60000);
+                    if (loader?.status === 'failed' || Date.now() - started >= 60000) {
+                        if (loader?.status === 'failed' && frame.startup.status !== 'failed') {
+                            frame.startup.recoveryAttempts += scriptRetries;
+                        }
+                        const resource = loader?.currentScript || loader?.failures?.[0]?.script || 'background.html';
+                        recordPanelStartup(frame, loader?.status === 'failed' ? 'failed' : 'stalled', resource);
+                    }
                     if (failed || Date.now() - started >= 15000) {
                         // A slow or failed script must never move the user to a
                         // different origin/IndexedDB store or discard the editor.
@@ -15945,12 +16076,22 @@
                     if (loader?.status === 'failed') return;
                     timer = setTimeout(check, 500);
                 };
-                check();
+                // During a same-URL retry the old error document is still attached
+                // at the src mutation. Wait for load or the normal slow-load warning.
+                if (frame.startup.status === 'retrying' && reason === 'navigation') timer = setTimeout(check, 15000);
+                else check();
             };
-            frame.addEventListener('load', monitor);
-            new MutationObserver(monitor).observe(frame, { attributes: true, attributeFilter: ['src'] });
+            frame.addEventListener('load', () => monitor('load'));
+            new MutationObserver(() => monitor('navigation')).observe(frame, { attributes: true, attributeFilter: ['src'] });
+            ipcRenderer.on('ssapp:startup-frame-failed', (_event, url) => {
+                if (devmode || sourcemode) return;
+                if (frame.src === url) monitor('failed');
+                const popup = document.getElementById('frame1');
+                if (popup?.src === url) retryPopupLoad(popup);
+            });
         }
         async function setupIframeSource() {
+            const selected = window.isBetaMode;
             const frame2 = document.getElementById("frame2");
             if (!frame2) return false;
             monitorBackgroundDependencies(frame2);
@@ -15970,6 +16111,7 @@
                     versionParam: 'v=2',
                     extraParams: backgroundParams
                 });
+                if (selected !== window.isBetaMode) return false;
                 if (resolved && resolved.url) {
                     if (!frame2.src || (resolved.url !== frame2.src)) {
                         frame2.src = resolved.url;
@@ -15983,6 +16125,7 @@
                         extraParams: backgroundParams,
                         forceLocal: true
                     });
+                    if (selected !== window.isBetaMode) return false;
                     if (fallback && fallback.url) {
                         frame2.src = fallback.url;
                         frame2.dataset.ssappOrigin = fallback.origin;
@@ -16002,6 +16145,7 @@
                         extraParams: backgroundParams,
                         forceLocal: true
                     });
+                    if (selected !== window.isBetaMode) return false;
                     if (fallback && fallback.url) {
                         frame2.src = fallback.url;
                         frame2.dataset.ssappOrigin = fallback.origin;
@@ -16019,59 +16163,85 @@
                 }
             }
         }
-        async function ensurePopupPanelLoaded(forceReload = false) {
+        async function ensurePopupPanelLoaded(forceReload = false, refresh = false) {
             const frame1 = document.getElementById('frame1');
             if (!frame1) return false;
-            if (!forceReload && frame1.src && frame1.src !== 'about:blank') return true;
-            const popupResolveOptions = {
+            if (!forceReload && !refresh && frame1.src && frame1.src !== 'about:blank') return true;
+            const selected = isBetaMode;
+            const branch = selected ? 'beta' : 'main';
+            const popupMirrorOnly = frame1.popupMirrorBranch === branch;
+            // Background startup can send multiple loadPopup signals during the same probe.
+            const pending = frame1.popupRequest;
+            if (refresh && pending?.branch === branch && pending.popupMirrorOnly === popupMirrorOnly) return true;
+            const options = {
                 versionParam: 'v=2',
+                branch,
+                popupMirrorOnly,
                 generatedLinkBase: (!sourcemode && !devmode) || forceHostedGeneratedLinks
-                    ? `${getSsappHostedBase(isBetaMode ? 'beta' : 'main')}/`
+                    ? `${getSsappHostedBase(branch)}/`
                     : ''
             };
+            frame1.popupRequest = options;
+            let resolved;
+            let usedFallback = false;
             try {
-                const resolved = await resolveSocialStreamPage('popup.html', popupResolveOptions);
-                if (resolved && resolved.url) {
-                    if (forceReload || frame1.src !== resolved.url) {
-                        postLanguageToPopupFrameAfterLoad(frame1);
-                        frame1.src = resolved.url;
-                        frame1.dataset.ssappOrigin = resolved.origin;
-                        frame1.classList.add('loading');
-                    }
-                    return true;
-                }
-                const fallback = await resolveSocialStreamPage('popup.html', { ...popupResolveOptions, forceLocal: true });
-                if (fallback && fallback.url) {
-                    if (forceReload || frame1.src !== fallback.url) {
-                        postLanguageToPopupFrameAfterLoad(frame1);
-                        frame1.src = fallback.url;
-                        frame1.dataset.ssappOrigin = fallback.origin;
-                        frame1.classList.add('loading');
-                    }
-                    Toast.warning('Popup Fallback', 'Loaded local popup panel.');
-                    return true;
-                }
-                Toast.error('Popup Error', 'Could not load popup panel.');
-                return false;
+                resolved = await resolveSocialStreamPage('popup.html', options);
             } catch (error) {
                 console.error('Failed to resolve popup frame source:', error);
+            }
+            if (!resolved?.url && !popupMirrorOnly && frame1.popupRequest === options && selected === isBetaMode) {
                 try {
-                    const fallback = await resolveSocialStreamPage('popup.html', { ...popupResolveOptions, forceLocal: true });
-                    if (fallback && fallback.url) {
-                        postLanguageToPopupFrameAfterLoad(frame1);
-                        frame1.src = fallback.url;
-                        frame1.dataset.ssappOrigin = fallback.origin;
-                        frame1.classList.add('loading');
-                        Toast.warning('Popup Fallback', 'Loaded local popup panel.');
-                        return true;
-                    }
-                    Toast.error('Popup Error', 'Could not load popup panel.');
-                    return false;
-                } catch (fallbackError) {
-                    console.error('Failed to resolve popup frame fallback:', fallbackError);
-                    Toast.error('Popup Error', 'Could not load popup panel.');
-                    return false;
+                    resolved = await resolveSocialStreamPage('popup.html', { ...options, forceLocal: true });
+                    usedFallback = true;
+                } catch (error) {
+                    console.error('Failed to resolve popup frame fallback:', error);
                 }
+            }
+            if (frame1.popupRequest !== options) return false;
+            frame1.popupRequest = null;
+            if (selected !== isBetaMode) return false;
+            if (!resolved?.url) {
+                if (frame1.showLoadFailure && !sourcemode && !devmode) frame1.showLoadFailure('popup.html');
+                else Toast.error('Popup Error', 'Could not load popup panel.');
+                return false;
+            }
+            if (usedFallback) Toast.warning('Popup Fallback', 'Loaded local popup panel.');
+            frame1.popupChannel = branch;
+            if (forceReload || frame1.src !== resolved.url) {
+                if (!popupMirrorOnly) {
+                    frame1.popupRetried = false;
+                    frame1.popupMirrorBranch = '';
+                }
+                postLanguageToPopupFrameAfterLoad(frame1);
+                frame1.src = resolved.url;
+                frame1.dataset.ssappOrigin = resolved.origin;
+                frame1.classList.add('loading');
+            }
+            return true;
+        }
+
+        function retryPopupLoad(popup, resource = 'popup.html') {
+            if (sourcemode || devmode) return;
+            const url = new URL(popup.src);
+            const branch = isBetaMode ? 'beta' : 'main';
+            if (url.searchParams.get('ssapp') !== '2'
+                || !getSsappRemoteBases(branch).some(base => url.origin + url.pathname === base + '/popup.html')) return;
+            const retryHosted = !popup.popupRetried;
+            if (!retryHosted && (url.origin !== getSsappHostedBase(branch) || popup.popupMirrorBranch)) {
+                popup.showLoadFailure(resource);
+                return;
+            }
+            if (popup.startup) {
+                popup.startup.recoveryAttempts++;
+                recordPanelStartup(popup, 'retrying', resource);
+            }
+            if (retryHosted) {
+                popup.popupRetried = true;
+                postLanguageToPopupFrameAfterLoad(popup);
+                popup.src = url.href;
+            } else {
+                popup.popupMirrorBranch = branch;
+                ensurePopupPanelLoaded(false, true);
             }
         }
         let streamDeckSetupRetryTimer = null;
@@ -16164,16 +16334,12 @@
 
         async function checkForUpdates() {
             try {
-                const response = await fetchWithDeadline('https://api.github.com/repos/steveseguin/social_stream/releases', {
+                const data = await fetchJsonResource('https://api.github.com/repos/steveseguin/social_stream/releases', {
                     timeoutMs: 5000,
                     headers: {
                         'Accept': 'application/vnd.github+json'
                     }
                 });
-                if (!response || !response.ok) {
-                    throw new Error(`update check failed: ${response ? response.status : 'no response'}`);
-                }
-                const data = await response.json();
                 if (!Array.isArray(data)) {
                     throw new Error('update check returned an unexpected payload');
                 }
@@ -16827,7 +16993,7 @@
                 "setup.hideWindow": "Ukryj okno",
                 "setup.unmute": "Włącz dźwięk",
                 "tiktok.signingGuide": "Instrukcja podpisywania",
-                "tiktok.apiNotice": "Klucz Euler nie służy do logowania do TikToka. Jeśli oba pliki cookie sesji są dostępne, Euler Proxy wysyła zapisaną sesję TikToka do Euler. Przy transmisjach z ograniczeniami najpierw sprawdź dostęp w trybie standardowym na uprawnionym koncie.",
+                "tiktok.apiNotice": "Klucz Euler nie służy do logowania do TikToka. Jeśli oba pliki cookie sesji są dostępne, tryb Auto korzystający z Euler oraz Euler Proxy wysyłają zapisaną sesję TikToka do Euler. Przy transmisjach z ograniczeniami najpierw sprawdź dostęp w trybie standardowym na uprawnionym koncie.",
                 "tiktok.experimental": "Funkcja eksperymentalna. Jeśli klucz lub adres URL do podpisywania nie działa, wróć do trybu automatycznego lub trybu zgodności.",
                 "tiktok.roleHint": "Jeśli logujesz się jako prowadzący transmisję, wybierz rolę gospodarza, aby używać jego tożsamości.",
                 "tiktok.setHost": "Ustaw rolę gospodarza",
@@ -17091,7 +17257,7 @@
                 "setup.hideWindow": "Sembunyikan jendela",
                 "setup.unmute": "Bunyikan",
                 "tiktok.signingGuide": "Panduan penandatanganan",
-                "tiktok.apiNotice": "Kunci Euler bukan kredensial masuk TikTok. Jika kedua cookie sesi tersedia, Euler Proxy mengirim sesi TikTok yang tersimpan ke Euler. Untuk siaran terbatas, periksa akses terlebih dahulu dengan akun yang memenuhi syarat dalam mode standar.",
+                "tiktok.apiNotice": "Kunci Euler bukan kredensial masuk TikTok. Jika kedua cookie sesi tersedia, mode Auto melalui Euler dan Euler Proxy mengirim sesi TikTok yang tersimpan ke Euler. Untuk siaran terbatas, periksa akses terlebih dahulu dengan akun yang memenuhi syarat dalam mode standar.",
                 "tiktok.experimental": "Fitur eksperimental. Jika kunci atau URL penandatanganan gagal, kembali ke mode otomatis atau kompatibilitas.",
                 "tiktok.roleHint": "Jika Anda masuk sebagai penyiar, pilih peran Host untuk menggunakan identitas penyiar.",
                 "tiktok.setHost": "Atur peran sebagai Host",
@@ -17355,7 +17521,7 @@
                 "setup.hideWindow": "Ẩn cửa sổ",
                 "setup.unmute": "Bật tiếng",
                 "tiktok.signingGuide": "Hướng dẫn ký",
-                "tiktok.apiNotice": "Khóa Euler không dùng để đăng nhập TikTok. Khi có đủ hai cookie phiên, Euler Proxy sẽ gửi phiên TikTok đã lưu đến Euler. Với buổi phát bị giới hạn, hãy kiểm tra quyền truy cập bằng tài khoản đủ điều kiện ở chế độ tiêu chuẩn trước.",
+                "tiktok.apiNotice": "Khóa Euler không dùng để đăng nhập TikTok. Khi có đủ hai cookie phiên, chế độ Tự động qua Euler và Euler Proxy sẽ gửi phiên TikTok đã lưu đến Euler. Với buổi phát bị giới hạn, hãy kiểm tra quyền truy cập bằng tài khoản đủ điều kiện ở chế độ tiêu chuẩn trước.",
                 "tiktok.experimental": "Tính năng thử nghiệm. Nếu khóa hoặc URL ký không hoạt động, hãy quay về chế độ tự động hoặc tương thích.",
                 "tiktok.roleHint": "Nếu đã đăng nhập bằng tài khoản người phát, hãy chọn vai trò chủ phòng để dùng danh tính đó.",
                 "tiktok.setHost": "Đặt vai trò là chủ phòng",
@@ -17619,7 +17785,7 @@
                 'setup.hideWindow': 'Peida aken',
                 'setup.unmute': 'Lülita heli sisse',
                 'tiktok.signingGuide': 'Allkirjastamise juhend',
-                'tiktok.apiNotice': 'Euleri võti ei ole TikToki sisselogimine. Euler Proxy saadab sinu salvestatud TikToki seansi Eulerile, kui mõlemad seansiküpsised on olemas. Piiratud ülekannete puhul kontrolli esmalt juurdepääsu sobiva kontoga standardrežiimis.',
+                'tiktok.apiNotice': 'Euleri võti ei ole TikToki sisselogimine. Automaatrežiim Euleri kaudu ja Euler Proxy saadavad sinu salvestatud TikToki seansi Eulerile, kui mõlemad seansiküpsised on olemas. Piiratud ülekannete puhul kontrolli esmalt juurdepääsu sobiva kontoga standardrežiimis.',
                 'tiktok.experimental': 'Katsetuslik. Kui võti või allkirjastamise URL ei tööta, vali uuesti automaatne või ühilduvusrežiim.',
                 'tiktok.roleHint': 'Kui logisid sisse ülekande tegijana, vali tema identiteedi kasutamiseks roll Host.',
                 'tiktok.setHost': 'Määra rolliks Host',
@@ -18572,7 +18738,7 @@
                 "setup.hideWindow": "Nascondi finestra",
                 "setup.unmute": "Attiva audio",
                 "tiktok.signingGuide": "Guida alla firma",
-                "tiktok.apiNotice": "La chiave Euler non serve per accedere a TikTok. Quando sono disponibili entrambi i cookie di sessione, Euler Proxy invia a Euler la sessione TikTok salvata. Per le dirette con restrizioni, verifica prima l'accesso in modalità standard con un account autorizzato.",
+                "tiktok.apiNotice": "La chiave Euler non serve per accedere a TikTok. Quando sono disponibili entrambi i cookie di sessione, la modalità Auto tramite Euler ed Euler Proxy inviano a Euler la sessione TikTok salvata. Per le dirette con restrizioni, verifica prima l'accesso in modalità standard con un account autorizzato.",
                 "tiktok.experimental": "Funzione sperimentale. Se la chiave o l'URL di firma non funziona, torna alla modalità automatica o compatibilità.",
                 "tiktok.roleHint": "Se hai effettuato l'accesso come autore della diretta, seleziona il ruolo Host per usare la sua identità.",
                 "tiktok.setHost": "Imposta il ruolo Host",
@@ -18818,7 +18984,7 @@
                 "setup.hideWindow": "ウィンドウを隠す",
                 "setup.unmute": "ミュート解除",
                 "tiktok.signingGuide": "署名のガイド",
-                "tiktok.apiNotice": "EulerキーだけではTikTokにログインできません。両方のセッションCookieがそろうと、Euler Proxyは保存済みのTikTokセッションをEulerに送信します。視聴制限のある配信は、まず標準モードで視聴資格のあるアカウントを使ってアクセスを確認してください。",
+                "tiktok.apiNotice": "EulerキーだけではTikTokにログインできません。両方のセッションCookieがそろうと、Euler経由の自動モードとEuler Proxyは保存済みのTikTokセッションをEulerに送信します。視聴制限のある配信は、まず標準モードで視聴資格のあるアカウントを使ってアクセスを確認してください。",
                 "tiktok.experimental": "実験的な機能です。キーまたは署名用URLが機能しない場合は、自動モードか互換モードに戻してください。",
                 "tiktok.roleHint": "配信者としてログインしている場合は、「ホスト」を選ぶとその配信者名を使えます。",
                 "tiktok.setHost": "役割をホストに設定",
@@ -19385,7 +19551,7 @@
                 "setup.hideWindow": "창 숨기기",
                 "setup.unmute": "음소거 해제",
                 "tiktok.signingGuide": "서명 가이드",
-                "tiktok.apiNotice": "Euler 키는 TikTok 로그인이 아닙니다. 두 세션 쿠키가 모두 있으면 Euler 프록시가 저장된 TikTok 세션을 Euler로 보냅니다. 제한된 방송은 먼저 표준 모드에서 권한이 있는 계정으로 접속할 수 있는지 확인하세요.",
+                "tiktok.apiNotice": "Euler 키는 TikTok 로그인이 아닙니다. 두 세션 쿠키가 모두 있으면 Euler를 사용하는 자동 모드와 Euler 프록시는 저장된 TikTok 세션을 Euler로 보냅니다. 제한된 방송은 먼저 표준 모드에서 권한이 있는 계정으로 접속할 수 있는지 확인하세요.",
                 "tiktok.experimental": "실험 기능입니다. 키나 서명 URL이 작동하지 않으면 자동 또는 호환 모드로 돌아가세요.",
                 "tiktok.roleHint": "방송자 계정으로 로그인했다면 역할을 호스트로 선택하세요.",
                 "tiktok.setHost": "역할을 호스트로 설정",
@@ -19555,7 +19721,7 @@
                 'setup.hideWindow': 'Скрыть окно',
                 'setup.unmute': 'Включить звук',
                 'tiktok.signingGuide': 'Руководство по настройке подписи',
-                'tiktok.apiNotice': 'Ключ Euler и вход в TikTok выполняют разные задачи. Если доступны оба cookie сеанса, Euler Proxy передаёт сохранённый сеанс TikTok сервису Euler. Для эфиров с ограниченным доступом сначала проверьте доступ в стандартном режиме с подходящего аккаунта.',
+                'tiktok.apiNotice': 'Ключ Euler и вход в TikTok выполняют разные задачи. Если доступны оба cookie сеанса, авторежим через Euler и Euler Proxy передают сохранённый сеанс TikTok сервису Euler. Для эфиров с ограниченным доступом сначала проверьте доступ в стандартном режиме с подходящего аккаунта.',
                 'tiktok.experimental': 'Экспериментальная функция. Если ключ или URL сервиса подписи не работает, выберите автоматический режим или режим совместимости.',
                 'tiktok.roleHint': 'Если вы вошли как автор эфира, выберите роль ведущего, чтобы использовать его аккаунт.',
                 'tiktok.setHost': 'Выбрать роль ведущего',
@@ -20571,7 +20737,7 @@
                 "setup.hideWindow": "Hide window",
                 "setup.unmute": "Unmute",
                 "tiktok.signingGuide": "Signing guide",
-                "tiktok.apiNotice": "An Euler key is not a TikTok login. Euler Proxy sends your saved TikTok session to Euler when both session cookies are available. For restricted streams, first check access with an eligible account in Standard mode.",
+                "tiktok.apiNotice": "An Euler key is not a TikTok login. Auto (via Euler) and Euler Proxy send your saved TikTok session to Euler when both session cookies are available. For restricted streams, first check access with an eligible account in Standard mode.",
                 "tiktok.experimental": "Experimental. If the key or signing URL fails, return to Auto or Compatibility.",
                 "tiktok.roleHint": "If you signed in as the streamer, select Host to use the streamer identity.",
                 "tiktok.setHost": "Set role to Host",
@@ -20699,7 +20865,7 @@
                 "setup.hideWindow": "Ocultar janela",
                 "setup.unmute": "Ativar som",
                 "tiktok.signingGuide": "Guia de assinatura",
-                "tiktok.apiNotice": "Uma chave Euler não faz login no TikTok. Euler Proxy envia sua sessão salva do TikTok à Euler quando ambos os cookies de sessão estão disponíveis. Para transmissões restritas, verifique o acesso com uma conta autorizada no modo Padrão.",
+                "tiktok.apiNotice": "Uma chave Euler não faz login no TikTok. O modo Auto via Euler e o Euler Proxy enviam sua sessão salva do TikTok à Euler quando ambos os cookies de sessão estão disponíveis. Para transmissões restritas, verifique o acesso com uma conta autorizada no modo Padrão.",
                 "tiktok.experimental": "Experimental. Se a chave ou URL de assinatura falhar, volte para Auto ou Compatibilidade.",
                 "tiktok.roleHint": "Se entrou como criador da transmissão, escolha Anfitrião para usar essa identidade.",
                 "tiktok.setHost": "Usar função Anfitrião",
@@ -20826,7 +20992,7 @@
                 "setup.hideWindow": "Ocultar ventana",
                 "setup.unmute": "Activar sonido",
                 "tiktok.signingGuide": "Guía de firma",
-                "tiktok.apiNotice": "Una clave Euler no inicia sesión en TikTok. Euler Proxy envía tu sesión guardada de TikTok a Euler cuando ambas cookies de sesión están disponibles. Para directos restringidos, comprueba primero el acceso con una cuenta autorizada en modo Estándar.",
+                "tiktok.apiNotice": "Una clave Euler no inicia sesión en TikTok. El modo automático a través de Euler y Euler Proxy envían tu sesión guardada de TikTok a Euler cuando ambas cookies de sesión están disponibles. Para directos restringidos, comprueba primero el acceso con una cuenta autorizada en modo Estándar.",
                 "tiktok.experimental": "Experimental. Si falla la clave o URL de firma, vuelve a Auto o Compatibilidad.",
                 "tiktok.roleHint": "Si has iniciado sesión como creador, elige Anfitrión para usar esa identidad.",
                 "tiktok.setHost": "Usar rol de anfitrión",
@@ -20957,7 +21123,7 @@
                 "setup.hideWindow": "Skrýt okno",
                 "setup.unmute": "Zapnout zvuk",
                 "tiktok.signingGuide": "Průvodce podepisováním",
-                "tiktok.apiNotice": "Klíč Euler nepřihlašuje do TikToku. Euler Proxy odesílá uloženou relaci TikTok službě Euler, pokud jsou k dispozici oba soubory cookie relace. U omezených přenosů nejprve ověřte přístup oprávněného účtu ve standardním režimu.",
+                "tiktok.apiNotice": "Klíč Euler nepřihlašuje do TikToku. Automatický režim přes Euler a Euler Proxy odesílají uloženou relaci TikTok službě Euler, pokud jsou k dispozici oba soubory cookie relace. U omezených přenosů nejprve ověřte přístup oprávněného účtu ve standardním režimu.",
                 "tiktok.experimental": "Experimentální. Pokud klíč nebo URL podepisování selže, vraťte se k Auto nebo Kompatibilitě.",
                 "tiktok.roleHint": "Jste přihlášeni jako vysílající? Vyberte roli Host pro použití této identity.",
                 "tiktok.setHost": "Nastavit roli Host",
@@ -21084,7 +21250,7 @@
                 "setup.hideWindow": "Masquer la fenêtre",
                 "setup.unmute": "Rétablir le son",
                 "tiktok.signingGuide": "Guide de signature",
-                "tiktok.apiNotice": "Une clé Euler ne connecte pas à TikTok. Euler Proxy transmet votre session TikTok enregistrée à Euler lorsque les deux cookies de session sont disponibles. Pour un direct restreint, vérifiez d’abord l’accès avec un compte autorisé en mode Standard.",
+                "tiktok.apiNotice": "Une clé Euler ne connecte pas à TikTok. Le mode Auto via Euler et Euler Proxy transmettent votre session TikTok enregistrée à Euler lorsque les deux cookies de session sont disponibles. Pour un direct restreint, vérifiez d'abord l'accès avec un compte autorisé en mode Standard.",
                 "tiktok.experimental": "Expérimental. Si la clé ou l’URL de signature échoue, revenez à Auto ou Compatibilité.",
                 "tiktok.roleHint": "Si vous êtes connecté comme diffuseur, choisissez le rôle Hôte pour utiliser cette identité.",
                 "tiktok.setHost": "Définir le rôle Hôte",
@@ -21211,7 +21377,7 @@
                 "setup.hideWindow": "Fenster ausblenden",
                 "setup.unmute": "Ton einschalten",
                 "tiktok.signingGuide": "Signierungsanleitung",
-                "tiktok.apiNotice": "Ein Euler-Schlüssel ist keine TikTok-Anmeldung. Euler Proxy sendet deine gespeicherte TikTok-Sitzung an Euler, wenn beide Sitzungscookies verfügbar sind. Bei eingeschränkten Streams zuerst den Zugriff mit einem berechtigten Konto im Standardmodus prüfen.",
+                "tiktok.apiNotice": "Ein Euler-Schlüssel ist keine TikTok-Anmeldung. Der Auto-Modus über Euler und Euler Proxy senden deine gespeicherte TikTok-Sitzung an Euler, wenn beide Sitzungscookies verfügbar sind. Bei eingeschränkten Streams zuerst den Zugriff mit einem berechtigten Konto im Standardmodus prüfen.",
                 "tiktok.experimental": "Experimentell. Falls Schlüssel oder Signierungs-URL nicht funktionieren, Auto oder Kompatibilität verwenden.",
                 "tiktok.roleHint": "Als Streamer angemeldet? Host wählen, um die Streamer-Identität zu verwenden.",
                 "tiktok.setHost": "Rolle auf Host setzen",
@@ -21339,7 +21505,7 @@
                 "setup.hideWindow": "Pencereyi gizle",
                 "setup.unmute": "Sesi aç",
                 "tiktok.signingGuide": "İmzalama kılavuzu",
-                "tiktok.apiNotice": "Euler anahtarı TikTok girişi değildir. Euler Proxy, her iki oturum çerezi mevcut olduğunda kayıtlı TikTok oturumunuzu Euler'e gönderir. Kısıtlı yayınlarda önce Standart modda yetkili bir hesapla erişimi kontrol edin.",
+                "tiktok.apiNotice": "Euler anahtarı TikTok girişi değildir. Euler üzerinden çalışan Otomatik mod ve Euler Proxy, her iki oturum çerezi mevcut olduğunda kayıtlı TikTok oturumunuzu Euler'e gönderir. Kısıtlı yayınlarda önce Standart modda yetkili bir hesapla erişimi kontrol edin.",
                 "tiktok.experimental": "Deneysel. Anahtar veya imzalama URL’si çalışmazsa Otomatik ya da Uyumluluk moduna dönün.",
                 "tiktok.roleHint": "Yayıncı olarak giriş yaptıysanız bu kimliği kullanmak için Yayıncı rolünü seçin.",
                 "tiktok.setHost": "Yayıncı rolünü seç",
@@ -21466,7 +21632,7 @@
                 "setup.hideWindow": "Сховати вікно",
                 "setup.unmute": "Увімкнути звук",
                 "tiktok.signingGuide": "Посібник із підпису",
-                "tiktok.apiNotice": "Ключ Euler не є входом у TikTok. Euler Proxy надсилає збережений сеанс TikTok до Euler, якщо доступні обидва файли cookie сеансу. Для обмежених трансляцій перевірте доступ відповідного акаунта в стандартному режимі.",
+                "tiktok.apiNotice": "Ключ Euler не є входом у TikTok. Автоматичний режим через Euler та Euler Proxy надсилають збережений сеанс TikTok до Euler, якщо доступні обидва файли cookie сеансу. Для обмежених трансляцій перевірте доступ відповідного акаунта в стандартному режимі.",
                 "tiktok.experimental": "Експериментально. Якщо ключ або URL підпису не працює, поверніться до Авто або Сумісності.",
                 "tiktok.roleHint": "Якщо ви ввійшли як автор трансляції, виберіть роль Ведучий, щоб використовувати цю особу.",
                 "tiktok.setHost": "Установити роль Ведучий",
@@ -21593,7 +21759,7 @@
                 "setup.hideWindow": "隐藏窗口",
                 "setup.unmute": "取消静音",
                 "tiktok.signingGuide": "签名指南",
-                "tiktok.apiNotice": "Euler 密钥不是 TikTok 登录凭据。当两个会话 Cookie 均可用时，Euler Proxy 会将已保存的 TikTok 会话发送给 Euler。对于受限直播，请先在标准模式中用有权限的账号验证能否观看。",
+                "tiktok.apiNotice": "Euler 密钥不是 TikTok 登录凭据。当两个会话 Cookie 均可用时，通过 Euler 连接的自动模式和 Euler Proxy 会将已保存的 TikTok 会话发送给 Euler。对于受限直播，请先在标准模式中用有权限的账号验证能否观看。",
                 "tiktok.experimental": "实验性功能。密钥或签名网址失效时，请切回自动或兼容模式。",
                 "tiktok.roleHint": "若以主播身份登录，请将角色设为主播以使用该身份。",
                 "tiktok.setHost": "设为主播角色",
@@ -21724,7 +21890,7 @@
                 "setup.hideWindow": "隱藏視窗",
                 "setup.unmute": "取消靜音",
                 "tiktok.signingGuide": "簽署指南",
-                "tiktok.apiNotice": "Euler 金鑰不是 TikTok 登入憑證。當兩個工作階段 Cookie 均可用時，Euler Proxy 會將已儲存的 TikTok 工作階段傳送給 Euler。對於受限直播，請先在標準模式中用有權限的帳號確認能否觀看。",
+                "tiktok.apiNotice": "Euler 金鑰不是 TikTok 登入憑證。當兩個工作階段 Cookie 均可用時，透過 Euler 連線的自動模式和 Euler Proxy 會將已儲存的 TikTok 工作階段傳送給 Euler。對於受限直播，請先在標準模式中用有權限的帳號確認能否觀看。",
                 "tiktok.experimental": "實驗性功能。金鑰或簽署網址失效時，請切回自動或相容模式。",
                 "tiktok.roleHint": "若以主播身分登入，請將角色設為主播以使用該身分。",
                 "tiktok.setHost": "設為主播角色",
@@ -21941,7 +22107,7 @@
                 "setup.hideWindow": "إخفاء النافذة",
                 "setup.unmute": "إلغاء الكتم",
                 "tiktok.signingGuide": "دليل التوقيع",
-                "tiktok.apiNotice": "مفتاح Euler ليس تسجيل دخول إلى TikTok. يرسل Euler Proxy جلسة TikTok المحفوظة إلى Euler عند توفر ملفي تعريف الارتباط للجلسة. للبثوث المقيّدة، تحقق أولًا من الوصول بحساب مؤهل في الوضع القياسي.",
+                "tiktok.apiNotice": "مفتاح Euler ليس تسجيل دخول إلى TikTok. يرسل كل من الوضع التلقائي عبر Euler وEuler Proxy جلسة TikTok المحفوظة إلى Euler عند توفر ملفي تعريف الارتباط للجلسة. للبثوث المقيّدة، تحقق أولًا من الوصول بحساب مؤهل في الوضع القياسي.",
                 "tiktok.experimental": "تجريبي. إذا فشل المفتاح أو رابط التوقيع، ارجع إلى تلقائي أو التوافق.",
                 "tiktok.roleHint": "إذا دخلت بصفتك صاحب البث، اختر دور المضيف لاستخدام هذه الهوية.",
                 "tiktok.setHost": "تعيين دور المضيف",
@@ -22158,7 +22324,7 @@
                 "setup.hideWindow": "ซ่อนหน้าต่าง",
                 "setup.unmute": "เปิดเสียง",
                 "tiktok.signingGuide": "คู่มือการลงนาม",
-                "tiktok.apiNotice": "คีย์ Euler ไม่ใช่ข้อมูลเข้าสู่ระบบ TikTok โดย Euler Proxy จะส่งเซสชัน TikTok ที่บันทึกไว้ให้ Euler เมื่อมีคุกกี้เซสชันทั้งสองรายการ สำหรับไลฟ์ที่จำกัดสิทธิ์ ให้ตรวจสอบการเข้าถึงด้วยบัญชีที่มีสิทธิ์ในโหมดมาตรฐานก่อน",
+                "tiktok.apiNotice": "คีย์ Euler ไม่ใช่ข้อมูลเข้าสู่ระบบ TikTok โดยโหมดอัตโนมัติผ่าน Euler และ Euler Proxy จะส่งเซสชัน TikTok ที่บันทึกไว้ให้ Euler เมื่อมีคุกกี้เซสชันทั้งสองรายการ สำหรับไลฟ์ที่จำกัดสิทธิ์ ให้ตรวจสอบการเข้าถึงด้วยบัญชีที่มีสิทธิ์ในโหมดมาตรฐานก่อน",
                 "tiktok.experimental": "ฟีเจอร์ทดลอง หากคีย์หรือ URL ลงนามใช้ไม่ได้ ให้กลับไปโหมดอัตโนมัติหรือเข้ากันได้",
                 "tiktok.roleHint": "หากลงชื่อเข้าใช้เป็นผู้ไลฟ์ ให้เลือกบทบาทโฮสต์เพื่อใช้ตัวตนนั้น",
                 "tiktok.setHost": "ตั้งบทบาทเป็นโฮสต์",
@@ -22747,8 +22913,21 @@
                 });
             });
 
+            monitorPopupStartup(document.getElementById('frame1'));
             // Listen for postMessage from iframes (e.g., popup requesting to open Event Flow Editor)
             window.addEventListener('message', (event) => {
+                if (event.data?.type === 'ssapp:popup-load-failed' || event.data?.type === 'ssapp:popup-ready'
+                    || event.data?.type === 'ssapp:popup-init-failed') {
+                    const popup = document.getElementById('frame1');
+                    if (sourcemode || devmode || !popup?.src || event.source !== popup.contentWindow) return;
+                    const url = new URL(popup.src);
+                    if (event.origin !== url.origin || (event.data.path !== url.pathname
+                        && event.data.path !== url.pathname.replace(/\.html$/, ''))) return;
+                    if (event.data.type === 'ssapp:popup-ready') popup.menuReady();
+                    else if (event.data.type === 'ssapp:popup-init-failed') popup.showLoadFailure('popup.js');
+                    else retryPopupLoad(popup, event.data.resource === 'popup.js' ? 'popup.js' : 'popup.html');
+                    return;
+                }
                 if (event.data?.type === 'ssapp:popup-language-ready') {
                     const popup = document.getElementById('frame1');
                     if (popup && event.source === popup.contentWindow && pendingSourceLanguage && event.data.language === pendingSourceLanguage) {
