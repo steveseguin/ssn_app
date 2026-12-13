@@ -1,7 +1,8 @@
 'use strict';
 
 // Opt-in. Downloads the speech models into a temporary profile shared by the
-// test runs. Pass vendor=high,low pairs to select Windows GPU adapter LUIDs.
+// test runs. Pass cpu for desktop CPU coverage or vendor=high,low pairs
+// to select Windows GPU adapter LUIDs.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,19 +15,29 @@ const source = process.env.SSAPP_SOURCE || path.resolve(root, '../social_stream'
 const base = pathToFileURL(source + path.sep).href;
 
 async function exercise({ base, vendor }) {
-	const adapter = await navigator.gpu?.requestAdapter();
-	if (!adapter || (vendor && adapter.info.vendor !== vendor)) throw Error('Requested GPU unavailable');
+	const cpu = vendor === 'cpu';
+	const adapter = !cpu && await navigator.gpu?.requestAdapter();
+	if (!cpu && (!adapter || (vendor && adapter.info.vendor !== vendor))) throw Error('Requested GPU unavailable');
 	await import(base + 'shared/tts/neural-client.js');
 	const client = new window.SSNNeuralTTS.Client();
 	const results = [];
-	for (const [engine, voice, other] of [
+	const cases = cpu ? [
+		['kokoro', 'af_aoede', 'af_heart', 'nano', 'q8'],
+		['kokoro', 'af_aoede', 'af_heart', 'nano', 'fp32'],
+		['kittenmini', 'en-eleanor', 'en-martha'],
+		['kittenpico', 'en-eleanor', 'en-edith'],
+		['kitten', 'Rosie', 'Jasper', 'micro'],
+		['kitten', 'Rosie', 'Jasper', 'mini'],
+		['kitten', 'Rosie', 'Jasper', 'nano'],
+	] : [
 		['kokoro', 'af_aoede', 'af_heart'],
 		['kittenmini', 'en-eleanor', 'en-martha'],
 		['kitten', 'Rosie', 'Jasper'],
-	]) {
-		const gpu = engine !== 'kitten';
+	];
+	for (const [engine, voice, other, model = 'nano', dtype = 'auto'] of cases) {
+		const gpu = !cpu && engine !== 'kitten';
 		const options = {
-			engine, voice, model: 'nano', speed: 1, dtype: 'auto', device: gpu ? 'webgpu' : 'wasm',
+			engine, voice, model, speed: 1, dtype, device: gpu ? 'webgpu' : 'wasm',
 			stream: true, playbackOnly: true, threads: 1,
 		};
 		const first = await client.preload(options);
@@ -34,13 +45,16 @@ async function exercise({ base, vendor }) {
 		if (first.device !== options.device || repeat.device !== options.device || repeat.chunks) {
 			throw Error(engine + ' failed to reuse its warm session');
 		}
-		if (gpu) {
-			if (!first.chunks) throw Error(engine + ' skipped the initial GPU warmup');
+		if (cpu && (first.accelerator !== 'native' || repeat.accelerator !== 'native')) {
+			throw Error(engine + ' failed to warm the desktop CPU model');
+		}
+		if (gpu || cpu) {
+			if (gpu && !first.chunks) throw Error(engine + ' skipped the initial GPU warmup');
 			let cancelled = false, emitted = false;
 			try {
 				await client.speak({ ...options, text: 'This line should be skipped.' }, {
 					onProgress(event) {
-						if (!cancelled && event.gpuInference) {
+						if (!cancelled && event.gpuInference === gpu) {
 							cancelled = true;
 							client.cancel();
 						}
@@ -60,15 +74,43 @@ async function exercise({ base, vendor }) {
 				onStart() { starts++; },
 			});
 			if (starts !== 1 || result.chunks !== 1 || result.voice !== speaker || result.device !== options.device ||
+				(cpu && result.accelerator !== 'native') || (gpu && result.accelerator) ||
 				!!result.cached !== (index === 2) || !(result.audioMs > 100)) {
 				throw Error(engine + ' unexpected playback for ' + speaker);
 			}
-			results.push({ engine, speaker, backend: result.device, dtype: result.dtype, cached: !!result.cached,
+			results.push({ engine: engine === 'kitten' ? model : engine, speaker, backend: result.accelerator || result.device,
+				dtype: result.dtype, cached: !!result.cached,
 				inferenceMs: result.cached ? 0 : Math.round(result.generationMs), totalMs: Math.round(performance.now() - start) });
+		}
+		if (cpu) {
+			// Compare uncached samples after playback. Backend rounding and breath
+			// noise can vary, but duration and loudness should stay close.
+			async function measure(forceWasm) {
+				let samples = 0, energy = 0, peak = 0;
+				const result = await client.generate({
+					...options, forceWasm, noCache: true, text: 'Welcome to the live stream.',
+				}, event => {
+					if (!event.chunk) return;
+					samples += event.chunk.length;
+					for (const value of event.chunk) {
+						energy += value * value;
+						peak = Math.max(peak, Math.abs(value));
+					}
+				});
+				if ((result.accelerator === 'native') === forceWasm || samples < 2400 || !(peak > 0.01 && peak <= 1)) {
+					throw Error(engine + ' invalid CPU audio or wrong runtime');
+				}
+				return { samples, db: 10 * Math.log10(energy / samples) };
+			}
+			const native = await measure(false);
+			const wasm = await measure(true);
+			if (Math.abs(native.samples - wasm.samples) > 4800 || Math.abs(native.db - wasm.db) > 2) {
+				throw Error(engine + ' desktop speech differs from the browser reference');
+			}
 		}
 	}
 	client.stopWorker();
-	return { vendor: adapter.info.vendor, architecture: adapter.info.architecture, results };
+	return { vendor: cpu ? 'cpu' : adapter.info.vendor, architecture: cpu ? '' : adapter.info.architecture, results };
 }
 
 async function run() {
@@ -77,7 +119,7 @@ async function run() {
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-neural-tts-'));
 	try {
 		for (const spec of devices) {
-			if (spec && !/^[a-z]+=-?\d+,\d+$/.test(spec)) throw Error('Expected vendor=high,low');
+			if (spec && spec !== 'cpu' && !/^[a-z]+=-?\d+,\d+$/.test(spec)) throw Error('Expected cpu or vendor=high,low');
 			const [vendor, luid] = spec.split('=');
 			const app = await _electron.launch({
 				cwd: root,

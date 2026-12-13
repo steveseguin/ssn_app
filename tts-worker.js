@@ -5,7 +5,6 @@ const fs = require('node:fs/promises');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 const { parentPort, workerData } = require('node:worker_threads');
-const { KokoroTTS } = require('kokoro-js');
 
 const modelPath = workerData.appPath;
 const MODEL_SHA256 = '0d55b15d4b735d61a21b0105136bc81b8768c4db94753193c19354fa863cd556';
@@ -13,6 +12,7 @@ let ttsModelPromise = null;
 let ttsModelLoadCount = 0;
 
 async function loadKokoro() {
+	const { KokoroTTS } = require('kokoro-js');
 	// Use Kokoro's own Transformers and ORT versions. The app also ships a
 	// different Transformers build for transcription. Never mix their tensors.
 	let session;
@@ -93,6 +93,11 @@ parentPort.on('message', async (message) => {
 	const id = message?.id;
 	const data = message?.data || message;
 	try {
+		if (message.inference) {
+			const inference = await require('./resources/tts-inference').infer(data);
+			parentPort.postMessage({ id, inference }, inference?.samples ? [inference.samples.buffer] : []);
+			return;
+		}
 		const tts = await getTtsModel();
 		const settings = data.settings || {};
 		const audio = await tts.generate(data.text, {

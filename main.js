@@ -19354,6 +19354,12 @@ function isTrustedSystemTtsSender(event) {
     }
 }
 
+ipcMain.handle('tts:inference', (event, data) => {
+    if (!isTrustedSystemTtsSender(event) || ttsQueue.length >= 8) return null;
+    const request = require('./resources/tts-inference').parseRequest(data);
+    return request ? enqueueTtsRequest(request, true) : null;
+});
+
 ipcMain.handle('system-tts:synthesize', async (event, data) => {
     if (!isTrustedSystemTtsSender(event)) {
         const error = new Error('Windows System TTS is only available to Social Stream pages.');
@@ -19504,14 +19510,14 @@ function handleTtsWorkerMessage(worker, result) {
     }
 
     ttsActiveRequest = null;
-    ttsCompletedRequestCount += 1;
+    if (!request.inference || result.inference?.samples) ttsCompletedRequestCount += 1;
     if (result && Number.isFinite(result.modelLoadCount)) {
         ttsWorkerModelLoadCount = result.modelLoadCount;
     }
     if (result.error) {
         request.reject(normalizeTtsError(result.error, 'TTS request failed'));
     } else {
-        request.resolve(result.wavBuffer);
+        request.resolve(request.inference ? result.inference : result.wavBuffer);
     }
     scheduleNextTtsRequest();
 }
@@ -19555,8 +19561,9 @@ function processTtsQueue() {
         ttsActiveRequest = request;
         worker.postMessage({
             id: request.id,
+            inference: request.inference,
             data: request.data
-        });
+        }, request.inference && request.data.bytes ? [request.data.bytes] : []);
     } catch (error) {
         if (ttsActiveRequest === request) {
             ttsActiveRequest = null;
@@ -19572,10 +19579,11 @@ function processTtsQueue() {
     }
 }
 
-function enqueueTtsRequest(data) {
+function enqueueTtsRequest(data, inference = false) {
     return new Promise((resolve, reject) => {
         ttsQueue.push({
             id: ++ttsRequestId,
+            inference,
             data,
             resolve,
             reject
