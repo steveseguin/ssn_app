@@ -9,15 +9,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { readPolicy } = require('../resources/desktop-update-signature');
-const { checkWindowsUpdate } = require('./check-windows-update');
 
 const REPO = 'steveseguin/social_stream';
 
 function verifyPolicy(build, body, key) {
 	const policy = readPolicy({ ...build, body, prerelease: build.channel === 'prerelease' }, key);
-	assert(policy && !policy.expired, 'Missing or expired Windows rollout policy');
+	assert(policy && !policy.expired, 'Missing or expired desktop rollout policy');
+	if (build.macArch) assert.equal(policy.minimumSystemVersion, build.minimumSystemVersion, 'Minimum macOS differs');
 	assert.equal(policy.percent, build.percent, 'Unexpected rollout percentage');
-	assert.equal(policy.sha512, build.sha512, 'Rollout checksum differs from the installer');
+	assert.equal(policy.sha512, build.sha512, 'Rollout checksum differs from the package');
 }
 
 async function verifyRelease(dir, build, release, { draft = false, key, download = fetch } = {}) {
@@ -28,7 +28,8 @@ async function verifyRelease(dir, build, release, { draft = false, key, download
 	if (!draft) assert.equal(release.immutable, true, 'The published release is not locked');
 	verifyPolicy(build, release.body, key);
 	const base = 'https://github.com/' + REPO + '/releases/download/' + tag + '/';
-	for (const name of [build.name, build.name + '.sig', build.name + '.blockmap', 'latest.yml']) {
+	const files = build.macArch ? [build.name] : [build.name, build.name + '.sig', build.name + '.blockmap', 'latest.yml'];
+	for (const name of files) {
 		const matches = release.assets.filter(a => a.name === name && a.state === 'uploaded');
 		assert.equal(matches.length, 1, 'Expected one upload of ' + name);
 		const [asset] = matches;
@@ -71,7 +72,13 @@ async function main([mode, folder, channel, percentage, option, ...extra]) {
 	const dir = path.resolve(folder);
 	const manifest = require('js-yaml').load(fs.readFileSync(path.join(dir, 'latest.yml'), 'utf8'));
 	const version = manifest.version;
+	const { checkWindowsUpdate } = require('./check-windows-update');
 	const build = { ...checkWindowsUpdate(dir, version), version, channel, percent: Number(percentage) };
+	await runRelease(mode, dir, build, option);
+}
+
+async function runRelease(mode, dir, build, option) {
+	const { version, channel, percent } = build;
 	if (mode === 'sign') {
 		const line = await require('../customSign').signPolicy(build);
 		verifyPolicy(build, line);
@@ -89,7 +96,7 @@ async function main([mode, folder, channel, percentage, option, ...extra]) {
 		release = await response.json();
 	}
 	await verifyRelease(dir, build, release, { draft });
-	console.log('Verified', tag, channel, percentage + '%', draft ? 'draft digests' : 'immutable release and public downloads');
+	console.log('Verified', tag, channel, percent + '%', draft ? 'draft digests' : 'immutable release and public downloads');
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
@@ -97,4 +104,4 @@ if (require.main === module) main(process.argv.slice(2)).catch(error => {
 	process.exitCode = 1;
 });
 
-module.exports = { verifyPolicy, verifyRelease };
+module.exports = { verifyPolicy, verifyRelease, runRelease };

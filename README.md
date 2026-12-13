@@ -40,9 +40,11 @@ Get the app from the **[Social Stream Ninja releases page](https://github.com/st
 
 You can hide a source window while it keeps capturing. Stopping the source ends capture. The [desktop guide](docs/DESKTOP_APP.md) covers source setup, accounts, and everyday controls.
 
-### Windows desktop updates
+### Desktop updates on Windows and macOS
 
-In the installed Windows app, open **Help → Desktop updates** to check for updates or turn on **Automatically download and install on quit**. Automatic downloads are off by default. The app checks at startup and keeps running while it downloads. Close to Tray leaves the app running. Choose **Exit** from the tray to quit.
+In the installed Windows x64 or Mac app, open **Help → Desktop updates** to check for updates or turn on **Automatically download and install on quit**. Automatic downloads are off by default. The app checks at startup and keeps running while it downloads. On Windows, Close to Tray leaves the app running. Choose **Exit** from the tray to quit. On a Mac, use **Quit** or **⌘Q**.
+
+On macOS, install a version with the updater once by moving the signed app into a writable **Applications** folder (system or user). SSApp checks for releases matching the installed app, including Intel builds running under Rosetta. To switch from Rosetta to native Apple Silicon, install the arm64 DMG manually. SSApp checks the minimum macOS version before downloading an approved update. With automatic updates enabled, it also checks roughly every six hours while idle. A dropped connection gets one retry. If the final check fails at quit, open the update notice on your next launch for details.
 
 Click the update notice in Sources to restart and update, install on quit, or defer until another launch. Stop multistreaming before restarting. **Include desktop prereleases** is optional and independent of the Beta switch for web content. Portable, multi-instance and headless users can continue downloading releases manually.
 

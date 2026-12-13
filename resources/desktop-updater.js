@@ -13,8 +13,9 @@ const { verifySignature, readPolicy } = require('./desktop-update-signature');
 
 const PROJECT = 'steveseguin/social_stream';
 const RELEASES = 'https://github.com/' + PROJECT + '/releases';
-const SETTINGS = 'desktopUpdates';
-const STATUS = 'desktopUpdateState.';
+const mac = process.platform === 'darwin' ? require('./mac-updater') : null;
+const SETTINGS = mac ? 'desktopUpdates.mac' : 'desktopUpdates';
+const STATUS = mac ? 'desktopUpdateState.mac.' + process.arch + '.' : 'desktopUpdateState.';
 const CURRENT_TTL = 15 * 60000;
 const DOWNLOAD_IDLE_MS = 45000;
 const PARTIAL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
@@ -35,6 +36,7 @@ async function removeInstalledCopy(file) {
 }
 
 function isInstalledBuild() {
+	if (mac) return mac.installedMac();
 	// NSIS extracts these helpers at install time. The unpacked and portable
 	// builds share the same Electron files but must never install over SSApp.
 	return process.platform === 'win32' && process.arch === 'x64' && app.isPackaged &&
@@ -47,6 +49,7 @@ function isInstalledBuild() {
 // Numbered test releases have ordinary vX.Y.Z tags. Their GitHub prerelease
 // flag is independent of both SemVer suffixes and the in-app web Beta switch.
 function selectRelease(releases, installed, prereleases) {
+	if (mac) return require('./mac-update-release').selectMacRelease(releases, installed, prereleases, process.arch);
 	if (!Array.isArray(releases)) throw Error('Unexpected GitHub response');
 	let selected = null;
 	for (const release of releases) {
@@ -105,6 +108,17 @@ async function findRelease(prereleases, store) {
 // Budget per volume. Differential updates still write a complete installer.
 // NSIS can extract into TEMP and install onto a different drive.
 async function checkSpace(size, downloading) {
+	if (mac) {
+		// The cache, ShipIt extraction and application can be on different volumes.
+		const required = (downloading ? 5 : 4) * size + 128 * 1024 * 1024;
+		for (const dir of [app.getPath('userData'), os.homedir(), path.dirname(app.getPath('exe'))]) {
+			const { bavail, bsize } = await fs.promises.statfs(dir);
+			if (bavail * bsize < required) throw Object.assign(Error('Not enough space for Mac update'), {
+				code: 'ENOSPC', available: Math.floor(bavail * bsize / 1048576), required: Math.ceil(required / 1048576),
+			});
+		}
+		return;
+	}
 	const volumes = new Map();
 	function reserve(dir, bytes) {
 		const root = path.parse(dir).root.toLowerCase();
@@ -220,6 +234,15 @@ function watchTransfers(updater, token) {
 	};
 }
 
+const skipReasons = {
+	space: 'There was not enough disk space.',
+	offline: 'SSApp could not reach GitHub for final approval.',
+	withdrawn: 'The release was no longer approved for this Mac.',
+	verify: 'The downloaded file could not be verified.',
+	staging: 'macOS did not complete installation.',
+	timeout: 'macOS took too long to prepare the update.',
+};
+
 class DesktopUpdater {
 	constructor({ store, notify, busy, quit }) {
 		this.store = store;
@@ -230,7 +253,15 @@ class DesktopUpdater {
 		this.prereleases = store.get(SETTINGS + '.prereleases') === true;
 		this.state = { phase: 'idle' };
 		this.generation = 0;
-		this.task = cleanPendingUpdates();
+		this.task = mac ? mac.cleanMacUpdates() : cleanPendingUpdates();
+		if (mac) {
+			const last = store.get(STATUS + 'outcome');
+			if (last) {
+				if (semver.valid(last.version) && semver.lt(app.getVersion(), last.version) &&
+					Object.hasOwn(skipReasons, last.reason)) this.outcome = last;
+				else store.delete(STATUS + 'outcome');
+			}
+		}
 		const attempted = this.store.get(STATUS + 'attempt');
 		if (attempted && (!semver.valid(attempted.version) || semver.gte(app.getVersion(), attempted.version))) {
 			this.store.delete(STATUS + 'attempt');
@@ -240,12 +271,22 @@ class DesktopUpdater {
 	setPhase(phase, percent) {
 		this.state = {
 			phase, version: this.release?.version, prerelease: this.release?.prerelease,
+			minimumSystemVersion: this.release?.minimumSystemVersion, skipped: this.outcome?.version,
 			percent, onQuit: !!this.pending?.install, deferred: !!this.pending?.deferred,
 		};
 		this.notify(this.state);
 	}
 
 	start() {
+		if (mac && !this.closing && !this.refreshTimer) {
+			this.refreshTimer = setInterval(() => {
+				if (!this.automatic || this.closing || this.showing || this.pending || this.busy() ||
+					['checking', 'downloading', 'verifying', 'recovery'].includes(this.state.phase) ||
+					this.store.get(STATUS + 'retryAfter', 0) > Date.now()) return;
+				this.check();
+			}, 6 * 3600000 + crypto.randomInt(30 * 60000));
+			this.refreshTimer.unref();
+		}
 		if (this.state.phase === 'idle') {
 			const cached = this.store.get(STATUS + 'current');
 			const age = Date.now() - cached?.time;
@@ -270,6 +311,12 @@ class DesktopUpdater {
 			]);
 		}
 		if (policy.expired || !policy.percent) return 'paused';
+		if (mac) {
+			release.minimumSystemVersion = policy.minimumSystemVersion;
+			const required = semver.coerce(policy.minimumSystemVersion);
+			const running = semver.coerce(process.getSystemVersion());
+			if (!required || !running || semver.lt(running, required)) return 'incompatible';
+		}
 		if (policy.percent < 100) {
 			let cohort = this.store.get(STATUS + 'cohort');
 			if (!Number.isInteger(cohort) || cohort < 0 || cohort > 99) {
@@ -337,8 +384,24 @@ class DesktopUpdater {
 		this.setPhase('downloading');
 		const release = this.release;
 		const base = RELEASES + '/download/' + release.tag + '/';
-		await checkSpace(release.size, true);
+		const cached = mac && await mac.cachedMacZip(release);
+		await checkSpace(release.size, !cached);
 		if (generation !== this.generation) return;
+		if (mac) {
+			const controller = new AbortController();
+			this.cancellation = { cancel: () => controller.abort() };
+			try {
+				const installer = cached || await mac.downloadMacZip(base + release.name, release, controller, percent => {
+					if (generation === this.generation && percent !== this.state.percent) this.setPhase('downloading', percent);
+				});
+				if (generation !== this.generation) return;
+				this.pending = { installer, release, install: this.automatic, restart: false };
+				this.setPhase('ready');
+			} finally {
+				this.cancellation = null;
+			}
+			return;
+		}
 		await verifyRelease(base, release);
 		if (generation !== this.generation) return;
 		const { NsisUpdater } = require('electron-updater');
@@ -429,14 +492,17 @@ class DesktopUpdater {
 			} else if (phase === 'recovery') {
 				message = 'The last update to ' + label + ' did not finish. Your installed version is still running.';
 				if (!this.busy()) actions.set('Retry update', () => this.check(true));
-			} else if (phase === 'manual') message = label + ' is available as a manual download.';
+			} else if (phase === 'incompatible') message = label + ' requires macOS ' + this.release.minimumSystemVersion + ' or later.';
+			else if (phase === 'manual') message = label + ' is available as a manual download.';
 			else if (phase === 'paused') message = 'Automatic installation of ' + label + ' is paused.';
 			else if (phase === 'staged') message = label + ' is rolling out gradually. Check again later.';
 			else if (phase === 'error') {
 				const retry = this.store.get(STATUS + 'retryAfter', 0);
 				if (retry > Date.now()) message = 'GitHub is limiting update checks. Try again after ' +
 					new Date(retry).toLocaleTimeString() + '.';
-				else if (this.problem?.code === 'ENOSPC') message = this.problem.volume ?
+				else if (this.problem?.code === 'ENOSPC' && mac && this.problem.required) {
+					message = 'This update needs ' + this.problem.required + ' MB free. Only ' + this.problem.available + ' MB is available.';
+				} else if (this.problem?.code === 'ENOSPC') message = this.problem.volume ?
 					'Allow ' + this.problem.required + ' MB free on ' + this.problem.volume + ' and retry.' :
 					'Free up disk space and retry.';
 				else message = 'Could not check or verify the update. You can retry or download manually.';
@@ -449,16 +515,26 @@ class DesktopUpdater {
 			}
 			if (phase !== 'ready') {
 				const url = this.release ? RELEASES + '/tag/' + this.release.tag : RELEASES;
-				actions.set('View releases', () => shell.openExternal(url));
+				if (phase !== 'incompatible') actions.set('View releases', () => shell.openExternal(url));
 				actions.set('Close', () => {});
 			}
 			const buttons = [...actions.keys()];
 			const cancelId = buttons.length - 1;
+			const details = [];
+			if (this.outcome) details.push('Skipped SSApp ' + this.outcome.version + ' on last quit. ' + skipReasons[this.outcome.reason]);
+			if (mac && app.runningUnderARM64Translation) {
+				details.push('You are using the Intel app under Rosetta. To switch, install the Apple Silicon DMG manually.');
+			}
 			const { response } = await dialog.showMessageBox({
 				type: 'info', title, message, buttons, cancelId, defaultId: cancelId,
-				detail: phase === 'ready' && this.busy() ? 'Stop multistreaming before you quit. SSApp skips installation while streaming.' :
-					'Installed version ' + app.getVersion() + '. Manage automatic updates under Help → Desktop updates.',
+				detail: [...details, phase === 'ready' && this.busy() ? 'Stop multistreaming before you quit. SSApp skips installation while streaming.' :
+					'Installed version ' + app.getVersion() + '. Manage automatic updates under Help → Desktop updates.'].join('\n\n'),
 			});
+			if (this.outcome) {
+				this.outcome = null;
+				this.store.delete(STATUS + 'outcome');
+				this.setPhase(this.state.phase, this.state.percent);
+			}
 			if (generation === this.generation && !this.closing) await actions.get(buttons[response])?.();
 		} finally {
 			this.showing = false;
@@ -472,7 +548,7 @@ class DesktopUpdater {
 		const current = selectRelease([live], app.getVersion(), this.prereleases);
 		if (!current?.supported || current.tag !== release.tag || current.digest !== release.digest ||
 			current.size !== release.size || this.checkPolicy(current) !== 'available' ||
-			current.sha512 !== release.sha512) throw Error('This update is no longer approved for installation');
+			current.sha512 !== release.sha512) throw Object.assign(Error('This update is no longer approved for installation'), { code: 'WITHDRAWN' });
 	}
 
 	async restart(generation) {
@@ -509,6 +585,7 @@ class DesktopUpdater {
 	}
 
 	beginQuit() {
+		clearInterval(this.refreshTimer);
 		this.closing = true;
 		this.generation++;
 		this.cancellation?.cancel();
@@ -516,16 +593,38 @@ class DesktopUpdater {
 		this.pending = null;
 		if (!pending?.install || this.busy() || this.sessionEnding) return null;
 		return async () => {
+			let phase = 'space';
 			try {
 				const { release } = pending;
 				await checkSpace(release.size, false);
-				if (!pending.confirmed || Date.now() - pending.confirmed > 5000) await this.confirmRollout(release);
-				await verifyDigest(pending.installer, pending.release);
+				if (!mac && (!pending.confirmed || Date.now() - pending.confirmed > 5000)) await this.confirmRollout(release);
+				phase = 'verify';
+				await verifyDigest(pending.installer, release);
+				phase = 'approval';
+				if (mac) await this.confirmRollout(release);
 				if (this.sessionEnding || this.busy()) return;
 				this.store.set(STATUS + 'attempt', { version: release.version });
+				if (mac) {
+					phase = 'staging';
+					await mac.stageMacUpdate(pending.installer, release);
+					return pending.restart && !this.sessionEnding;
+				}
 				pending.updater.quitAndInstall(true, pending.restart);
 			} catch (error) {
-				console.warn('[Desktop updates] Skipping installation', error.message);
+				if (!mac) return console.warn('[Desktop updates] Skipping installation', error.message);
+				const reason = phase === 'approval' ? (error.code === 'WITHDRAWN' ? 'withdrawn' : 'offline') :
+					error.code === 'ETIMEDOUT' ? 'timeout' : phase;
+				console.warn('[Desktop updates] Skipping installation', reason);
+				try {
+					this.store.set(STATUS + 'outcome', {
+						version: pending.release.version, arch: process.arch, time: Date.now(), phase, reason,
+					});
+				} catch {
+					console.warn('[Desktop updates] Could not save installation result');
+				}
+				// An explicit restart should still reopen the old app if approval
+				// failed. Once handed to Squirrel, it controls any relaunch.
+				if (pending.restart && !this.sessionEnding && phase !== 'staging') app.relaunch();
 			}
 		};
 	}

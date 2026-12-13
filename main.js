@@ -18694,7 +18694,7 @@ app.whenReady().then(async function () {
 
     if (await handlePendingPortableMigration()) return;
 
-    if (process.platform === 'win32' && app.isPackaged && !headlessControlEnabled &&
+    if ((process.platform === 'win32' || isMac) && app.isPackaged && !headlessControlEnabled &&
         !allowMultipleInstances && app.hasSingleInstanceLock()) {
         const { DesktopUpdater, isInstalledBuild } = require('./resources/desktop-updater');
         if (isInstalledBuild()) {
@@ -18710,6 +18710,7 @@ app.whenReady().then(async function () {
                     if (wc && !wc.isDestroyed() && isSourceListUrl(wc.getURL())) wc.send('desktop-updates:changed', state);
                 },
             });
+            if (isMac) electron.powerMonitor.once('shutdown', () => { desktopUpdater.sessionEnding = true; });
         }
     }
 
@@ -19160,16 +19161,25 @@ function sendSttStatus(request, status) {
     } catch (_) { }
 }
 
+function stopSttWorker(worker) {
+    try {
+        if (isMac) worker.kill();
+        else worker.terminate();
+    } catch (_) { }
+}
+
 function createSttWorker() {
     sttWorkerCreateCount += 1;
     const cacheDir = getSttModelCacheDir();
     fs.mkdirSync(cacheDir, { recursive: true });
-    const worker = new Worker(STT_WORKER_PATH, {
-        workerData: {
-            cacheDir,
-            modelId: STT_MODEL_ID,
-        },
-    });
+    // Mac ONNX bindings can crash the whole app when Whisper and Kokoro
+    // use separate Node threads in one process. Start the helper on demand.
+    const worker = isMac
+        ? electron.utilityProcess.fork(STT_WORKER_PATH, [], {
+            serviceName: 'SSApp Whisper',
+            env: { ...process.env, SSAPP_STT_MODEL_ID: STT_MODEL_ID, SSAPP_STT_MODEL_CACHE_DIR: cacheDir },
+        })
+        : new Worker(STT_WORKER_PATH, { workerData: { cacheDir, modelId: STT_MODEL_ID } });
     sttWorker = worker;
     worker.on('message', (message) => {
         if (sttWorker !== worker || !message) return;
@@ -19211,9 +19221,7 @@ function createSttWorker() {
             clearTimeout(request.timeoutId);
             request.reject(createSttError('SSAPP_STT_WORKER', error && error.message ? error.message : 'Whisper worker failed.'));
         }
-        try {
-            worker.terminate();
-        } catch (_) { }
+        stopSttWorker(worker);
         processSttQueue();
     });
     worker.on('exit', (code) => {
@@ -19251,27 +19259,24 @@ function processSttQueue() {
             sttActiveRequest = null;
             request.reject(createSttError('SSAPP_STT_TIMEOUT', 'Local Whisper transcription timed out.'));
             if (sttWorker === worker) sttWorker = null;
-            try {
-                worker.terminate();
-            } catch (_) { }
+            stopSttWorker(worker);
             processSttQueue();
         }, STT_REQUEST_TIMEOUT_MS);
         sendSttStatus(request, {
             type: 'status',
             phase: isSttModelCached() ? 'queued' : 'model-download-needed',
         });
-        worker.postMessage({
-            id: request.id,
-            audioBuffer: request.audioBuffer,
-        }, [request.audioBuffer]);
+        const message = { id: request.id, audioBuffer: request.audioBuffer };
+        // UtilityProcess can clone audio but only transfers MessagePorts.
+        if (isMac) worker.postMessage(message);
+        else worker.postMessage(message, [request.audioBuffer]);
     } catch (error) {
         if (sttActiveRequest === request) sttActiveRequest = null;
+        clearTimeout(request.timeoutId);
         request.reject(error instanceof Error ? error : createSttError('SSAPP_STT_WORKER', String(error)));
         if (worker && sttWorker === worker) {
             sttWorker = null;
-            try {
-                worker.terminate();
-            } catch (_) { }
+            stopSttWorker(worker);
         }
         processSttQueue();
     }
@@ -19308,9 +19313,7 @@ function shutdownSttWorker() {
     if (sttWorker) {
         const worker = sttWorker;
         sttWorker = null;
-        try {
-            worker.terminate();
-        } catch (_) { }
+        stopSttWorker(worker);
     }
 }
 
@@ -19965,8 +19968,9 @@ async function prepareAppQuit() {
             tray.destroy();
         } catch (e) { }
     }
+    const restartUpdatedMac = installUpdate && await installUpdate();
     if (isMac) macQuitReady = true;
-    if (installUpdate) await installUpdate();
+    if (isMac && restartUpdatedMac) return electron.autoUpdater.quitAndInstall();
     app.quit();
 }
 
@@ -21436,7 +21440,15 @@ function createMenu() {
 	        {
 	            role: "help",
 	            submenu: [
-            ...(desktopUpdater ? [desktopUpdater.menu(), { type: 'separator' }] : []),
+            ...(desktopUpdater ? [desktopUpdater.menu(), { type: 'separator' }] :
+                isMac && app.isPackaged && !process.mas && !allowMultipleInstances && !headlessControlEnabled && app.hasSingleInstanceLock() ? [{
+                    label: "Desktop updates…",
+                    click: () => dialog.showMessageBox({
+                        type: "info", title: "Desktop updates",
+                        message: "Install SSApp in Applications to enable desktop updates.",
+                        detail: "Drag the app from the disk image to Applications or your home Applications folder, then open that copy. You need write access to the app and its folder. For a managed Mac, ask your administrator.",
+                    }),
+                }, { type: 'separator' }] : []),
             {
                 label: "Get support on Discord",
                 click: async () => {

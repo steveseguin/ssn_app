@@ -51,6 +51,7 @@ if (require.main === module) {
 }
 
 module.exports = async function afterPack(context) {
+	if (context.electronPlatformName === 'darwin') require('./mac-package').restoreFilters(context);
 	await require('./prunePackagedNativeBinaries')(context);
 	const platform = context.electronPlatformName;
 	const arch = require('builder-util').Arch[context.arch];
@@ -58,4 +59,5 @@ module.exports = async function afterPack(context) {
 	// Windows signs executables under app.asar.unpacked after this hook.
 	const resources = context.packager.getResourcesDir(context.appOutDir);
 	buildChunkcast(platform, arch, path.join(resources, 'app.asar.unpacked', 'chunkcast'));
+	if (platform === 'darwin') require('./mac-package').checkMacPackage(resources, arch);
 };

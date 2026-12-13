@@ -84,26 +84,18 @@ jobs:
           ./node_modules/.bin/electron-builder --mac --x64 --publish never --config.mac.forceCodeSigning=true
           ./node_modules/.bin/electron-builder --mac --arm64 --publish never --config.mac.forceCodeSigning=true
 
-      - name: Verify signatures and stapled tickets
+      - name: Notarize disk images and verify both distributions
+        id: verify
         shell: bash
         env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          apps=(dist/mac/*.app dist/mac-arm64/*.app)
-          if [ ${#apps[@]} -ne 2 ]; then
-            echo "::error::Expected signed Intel and Apple Silicon app bundles; found ${#apps[@]}"
-            exit 1
-          fi
-
-          for app in "${apps[@]}"; do
-            codesign --verify --deep --strict --verbose=2 "$app"
-            signature="$(codesign --display --verbose=4 "$app" 2>&1)"
-            grep -q '^Authority=Developer ID Application:' <<< "$signature"
-            grep -q "^TeamIdentifier=${APPLE_TEAM_ID}$" <<< "$signature"
-            xcrun stapler validate "$app"
-            spctl --assess --type execute --verbose=2 "$app"
+          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+          for arch in x64 arm64; do
+            bash scripts/verify-mac-release.sh "$arch" --notarize-dmg
           done
 
       - name: Upload signed macOS artifacts
@@ -111,7 +103,9 @@ jobs:
         with:
           name: signed-macos-builds
           path: |
-            dist/*.dmg
-            dist/*.zip
+            dist/socialstreamninja_mac_v${{ steps.verify.outputs.version }}_x64.dmg
+            dist/socialstreamninja_mac_v${{ steps.verify.outputs.version }}_x64.zip
+            dist/socialstreamninja_mac_v${{ steps.verify.outputs.version }}_arm64.dmg
+            dist/socialstreamninja_mac_v${{ steps.verify.outputs.version }}_arm64.zip
           if-no-files-found: error
           retention-days: 14

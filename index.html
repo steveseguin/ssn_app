@@ -16333,10 +16333,10 @@
             }
         }
 
-        function renderDesktopUpdate({ version, phase, prerelease, percent, onQuit, deferred }) {
+        function renderDesktopUpdate({ version, phase, prerelease, percent, onQuit, deferred, skipped, minimumSystemVersion }) {
             const banner = document.getElementById('newver');
             if (!banner) return;
-            const hidden = !version || deferred || phase === 'paused' || phase === 'staged';
+            const hidden = deferred || (!skipped && (!version || phase === 'paused' || phase === 'staged'));
             banner.classList.toggle('hidden', hidden);
             if (hidden) return;
             let button = banner.querySelector('.desktop-update');
@@ -16351,13 +16351,14 @@
             const text = {
                 available: label + ' available · Review update',
                 manual: label + ' available · Download manually',
+                incompatible: label + ' requires macOS ' + minimumSystemVersion + ' or later',
                 recovery: label + ' installation did not finish · Review options',
                 downloading: 'Downloading ' + label + (percent == null ? '…' : ' · ' + percent + '%'),
                 verifying: 'Verifying ' + label + '…',
                 ready: label + (onQuit ? ' will install on quit · Options' : ' ready · Install options'),
                 error: 'Could not update to ' + label + ' · Retry or download manually',
             };
-            button.textContent = text[phase] || label;
+            button.textContent = skipped ? 'SSApp ' + skipped + ' update skipped · Review options' : text[phase] || label;
         }
 
         async function checkForUpdates() {
@@ -16377,6 +16378,19 @@
                 });
                 if (!Array.isArray(data)) {
                     throw new Error('update check returned an unexpected payload');
+                }
+                if (ipcRenderer && typeof process !== 'undefined' && process.platform === 'darwin') {
+                    const { selectMacRelease } = require('./resources/mac-update-release');
+                    const current = ipcRenderer.sendSync('getVersion');
+                    const update = selectMacRelease(data, current, false, process.arch);
+                    const banner = document.getElementById('newver');
+                    banner.classList.toggle('hidden', !update);
+                    if (!update) return;
+                    const link = document.getElementById('downloadlink');
+                    link.href = 'https://github.com/steveseguin/social_stream/releases/tag/' + update.tag;
+                    link.target = '_blank';
+                    link.textContent = 'Download SSApp v' + update.version + ' for macOS';
+                    return;
                 }
                 // Find the latest non-prerelease version
                 const latestRelease = data.find(release => !release.prerelease);

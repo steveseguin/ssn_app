@@ -1,6 +1,10 @@
 'use strict';
 
-const { parentPort, workerData } = require('worker_threads');
+const threads = require('worker_threads');
+const parentPort = process.parentPort || threads.parentPort;
+const workerData = process.parentPort
+	? { modelId: process.env.SSAPP_STT_MODEL_ID, cacheDir: process.env.SSAPP_STT_MODEL_CACHE_DIR }
+	: threads.workerData;
 
 const DEFAULT_MODEL_ID = 'Xenova/whisper-tiny.en';
 const SAMPLE_RATE = 16000;
@@ -96,7 +100,8 @@ function normalizeTranscript(value) {
 		.trim();
 }
 
-parentPort.on('message', async (message) => {
+parentPort.on('message', async (event) => {
+	const message = process.parentPort ? event.data : event;
 	const requestId = message && Object.prototype.hasOwnProperty.call(message, 'id') ? message.id : null;
 	currentRequestId = requestId;
 	const startedAt = Date.now();

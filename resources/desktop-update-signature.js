@@ -31,41 +31,57 @@ function verifySignature(version, digest, signature, key) {
 }
 
 const POLICY_LIFETIME = 180 * 86400000;
-const PREFIX = '<!-- ssapp-windows-v1 ';
-
-function policyMessage(fields) {
-	return Buffer.from('Social Stream Ninja Windows x64 rollout v1\n' + fields.join(' ') + '\n');
+function policyPrefix(macArch) {
+	if (!macArch) return '<!-- ssapp-windows-v1 ';
+	if (macArch !== 'arm64' && macArch !== 'x64') throw Error('Unknown Mac architecture');
+	return '<!-- ssapp-mac-' + macArch + '-v2 ';
 }
 
-function policyFields({ version, digest, sha512, channel, percent, issued = Date.now() }) {
-	return [version, digest, sha512, channel, percent, issued, issued + POLICY_LIFETIME];
+function policyMessage(fields, macArch) {
+	const target = macArch ? 'macOS ' + macArch : 'Windows x64';
+	return Buffer.from('Social Stream Ninja ' + target + (macArch ? ' rollout v2\n' : ' rollout v1\n') + fields.join(' ') + '\n');
 }
 
-function formatPolicy(fields, signature) {
-	return PREFIX + fields.join(' ') + ' ' + signature.toString('base64') + ' -->';
+function validMacVersion(value) {
+	return typeof value === 'string' && /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/.test(value);
+}
+
+function policyFields({ version, digest, sha512, channel, percent, issued = Date.now(), macArch, minimumSystemVersion }) {
+	const fields = [version, digest, sha512, channel, percent, issued, issued + POLICY_LIFETIME];
+	if (macArch) {
+		if (!validMacVersion(minimumSystemVersion)) throw Error('Invalid minimum macOS version');
+		fields.push(minimumSystemVersion);
+	}
+	return fields;
+}
+
+function formatPolicy(fields, signature, macArch) {
+	return policyPrefix(macArch) + fields.join(' ') + ' ' + signature.toString('base64') + ' -->';
 }
 
 // Release assets may be immutable. A separate signed line in the editable
 // release notes can promote, pause or extend a rollout without rebuilding.
 function readPolicy(release, key, now = Date.now()) {
 	const body = release.body;
-	if (typeof body !== 'string' || !body.includes(PREFIX)) return null;
-	const parts = body.split(PREFIX);
+	const prefix = policyPrefix(release.macArch);
+	if (typeof body !== 'string' || !body.includes(prefix)) return null;
+	const parts = body.split(prefix);
 	if (parts.length !== 2) throw Error('Ambiguous update policy');
 	const end = parts[1].indexOf(' -->');
 	if (end < 0 || end > 1024) throw Error('Invalid update policy length');
 	const fields = parts[1].slice(0, end).split(' ');
 	const signature = Buffer.from(fields.pop(), 'base64');
-	const [version, digest, sha512, channel, percent, issued, expires] = fields;
-	if (fields.length !== 7 || version !== release.version || digest !== release.digest ||
+	const [version, digest, sha512, channel, percent, issued, expires, minimumSystemVersion] = fields;
+	if (fields.length !== (release.macArch ? 8 : 7) ||
+		(release.macArch && !validMacVersion(minimumSystemVersion)) || version !== release.version || digest !== release.digest ||
 		!/^([A-Za-z0-9+/]{86})==$/.test(sha512) ||
 		channel !== (release.prerelease ? 'prerelease' : 'stable') ||
 		!/^(?:100|[1-9]?\d)$/.test(percent) || !/^\d{13}$/.test(issued) || !/^\d{13}$/.test(expires) ||
 		Number(expires) !== Number(issued) + POLICY_LIFETIME || Number(issued) > now + 300000 ||
-		!verifyMessage(policyMessage(fields), signature, key)) {
+		!verifyMessage(policyMessage(fields, release.macArch), signature, key)) {
 		throw Error('Invalid signed update policy');
 	}
-	return { sha512, percent: Number(percent), issued: Number(issued), expired: Number(expires) <= now };
+	return { sha512, minimumSystemVersion, percent: Number(percent), issued: Number(issued), expired: Number(expires) <= now };
 }
 
-module.exports = { signedMessage, verifySignature, policyFields, policyMessage, formatPolicy, readPolicy };
+module.exports = { signedMessage, verifySignature, policyFields, policyMessage, policyPrefix, formatPolicy, readPolicy };

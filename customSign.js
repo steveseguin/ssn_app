@@ -117,7 +117,7 @@ exports.signPolicy = async function(details, certificateFile, password) {
 	const secret = password || getPassword();
 	if (!file || !secret) throw Error('Windows signing certificate and password required');
 	const fields = policyFields(details);
-	return formatPolicy(fields, await signMessage(policyMessage(fields), file, secret));
+	return formatPolicy(fields, await signMessage(policyMessage(fields, details.macArch), file, secret), details.macArch);
 };
 
 exports.default = async function(configuration, packager) {

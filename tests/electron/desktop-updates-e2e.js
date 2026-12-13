@@ -3,9 +3,8 @@
 // Windows only. The disposable NSIS packages update a private app directory
 // under TEMP. No registry keys, firewall changes, shortcuts or public releases.
 const assert = require('node:assert/strict');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
-const dgram = require('node:dgram');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -400,39 +399,9 @@ async function exercise(dir) {
 		if (process.env.SSAPP_TEST_UPDATE_FFMPEG === '1') {
 			await launch(['--qa-pinned-updates']);
 			await phase('ready');
-			const socket = dgram.createSocket('udp4');
-			await new Promise(resolve => socket.bind(0, '127.0.0.1', resolve));
-			const port = socket.address().port;
-			await new Promise(resolve => socket.close(resolve));
-			const status = () => page.evaluate(() => ipcRenderer.invoke('video-feed:restream', 'status', 'encoder-input'));
-			await page.locator('a[data-page="multistream"]').click();
-			assert((await status()).hasFFmpeg);
-			await page.locator('[data-protocol]').selectOption('srt');
-			await page.locator('[data-port]').fill(String(port));
-			await page.locator('[data-toggle-encoder]').click();
-			await until(async () => (await status()).encoder?.enabled);
-			const sender = spawn('ffmpeg', [
-				'-v', 'error', '-nostdin', '-re', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
-				'-f', 'lavfi', '-i', 'sine=frequency=800:sample_rate=48000', '-t', '45', '-c:v', 'libx264',
-				'-preset', 'ultrafast', '-g', '30', '-c:a', 'aac', '-f', 'mpegts',
-				'srt://127.0.0.1:' + port + '?mode=caller&pkt_size=1316',
-			], { windowsHide: true, stdio: 'ignore', timeout: 50000 });
-			try {
-				await until(async () => (await status()).encoder?.message === 'Receiving');
-				await page.locator('#main-navigation a').first().click();
-				await click('Install when I quit');
-				const buttons = await app.evaluate(() => global.updateFixture.dialogs.at(-1).buttons);
-				assert(!buttons.includes('Restart and update'));
-				await delay(2000);
-				assert.equal((await status()).encoder.message, 'Receiving');
-				assert.equal(sender.exitCode, null);
-				await quit();
-				await delay(1200);
-				assert(!fs.existsSync(marker(preview)));
-				console.log('Active SRT input blocked restart and installation on quit.');
-			} finally {
-				sender.kill();
-			}
+			await require('./helpers/update-during-stream')({ app, page, until, click, quit });
+			assert(!fs.existsSync(marker(preview)));
+			console.log('Active SRT input blocked restart and installation on quit.');
 		}
 
 		await launch(['--qa-pinned-updates']);

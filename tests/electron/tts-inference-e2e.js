@@ -52,14 +52,21 @@ async function run() {
 			args: [
 				...(process.env.SSAPP_TEST_APP ? [] : ['.', '--running-from-source']),
 				...linuxLaunchArgs(),
+				...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
 				'--multiinstance',
 				'--filesource=' + pathToFileURL(source + path.sep).href,
 			],
 			env: { ...process.env, SSAPP_USER_DATA_DIR: profile },
 		});
 		const main = await app.firstWindow();
-		console.log('Electron', await app.evaluate(() => process.versions.electron));
+		const runtime = await app.evaluate(() => ({ version: process.versions.electron, arch: process.arch }));
+		console.log('Electron', runtime.version, runtime.arch);
+		assert.equal(runtime.arch, process.arch, 'Run the reference on the same CPU architecture as the packaged app. See RELEASE.md.');
 		await main.waitForFunction(() => window.stateManager?.initialized && typeof configReady !== 'undefined' && configReady);
+		// This is a local playback comparison. Keep external dock widgets
+		// from delaying the load event or joining a live session.
+		await app.context().routeWebSocket('**/*', socket => socket.close());
+		await app.context().route(/^https?:/, route => route.abort('internetdisconnected'));
 		const url = pathToFileURL(path.join(source, 'dock.html'));
 		url.search = new URLSearchParams({ session: crypto.randomUUID().replaceAll('-', ''), tts: 'en-US',
 			ttsprovider: 'kokoro', voicekokoro: 'af_aoede' });

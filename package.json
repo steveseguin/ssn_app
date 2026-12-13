@@ -17,6 +17,9 @@
     "test:settings-transfer": "node tests/electron/settings-transfer-e2e.js",
     "test:desktop-updates": "node tests/electron/desktop-updates-e2e.js",
     "test:desktop-updates:fuzz": "node tests/electron/desktop-updates-e2e.js --fuzz",
+    "test:desktop-updates:mac": "node tests/electron/mac-desktop-updates-e2e.js",
+    "sign:mac-rollout": "node scripts/mac-update-release.js sign",
+    "check:mac-rollout": "node scripts/mac-update-release.js verify",
     "check:windows-update": "node scripts/check-windows-update.js",
     "sign:windows-rollout": "node scripts/windows-update-release.js sign",
     "check:published-update": "node scripts/windows-update-release.js verify",
@@ -131,7 +134,7 @@
     "prebuild": "npm run check:submodules && npm run update:fallback",
     "prebuild:win32": "npm run clean && npm run check:submodules && npm run update:fallback && node -e \"setTimeout(() => {}, 5000)\"",
     "build:win32": "electron-builder --win",
-    "prebuild:darwin": "npm run clean && npm run check:submodules && npm run update:fallback",
+    "prebuild:darwin": "npm run clean && npm run check:submodules && node scripts/prepare-mac-sharp.js && npm run update:fallback",
     "build:darwin": "electron-builder --mac --x64 && electron-builder --mac --arm64",
     "prebuild:linux": "npm run clean && npm run check:submodules && npm run update:fallback",
     "build:linux": "electron-builder --linux",
@@ -285,6 +288,7 @@
       "artifactName": "socialstreamninja_mac_v${version}_${arch}.${ext}"
     },
     "dmg": {
+      "sign": true,
       "contents": [
         {
           "x": 110,
@@ -378,8 +382,8 @@
         "releaseType": "release"
       }
     ],
+    "beforePack": "./scripts/mac-package.js",
     "afterPack": "./scripts/buildChunkcast.js",
-    "afterSign": "./afterSign.js",
     "afterAllArtifactBuild": "./afterPack.js"
   },
   "devDependencies": {
@@ -387,7 +391,7 @@
     "app-builder-lib": "^26.15.7",
     "electron": "44.9.1",
     "electron-builder": "^26.15.7",
-    "electron-notarize": "git+https://github.com/electron/notarize.git",
+    "plist": "^3.1.0",
     "fs-extra": "^11.3.4",
     "js-yaml": "4.3.2",
     "jsonfile": "^6.1.0",
