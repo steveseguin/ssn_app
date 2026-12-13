@@ -20,6 +20,7 @@ const { verifySignature } = require('../../resources/desktop-update-signature');
 const root = path.resolve(__dirname, '../..');
 const { build: options } = require('../../package.json');
 const stable = '0.4.61', preview = '0.4.62';
+const fuzz = process.argv.includes('--fuzz') ? require('./helpers/desktop-update-fuzz') : null;
 const setup = version => 'socialstreamninja-setup-' + version + '.exe';
 const hash = buffer => crypto.createHash('sha256').update(buffer).digest('hex');
 
@@ -92,13 +93,16 @@ async function exercise(dir) {
 	const key = makeTestKey(dir);
 	const releases = [await buildFixture(dir, stable, key), await buildFixture(dir, preview, key)];
 	fs.unlinkSync(key.file);
+	if (fuzz) fuzz.checkAssets(dir, stable, preview, key.publicKey);
 	const requests = [];
+	let intercept;
 	let offline = false, corrupt = false, hold = false;
 	const responses = [];
 	const server = http.createServer((req, res) => {
 		const url = req.url.split('?')[0];
 		const request = { url, range: req.headers.range };
 		requests.push(request);
+		if (intercept?.(request, res)) return;
 		if (offline) return res.writeHead(503).end();
 		if (url === '/api') return res.end(JSON.stringify(releases));
 		const [, tag, name] = url.split('/');
@@ -135,14 +139,14 @@ async function exercise(dir) {
 	let app, page;
 	const source = path.resolve(process.env.SSAPP_SOURCE || path.join(root, '../social_stream'));
 	const state = () => page.evaluate(() => ipcRenderer.invoke('desktop-updates:status'));
-	const until = async predicate => {
-		const end = Date.now() + 20000;
+	const until = async (predicate, timeout = 20000) => {
+		const end = Date.now() + timeout;
 		while (!(await predicate())) {
 			if (Date.now() >= end) throw Error('Timed out waiting for ' + predicate + ' ' + JSON.stringify(await state()));
 			await delay(80);
 		}
 	};
-	const phase = expected => until(async () => (await state()).phase === expected);
+	const phase = (expected, timeout) => until(async () => (await state()).phase === expected, timeout);
 	const launch = async (args = []) => {
 		app = await _electron.launch({
 			executablePath: path.join(installed, 'SSAppUpdaterQA.exe'), cwd: root,
@@ -175,6 +179,8 @@ async function exercise(dir) {
 		app = null;
 	};
 	const marker = version => path.join(dir, version + '.installed');
+	const cache = path.join(dir, 'cache', 'ssapp-updater-qa-updater');
+	const context = { dir, releases, cache, requests, menu, state, until, phase, setHandler: fn => { intercept = fn; } };
 	try {
 		const signature = releases[0].assets.pop();
 		await launch();
@@ -187,6 +193,7 @@ async function exercise(dir) {
 		assert.equal((await state()).version, stable);
 		assert.equal(await menu('Automatically'), false);
 		assert.deepEqual(requests.map(r => r.url), ['/api', '/api']);
+		if (fuzz) await fuzz.checkFeed(context);
 		await click('Download update');
 		await phase('error');
 		assert(requests.some(r => r.url.endsWith('.sig')));
@@ -234,12 +241,23 @@ async function exercise(dir) {
 		console.log('Offline startup and automatic installation on quit passed.');
 
 		// Simulate the previous installer retained by a differential NSIS build.
-		fs.copyFileSync(path.join(dir, 'v' + stable, setup(stable)),
-			path.join(dir, 'cache', 'ssapp-updater-qa-updater', 'installer.exe'));
+		fs.copyFileSync(path.join(dir, 'v' + stable, setup(stable)), path.join(cache, 'installer.exe'));
+		const pending = path.join(cache, 'pending');
+		assert(fs.existsSync(path.join(pending, setup(stable))));
+		const abandoned = path.join(pending, 'temp-' + setup(preview));
+		const recent = path.join(pending, '0-temp-' + setup(preview));
+		const unrelated = path.join(pending, 'user.txt');
+		for (const file of [abandoned, recent, unrelated]) fs.writeFileSync(file, 'fixture');
+		fs.utimesSync(abandoned, 1, 1);
 		await launch(['--qa-pinned-updates', '--closetotray']);
 		await phase('current');
+		assert(!fs.existsSync(path.join(pending, setup(stable))), 'Installed copy left in pending cache');
+		assert(!fs.existsSync(abandoned));
+		assert(fs.existsSync(recent) && fs.existsSync(unrelated));
+		assert(fs.existsSync(path.join(cache, 'installer.exe')), 'Missing differential base');
 		assert.equal(await app.evaluate(({ app }) => app.getVersion()), stable);
 		assert.equal(await page.evaluate(() => localStorage.getItem('update-test')), 'retained');
+		if (fuzz) await fuzz.checkTransfers(context);
 		const before = requests.length;
 		await menu('Include', true);
 		await phase('ready');
@@ -305,7 +323,7 @@ async function exercise(dir) {
 
 		await launch(['--qa-pinned-updates']);
 		await phase('ready');
-		const file = path.join(dir, 'cache', 'ssapp-updater-qa-updater', 'pending', setup(preview));
+		const file = path.join(pending, setup(preview));
 		fs.appendFileSync(file, 'modified');
 		await quit();
 		await delay(800);

@@ -12,6 +12,7 @@ module.exports = function connectFixture(port, testKey) {
 	const fetch = undici.fetch;
 	undici.fetch = (url, options) => {
 		if (url === 'https://api.github.com/repos/steveseguin/social_stream/releases?per_page=100') return fetch(base + '/api', options);
+		if (url === 'https://api.github.com/repos/steveseguin/social_stream/releases/latest') return fetch(base + '/latest', options);
 		const prefix = 'https://github.com/steveseguin/social_stream/releases/download/';
 		if (String(url).startsWith(prefix)) return fetch(base + '/' + url.slice(prefix.length), options);
 		return fetch(url, options);

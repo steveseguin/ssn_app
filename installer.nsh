@@ -327,5 +327,30 @@ FunctionEnd
     ${ifNot} ${isUpdated}
         Push "uninstall"
         Call un.RunFirewallHelper
+        ; NSIS keeps the previous installer for differential updates. Remove only
+        ; updater files on a normal uninstall. Never recursively remove user data.
+        !ifdef APP_INSTALLER_STORE_FILE
+            Push $R5
+            ${if} $installMode == "all"
+                SetShellVarContext current
+            ${endif}
+            ${StdUtils.GetParentPath} $R5 "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
+            ${if} $R5 != ""
+                Delete "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
+                Delete "$R5\current.blockmap"
+                Delete "$R5\pending\current.blockmap"
+                Delete "$R5\pending\update-info.json"
+                Delete "$R5\pending\socialstreamninja-setup-*.exe"
+                Delete "$R5\pending\temp-socialstreamninja-setup-*.exe"
+                Delete "$R5\pending\?-temp-socialstreamninja-setup-*.exe"
+                RMDir "$R5\pending"
+                RMDir "$R5"
+            ${endif}
+            ${if} $installMode == "all"
+                SetShellVarContext all
+            ${endif}
+            Pop $R5
+            ClearErrors
+        !endif
     ${endif}
 !macroend

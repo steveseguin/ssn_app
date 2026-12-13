@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const { app, dialog, shell } = require('electron');
 const semver = require('semver');
@@ -12,6 +13,23 @@ const { verifySignature } = require('./desktop-update-signature');
 const PROJECT = 'steveseguin/social_stream';
 const RELEASES = 'https://github.com/' + PROJECT + '/releases';
 const SETTINGS = 'desktopUpdates';
+const DOWNLOAD_IDLE_MS = 45000;
+const PARTIAL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
+async function removeInstalledCopy(file) {
+	// NSIS can still hold its executable open while launching the new app.
+	const backoff = [250, 500, 1000];
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await fs.promises.unlink(file);
+			return;
+		} catch (error) {
+			if (error.code === 'ENOENT') return;
+			if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= backoff.length) throw error;
+			await delay(backoff[attempt]);
+		}
+	}
+}
 
 function isInstalledBuild() {
 	// NSIS extracts these helpers at install time. The unpacked and portable
@@ -49,15 +67,67 @@ function selectRelease(releases, installed, prereleases) {
 	return selected;
 }
 
-async function findRelease(prereleases) {
+async function fetchReleases(suffix) {
 	// Use Node's HTTPS stack for the independent GitHub asset digest. Never
 	// accept a feed, installer path or checksum supplied by the renderer.
-	const response = await fetch('https://api.github.com/repos/' + PROJECT + '/releases?per_page=100', {
+	const response = await fetch('https://api.github.com/repos/' + PROJECT + '/releases' + suffix, {
 		headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SSApp/' + app.getVersion() },
 		redirect: 'error', signal: AbortSignal.timeout(10000),
 	});
+	if (suffix === '/latest' && response.status === 404) return null;
 	if (!response.ok) throw Error('GitHub returned HTTP ' + response.status);
-	return selectRelease(await response.json(), app.getVersion(), prereleases);
+	return response.json();
+}
+
+async function findRelease(prereleases) {
+	const releases = await fetchReleases('?per_page=100');
+	const selected = selectRelease(releases, app.getVersion(), prereleases);
+	// A long run of prereleases can push the last stable release off page one.
+	if (!prereleases && !selected && releases.length === 100 && !selectRelease(releases, '0.0.0', false)) {
+		const latest = await fetchReleases('/latest');
+		return selectRelease([latest], app.getVersion(), false);
+	}
+	return selected;
+}
+
+// NSIS copies the running installer to the root of the updater cache. Keep
+// that differential base and any deferred update. Only prune the pending
+// copy once the installed version confirms the upgrade succeeded.
+async function cleanPendingUpdates() {
+	try {
+		if (!process.env.LOCALAPPDATA) return;
+		const { name } = require(path.join(app.getAppPath(), 'package.json'));
+		if (!/^[a-z0-9_-]+$/i.test(name)) return;
+		const cache = path.join(process.env.LOCALAPPDATA, name.toLowerCase() + '-updater');
+		const pending = path.join(cache, 'pending');
+		for (const dir of [cache, pending]) {
+			const stat = await fs.promises.lstat(dir);
+			if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+		}
+		const entries = await fs.promises.readdir(pending, { withFileTypes: true });
+		const installed = file => {
+			const match = /^socialstreamninja-setup-(\d+\.\d+\.\d+)\.exe$/.exec(file);
+			return match && semver.valid(match[1]) && semver.lte(match[1], app.getVersion());
+		};
+		for (const entry of entries) {
+			if (!entry.isFile()) continue;
+			const file = path.join(pending, entry.name);
+			if (installed(entry.name)) await removeInstalledCopy(file);
+			else if (/^(?:\d+-)?temp-socialstreamninja-setup-\d+\.\d+\.\d+\.exe$/.test(entry.name)) {
+				const { mtimeMs } = await fs.promises.stat(file);
+				if (Date.now() - mtimeMs > PARTIAL_MAX_AGE_MS) await fs.promises.unlink(file);
+			}
+		}
+		const info = path.join(pending, 'update-info.json');
+		if (!entries.some(e => e.isFile() && e.name === 'update-info.json')) return;
+		if (installed(JSON.parse(await fs.promises.readFile(info, 'utf8')).fileName)) {
+			await fs.promises.unlink(info);
+			await fs.promises.unlink(path.join(pending, 'current.blockmap'));
+		}
+	} catch (error) {
+		// Windows can still have the installer open at relaunch. Retry next startup.
+		if (error.code !== 'ENOENT') console.warn('[Desktop updates] Cache cleanup skipped', error.code || error.name);
+	}
 }
 
 async function verifyDigest(file, release) {
@@ -75,6 +145,48 @@ async function verifyRelease(base, release) {
 	}
 }
 
+// electron-updater 6.8 uses a Node socket timeout, but Electron net requests
+// don't expose that socket. Watch the actual response bytes on this updater
+// only. A failed range can still fall back to a full download.
+function watchTransfers(updater, token) {
+	const executor = updater.httpExecutor;
+	const original = executor.addTimeOutHandler;
+	const active = new Set();
+	const cancel = () => {
+		for (const abort of active) abort();
+	};
+	token.on('cancel', cancel);
+	executor.addTimeOutHandler = (request, reject) => {
+		const reset = () => { if (active.has(abort)) timer.refresh(); };
+		const finish = () => {
+			clearTimeout(timer);
+			active.delete(abort);
+		};
+		const abort = () => {
+			if (!active.has(abort)) return;
+			finish();
+			request.abort();
+			reject(Error(token.cancelled ? 'Update cancelled' : 'Update download stalled'));
+		};
+		const timer = setTimeout(abort, DOWNLOAD_IDLE_MS);
+		active.add(abort);
+		// In Electron the writable request can close before response headers arrive.
+		request.once('abort', finish);
+		request.once('error', finish);
+		request.once('response', response => {
+			reset();
+			response.on('data', reset);
+			response.once('end', finish);
+			response.once('error', finish);
+		});
+	};
+	return () => {
+		token.removeListener('cancel', cancel);
+		executor.addTimeOutHandler = original;
+		cancel();
+	};
+}
+
 class DesktopUpdater {
 	constructor({ store, notify, busy, quit }) {
 		this.store = store;
@@ -85,6 +197,7 @@ class DesktopUpdater {
 		this.prereleases = store.get(SETTINGS + '.prereleases') === true;
 		this.state = { phase: 'idle' };
 		this.generation = 0;
+		this.task = cleanPendingUpdates();
 	}
 
 	setPhase(phase, percent) {
@@ -184,6 +297,7 @@ class DesktopUpdater {
 			throw Error('Update metadata did not match the selected Windows installer');
 		}
 		this.cancellation = result.cancellationToken;
+		const stopWatching = watchTransfers(updater, this.cancellation);
 		try {
 			const [installer] = await updater.downloadUpdate(result.cancellationToken);
 			if (generation !== this.generation) return;
@@ -194,6 +308,7 @@ class DesktopUpdater {
 			this.pending = { updater, installer, release, install: this.automatic, restart: false };
 			this.setPhase('ready');
 		} finally {
+			stopWatching();
 			this.cancellation = null;
 		}
 	}

@@ -85,6 +85,8 @@ cd C:\Users\steve\Code\ssapp
 $env:SSN_SOCIALSTREAM_BRANCH = "beta"
 $env:SSN_SOCIALSTREAM_OUTPUT_BRANCH = "main"
 npm run build:win32
+npm run check:windows-update
+if ($LASTEXITCODE -ne 0) { throw "Windows update verification failed" }
 ```
 
 The build output must say that it cloned `social_stream.git#beta` and updated the bundled `main` source.
@@ -137,6 +139,7 @@ Copy-Item -LiteralPath "dist/socialstreamninja_linux_v${version}_x86_64.AppImage
 
 ### 7. Validate the packages
 
+- Run `npm run check:windows-update -- "$windowsArtifacts"` against the staged Windows directory. It checks the version, installer name, byte size, SHA-512, every block map checksum and the signed SHA-256 digest. The numbered Windows workflow runs the same check on `dist` before uploading artifacts. Keep the printed digest for the GitHub comparison.
 - Confirm there are seven Windows files and one Linux file.
 - Keep the signed installer, its `.sig`, its `.blockmap` and `latest.yml` from the same build. Rebuilding or re-signing the installer changes its digest. The block map enables differential downloads. Leave all three update files out of the user-facing downloads table.
 - Confirm the Windows executables report the requested version and contain the expected signer.
@@ -255,11 +258,28 @@ socialstreamninja_win_v<version>_portable.zip
 
 Run `npm run test:desktop-updates` on Windows with the Social Stream checkout alongside SSApp. This builds isolated NSIS fixtures and tests a local feed without changing the installed app. It checks rejection of an unknown publisher, then uses a temporary signing key in the test app. Verify the real signed installer separately before broad rollout.
 
+Run `npm run test:desktop-updates:fuzz` after changing the updater, installer, signing hook or build dependencies. Replay failures by setting `$env:SSAPP_UPDATE_SEED` to the printed seed. This also exercises release selection, invalid or incomplete artifacts, lost connections, cache faults and a stalled range request. The stall deliberately waits 45 seconds.
+
 For the live encoder check, put FFmpeg with SRT and libx264 support on PATH and set `$env:SSAPP_TEST_UPDATE_FFMPEG = "1"` before running the test. The app should keep receiving the local stream, hide the restart option and skip installation if the user exits while streaming.
 
 The Windows signing hook uses the same PFX to sign the version and SHA-256 digest of the finished installer. The updater checks this signature against the public key in `resources/desktop-update-signature.js`. Before rotating keys, ship support for the new key in an update signed by the existing key. Users need to install a build with the updater once, then can enable automatic downloads under **Help → Desktop updates**.
 
 Use the same `latest.yml` filename for each numbered release. The app checks the GitHub prerelease flag, then requests metadata from the selected release tag. Promoting a release keeps its existing assets. The desktop prerelease preference is separate from the Beta toggle for web content.
+
+### Long-term compatibility
+
+- Keep the `socialstream.electron` app ID, package name, installer markers and `steveseguin/social_stream` release location stable. Use increasing `vMAJOR.MINOR.PATCH` tags and the GitHub prerelease flag. Preserve old block maps and publish each build once. To correct a broken build, publish a higher version. Already installed clients skip equal versions and downgrades.
+- Keep a protected backup of the Windows signing key and plan for certificate renewal. The current updater checks an RSA-2048 public key and a 256-byte signature. A certificate renewal with the same key preserves that check. Test any new key or signature format before switching. Clients that skip a transition release will still trust the old key and may need a manual upgrade.
+- Keep the full installer available. A differential download saves bandwidth but still reconstructs and verifies a complete installer. Missing or unusable block maps, missing prior installers and failed ranges can trigger a full download. A missing signature, manifest or GitHub digest leaves a manual download. A failed verification requires a retry or manual download.
+- Allow free space for the previous installer, the pending installer, and extraction. Startup removes copies of already installed versions and temporary installer fragments older than 48 hours. It keeps a newer deferred update and the cached installer used for differential updates. A normal uninstall clears known updater files and preserves the user profile.
+- Before promotion, upgrade from the previous signed version on a test machine. Check install-on-quit, restart, profile and voice preferences, and uninstall. Confirm the app starts and captures normally. Keep the previous installer and a settings backup available for manual recovery. Automatic rollback is not implemented.
+
+### macOS and Linux
+
+Automatic updates currently apply only to the installed Windows x64 app. Continue distributing the macOS and Linux downloads manually. Before enabling [electron-updater on these platforms](https://www.electron.build/v26/docs/features/auto-update/), validate the following on native machines.
+
+- On macOS keep signing and notarization for both Intel and Apple Silicon. Publish the signed app ZIPs and corresponding `latest-mac.yml` metadata without letting the second architecture overwrite the first. Verify that each architecture selects the right ZIP, validates its signature and relaunches from Applications.
+- For Linux verify a signed AppImage and its `latest-linux.yml` metadata before replacing a user-owned, writable AppImage. Check executable permissions, interruption recovery and restart. Leave package-managed installations such as AUR under the package manager's control.
 
 ## Adding macOS to an existing numbered pre-release
 
