@@ -3716,6 +3716,7 @@ class MessageProcessor {
         this.pendingProcessInterval = null;
         this.lastSendTime = Date.now();
         this.lastProcessedTimestamp = 0;
+        this.frameTime = 0;
         this.highWaterLoggedAt = 0;
         this.droppedSinceHighWater = 0;
     }
@@ -3748,7 +3749,11 @@ class MessageProcessor {
         }
 
         if (timestamp !== null) {
-            this.lastProcessedTimestamp = Math.max(this.lastProcessedTimestamp, timestamp);
+            // A future-dated comment must not make the following live comments look stale.
+            const reference = this.manager?.connectionStrategy === 'legacy'
+                ? Math.min(timestamp, this.frameTime || Date.now())
+                : timestamp;
+            this.lastProcessedTimestamp = Math.max(this.lastProcessedTimestamp, reference);
         }
 
         // Enforce queue caps (works for CircularBuffer and Array)
@@ -4754,6 +4759,21 @@ class ConnectionManager {
         };
     }
 
+    getChatSessionStatus() {
+        // Report the login used to read chat, independently of any saved login for replies.
+        if (this.signingProvider === 'tikfinity') return null;
+        if (this.connectionStrategy === 'legacy') return false;
+        if (this.signingProvider === EULER_WS_PROVIDER) {
+            return !!(this.connection?.sessionId && this.connection?.ttTargetIdc);
+        }
+        if (this.shouldUseLocalSigner()) {
+            const payload = this.lastSignerPayload;
+            if (!payload) return null;
+            return !!(payload.sessionid || payload.session_id);
+        }
+        return this.connection?.options ? this.connection.options.authenticateWs === true : null;
+    }
+
     getConnectionModeDetails() {
         if (this.signingProvider === 'tikfinity') {
             return {
@@ -4778,7 +4798,7 @@ class ConnectionManager {
         if (usingPolling) {
             const legacySuffix = this.pollingFallbackActivated
                 ? ' (legacy fallback)'
-                : ((usingLegacyTikTokConnector || this.preferredStrategy === 'legacy' || this.connectionStrategy === 'legacy') ? ' (legacy connector)' : '');
+                : ' as a guest';
             const method = this.pollingFallbackActivated || usingLegacyTikTokConnector
                 ? 'Polling' : 'Compatibility (WebSocket)';
             return {
@@ -5995,7 +6015,7 @@ class ConnectionManager {
             context
         });
         this.logDebug('lifecycle.initialize.connectionCreated', {
-            authenticated: !!this.sessionId,
+            sessionProvided: !!this.sessionId,
             usingLegacyConnector: usingLegacyTikTokConnector,
             strategy: this.connectionStrategy,
             connector: connectorLabel,
@@ -7201,8 +7221,10 @@ class ConnectionManager {
     async initialize({ automatic = false } = {}) {
         this.logDebug('lifecycle.initialize.start');
         console.log(`Initializing TikTok connection for user: ${this.username}`);
-        if (this.sessionId) {
-            console.log('Using authenticated connection');
+        if (this.preferredStrategy === 'legacy') {
+            console.log('Reading TikTok chat as a guest');
+        } else if (this.sessionId) {
+            console.log('TikTok session provided');
         } else {
             console.log('Using anonymous connection');
         }
@@ -7955,6 +7977,11 @@ class ConnectionManager {
             return;
         }
         try {
+            if (this.connectionStrategy === 'legacy') {
+                // Use TikTok's frame clock so a slow PC clock doesn't weaken replay filtering.
+                const now = Number(fetchResult.now);
+                this.messageProcessor.frameTime = now >= 1e12 && now < 1e13 ? now : 0;
+            }
             const roomId = this.connection?.roomId || this.connection?.webClient?.roomId || null;
             if (roomId) {
                 if (this.previousRoomId && roomId !== this.previousRoomId && this.resumeCursorState && this.resumeCursorState.roomId !== roomId) {
@@ -9621,7 +9648,7 @@ class ConnectionManager {
         emitStatus({
             wssID: this.wssID,
             status: 'connected',
-            hasSession: !!this.sessionId,
+            hasSession: this.getChatSessionStatus(),
             effectiveMode: modeDetails.effectiveMode,
             connectionLabel,
             connectionMethod: modeDetails.method

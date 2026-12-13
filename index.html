@@ -2315,9 +2315,7 @@
                         signinButton.classList.remove('hidden');
                         const hasSession = !!(source.tiktokSessionId);
                         signinButton.innerHTML = hasSession ? translate('tiktok.session.saved') : translate('tiktok.signin');
-                        signinButton.title = hasSession
-                            ? translate('tiktok.session.title.saved')
-                            : translate('tiktok.signin.title');
+                        signinButton.title = getTikTokSignInTitle(source, hasSession);
                         signinButton.onclick = function () { showTikTokSignInMenu(source.id); };
                         signinButton.classList.toggle('authenticated', hasSession);
                     } else {
@@ -6531,10 +6529,10 @@
                         signinButton.title = 'Configure the API key used by this TikTok connection mode.';
                     } else if (hasSession) {
                         signinButton.innerHTML = translate('tiktok.session.saved');
-                        signinButton.title = translate('tiktok.session.title.saved');
+                        signinButton.title = getTikTokSignInTitle(tikTokSource, true);
                     } else {
                         signinButton.innerHTML = translate('tiktok.signin');
-                        signinButton.title = translate('tiktok.signin.title');
+                        signinButton.title = getTikTokSignInTitle(tikTokSource, false);
                     }
                     signinButton.classList.toggle('authenticated', !providerRequiresApiKey && hasSession);
                     if (provider === 'tikfinity') {
@@ -6672,6 +6670,11 @@
                     selector.classList.add('hidden');
                 }
             }
+        }
+
+        function getTikTokSignInTitle(source, hasSession) {
+            if (getEffectiveConnectionMode(source) === 'tiktok-legacy') return translate('tiktok.help.polling');
+            return translate(hasSession ? 'tiktok.session.title.saved' : 'tiktok.signin.title');
         }
 
         function resolveTikTokConnectionPreset(source, mode) {
@@ -6945,7 +6948,7 @@
                         <div style="background: rgba(15, 23, 42, 0.55); border-radius: 8px; padding: 12px 14px;">
                             <h4 style="margin: 0 0 6px 0; font-size: 13px; color: #f8fafc;">🕰️ Compatibility (WebSocket)</h4>
                             <div style="color: #94a3b8; font-size: 12px; line-height: 1.5;">
-                                Uses the compatibility connector settings over a signed WebSocket. Cannot send replies.
+                                Reads chat as a guest over a signed WebSocket. To use your TikTok login or send replies, choose Standard.
                             </div>
                         </div>
                     </div>
@@ -11728,11 +11731,9 @@
                 const sessionBanner = hasSavedSession
                     ? `<div style="background: ${hasSavedIdc ? 'rgba(34, 197, 94, 0.12)' : 'rgba(245, 158, 11, 0.12)'}; border-left: 3px solid ${hasSavedIdc ? '#22c55e' : '#f59e0b'}; padding: 12px 16px; border-radius: 6px; margin-bottom: 18px;">
                         <h4 style="margin: 0 0 4px 0; color: ${hasSavedIdc ? '#4ade80' : '#fbbf24'}; font-size: 14px;">${translate(hasSavedIdc ? 'tiktok.session.saved' : 'tiktok.signin')}</h4>
-                        <p style="margin: 0 0 10px 0; font-size: 13px; color: #e2e8f0;">
-                            ${hasSavedIdc
-                                ? translate('tiktok.sessionRefresh')
-                                : translate('tiktok.sessionMissing')}
-                        </p>
+                        ${isPolling ? '' : `<p style="margin: 0 0 10px 0; font-size: 13px; color: #e2e8f0;">
+                            ${translate(hasSavedIdc ? 'tiktok.sessionRefresh' : 'tiktok.sessionMissing')}
+                        </p>`}
                         <button onclick="tiktokSignIn('${sourceId}', { forceRefresh: true })" class="button" style="background: #2563eb; font-size: 13px;">
                             ${translate('tiktok.signin')}
                         </button>
@@ -11742,9 +11743,9 @@
                     </div>`
                     : `<div style="background: rgba(59, 130, 246, 0.12); border-left: 3px solid #3b82f6; padding: 12px 16px; border-radius: 6px; margin-bottom: 18px;">
                         <h4 style="margin: 0 0 6px 0; color: #93c5fd; font-size: 14px;">${translate('tiktok.signin')}</h4>
-                        <p style="margin: 0 0 10px 0; font-size: 13px; color: #dbeafe;">
+                        ${isPolling ? '' : `<p style="margin: 0 0 10px 0; font-size: 13px; color: #dbeafe;">
                             ${translate('tiktok.signin.title')}
-                        </p>
+                        </p>`}
                         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                             <button onclick="tiktokSignIn('${sourceId}')" class="button" style="background: #2563eb;">
                                 ${translate('tiktok.signin')}
@@ -11911,7 +11912,7 @@
             const message = clean(data.error || data.reason || data.disconnectReason || data.message || '');
             const method = clean(data.connectionMethod || data.effectiveMode || '');
             if (method) record.method = method;
-            if (typeof data.hasSession === 'boolean') record.hasSession = data.hasSession;
+            if (data.status === 'connected') record.hasSession = data.hasSession ?? null;
             if (['error', 'failed', 'fatal_error', 'euler_rate_limit', 'disconnected'].includes(data.status)
                 || (data.status === 'reconnecting' && !record.lastFailure)) {
                 if (!tikTokTroubleshootingTools.isGenericTikTokFailure(message)) record.lastFailure = message;
@@ -12268,7 +12269,7 @@
                                 if (source.connectionMode === 'tiktok-websocket' || source.connectionMode === 'tiktok-legacy') {
                                     signInBtn.innerHTML = translate('tiktok.session.saved');
                                     signInBtn.classList.add('authenticated');
-                                    signInBtn.title = translate('tiktok.session.title.saved');
+                                    signInBtn.title = getTikTokSignInTitle(source, true);
                                 } else {
                                     const defaultLabel = typeof translate === 'function' ? translate('btn.signin') : '🔑 Sign-in';
                                     signInBtn.innerHTML = defaultLabel;
@@ -12320,7 +12321,7 @@
                                 if (source.connectionMode === 'tiktok-websocket' || source.connectionMode === 'tiktok-legacy') {
                                     signInBtn.innerHTML = translate('tiktok.session.saved');
                                     signInBtn.classList.add('authenticated');
-                                    signInBtn.title = translate('tiktok.session.title.saved');
+                                    signInBtn.title = getTikTokSignInTitle(source, true);
                                 } else {
                                     const defaultLabel = typeof translate === 'function' ? translate('btn.signin') : '🔑 Sign-in';
                                     signInBtn.innerHTML = defaultLabel;
@@ -12403,7 +12404,7 @@
                 if (signInBtn) {
                     signInBtn.innerHTML = translate('tiktok.signin');
                     signInBtn.classList.remove('authenticated');
-                    signInBtn.title = translate('tiktok.signin.title');
+                    signInBtn.title = getTikTokSignInTitle(stateManager.getSource(sourceId), false);
                 }
             }
             if (sessionCleared) {
@@ -12595,6 +12596,13 @@
                 try { setSigningProviderLocked(element, locked); } catch (_) { }
             };
             const statusText = (value) => ssappEscapeHtml(value || '');
+            const tikTokMode = sourceCtx?.target === 'tiktok' ? getEffectiveConnectionMode(sourceCtx) : null;
+            const tikTokGuest = (tikTokMode === 'tiktok-legacy' || tikTokMode === 'tiktok-websocket')
+                && status === 'connected' && sourceCtx.tiktokGuest === true;
+            if (tikTokMode) {
+                const help = element.querySelector('.provider-help-text');
+                if (help) help.hidden = tikTokGuest && tikTokMode === 'tiktok-legacy';
+            }
             const appendStatusAction = (label, handler) => {
                 const link = document.createElement('a');
                 link.href = '#';
@@ -12623,9 +12631,15 @@
                     lockProvider(true);
                     statusElement.classList.add('connected');
                     {
-                        const derivedLabel = formatConnectionLabel(sourceCtx);
-                        const label = message || derivedLabel || 'Connected';
-                        statusElement.innerHTML = `<i class="las la-check-circle"></i> ${statusText(label)}`;
+                        if (tikTokGuest) {
+                            const showMethod = resolveTikTokConnectionPreset(sourceCtx, tikTokMode) === 'auto' && sourceCtx.tiktokConnectionMethod;
+                            const method = showMethod ? ` · ${statusText(sourceCtx.tiktokConnectionMethod)}` : '';
+                            statusElement.innerHTML = `<i class="las la-check-circle"></i> <span data-i18n="tiktok.guest">${statusText(translate('tiktok.guest'))}</span>${method}`
+                                + `<span class="ws-tip" data-i18n="tiktok.guestTip">${statusText(translate('tiktok.guestTip'))}</span>`;
+                        } else {
+                            const label = message || formatConnectionLabel(sourceCtx) || 'Connected';
+                            statusElement.innerHTML = `<i class="las la-check-circle"></i> ${statusText(label)}`;
+                        }
                         const previousFailure = sourceCtx?.target === 'tiktok'
                             ? tikTokTroubleshooting.get(sourceCtx.id)?.lastFailure : null;
                         if (previousFailure) {
@@ -15126,6 +15140,7 @@
                                 const classicTabId = normalizeNumericId(data.tabID);
                                 const updatePayload = {
                                     error: null,
+                                    tiktokGuest: false,
                                     tiktokConnectionMethod: null
                                 };
                                 if (typeof classicTabId === 'number' && !data.wssID) {
@@ -15158,6 +15173,7 @@
                                     status: 'active',
                                     error: null,
                                     tiktokFallbackMode: null,
+                                    tiktokGuest: !!data.wssID && data.hasSession === false,
                                     tiktokConnectionMethod: connectionMethod,
                                     tiktokConnectionLabel: data.connectionLabel || null
                                 };
@@ -16777,7 +16793,9 @@
                 "tiktok.fallback": "Ustaw TikFinity jako zapasowe →",
                 "tiktok.help.auto": "Jeśli podano klucz Euler, zostanie użyty. W przeciwnym razie aplikacja próbuje kolejno podpisu lokalnego, połączenia z Euler bez klucza, trybu standardowego i wspólnego klucza Euler.",
                 "tiktok.help.local": "Publiczny czat LIVE nie wymaga klucza API. Zaloguj się, aby odpowiadać lub korzystać z transmisji z ograniczonym dostępem.",
-                "tiktok.help.polling": "Wymaga podpisu. Nie obsługuje odpowiedzi.",
+                "tiktok.help.polling": "Czat w trybie gościa. Aby się zalogować i odpowiadać, wybierz tryb Standardowy.",
+                "tiktok.guest": "Połączono jako gość",
+                "tiktok.guestTip": "Brakuje wiadomości? Wypróbuj tryb Standardowy i zaloguj się do TikToka.",
                 "tiktok.help.standard": "Odczytuje czat z okna przeglądarki. Użyj tego trybu do ręcznego logowania i rozwiązywania problemów.",
                 "tiktok.help.euler-ws": "Wymaga klucza API Euler. Korzysta z serwera pośredniczącego Euler, bez zapisanych danych logowania do TikToka. Nie obsługuje odpowiedzi.",
                 "tiktok.help.custom": "Opcja zaawansowana: użyj własnego klucza API Euler lub adresu URL do podpisywania.",
@@ -17039,7 +17057,9 @@
                 "tiktok.fallback": "Atur TikFinity untuk cadangan →",
                 "tiktok.help.auto": "Jika tersedia, kunci Euler Anda akan digunakan. Jika belum diatur, aplikasi mencoba penandatanganan lokal, Euler tanpa kunci, mode standar, lalu kunci Euler bersama.",
                 "tiktok.help.local": "Chat LIVE publik tidak memerlukan kunci API. Masuk untuk membalas atau mengakses siaran terbatas.",
-                "tiktok.help.polling": "Memerlukan penandatanganan. Balasan tidak didukung.",
+                "tiktok.help.polling": "Chat dibaca sebagai tamu. Pilih Standar untuk masuk dan membalas.",
+                "tiktok.guest": "Terhubung sebagai tamu",
+                "tiktok.guestTip": "Ada pesan yang hilang? Coba mode Standar dan masuk ke TikTok.",
                 "tiktok.help.standard": "Membaca chat dari jendela browser. Gunakan untuk masuk secara manual atau memeriksa masalah.",
                 "tiktok.help.euler-ws": "Memerlukan kunci API Euler. Mode ini memakai relai Euler tanpa menggunakan sesi login TikTok yang tersimpan. Balasan tidak didukung.",
                 "tiktok.help.custom": "Opsi lanjutan: gunakan kunci API Euler atau URL penandatanganan Anda sendiri.",
@@ -17301,7 +17321,9 @@
                 "tiktok.fallback": "Thiết lập TikFinity dự phòng →",
                 "tiktok.help.auto": "Nếu đã thiết lập, ứng dụng sẽ dùng khóa Euler của bạn. Nếu chưa, ứng dụng lần lượt thử ký cục bộ, dùng Euler không cần khóa, chế độ tiêu chuẩn rồi đến khóa Euler dùng chung.",
                 "tiktok.help.local": "Không cần khóa API để đọc trò chuyện trong buổi LIVE công khai. Hãy đăng nhập để trả lời hoặc truy cập buổi phát bị giới hạn.",
-                "tiktok.help.polling": "Cần ký yêu cầu. Không hỗ trợ trả lời.",
+                "tiktok.help.polling": "Đọc trò chuyện với tư cách khách. Chọn Tiêu chuẩn để đăng nhập và trả lời.",
+                "tiktok.guest": "Đã kết nối với tư cách khách",
+                "tiktok.guestTip": "Thiếu tin nhắn? Hãy thử chế độ Tiêu chuẩn và đăng nhập vào TikTok.",
                 "tiktok.help.standard": "Đọc trò chuyện từ cửa sổ trình duyệt. Dùng chế độ này để đăng nhập thủ công hoặc khắc phục sự cố.",
                 "tiktok.help.euler-ws": "Cần khóa API Euler. Chế độ này dùng máy chủ chuyển tiếp của Euler và không dùng phiên đăng nhập TikTok đã lưu. Không hỗ trợ trả lời.",
                 "tiktok.help.custom": "Tùy chọn nâng cao: dùng khóa API Euler hoặc URL ký của riêng bạn.",
@@ -17563,7 +17585,9 @@
                 'tiktok.fallback': 'Seadista TikFinity varuühendus →',
                 'tiktok.help.auto': 'Kasutab sinu Euleri võtit, kui see on seadistatud. Muidu proovib kohalikku allkirjastajat, võtmeta Eulerit, standardrežiimi ja seejärel jagatud Euleri võtit.',
                 'tiktok.help.local': 'Avaliku LIVE-vestluse jaoks pole API võtit vaja. Vastamiseks või piiratud ülekannetele juurdepääsuks logi sisse.',
-                'tiktok.help.polling': 'Vajab allkirjastamist. Vastamine pole toetatud.',
+                'tiktok.help.polling': 'Loeb vestlust külalisena. Sisselogimiseks ja vastamiseks vali Standardne.',
+                "tiktok.guest": "Ühendatud külalisena",
+                "tiktok.guestTip": "Sõnumeid on puudu? Proovi standardrežiimi ja logi TikToki sisse.",
                 'tiktok.help.standard': 'Loeb vestlust brauseriaknast. Kasuta käsitsi sisselogimiseks ja tõrkeotsinguks.',
                 'tiktok.help.euler-ws': 'Vajab Euleri API võtit. Kasutab Euleri vahendust, mitte sinu salvestatud TikToki sisselogimist. Vastata ei saa.',
                 'tiktok.help.custom': 'Täpsemad valikud: kasuta oma Euleri API võtit või allkirjastamise URL-i.',
@@ -18514,7 +18538,9 @@
                 "tiktok.fallback": "Configura TikFinity di riserva →",
                 "tiktok.help.auto": "Se configurata, usa la tua chiave Euler. Altrimenti prova nell'ordine la firma locale, Euler senza chiave, la modalità standard e una chiave Euler condivisa.",
                 "tiktok.help.local": "La chat delle LIVE pubbliche non richiede una chiave API. Accedi per rispondere o per seguire dirette con accesso limitato.",
-                "tiktok.help.polling": "Richiede la firma. Le risposte non sono supportate.",
+                "tiktok.help.polling": "Legge la chat come ospite. Scegli Standard per accedere e rispondere.",
+                "tiktok.guest": "Connessione come ospite",
+                "tiktok.guestTip": "Mancano messaggi? Prova la modalità Standard e accedi a TikTok.",
                 "tiktok.help.standard": "Legge la chat da una finestra del browser. Usala per accedere manualmente o risolvere problemi.",
                 "tiktok.help.euler-ws": "Richiede una chiave API Euler. Usa il relay di Euler senza usare l'accesso TikTok salvato. Non consente di rispondere.",
                 "tiktok.help.custom": "Opzione avanzata: usa la tua chiave API Euler o un URL di firma.",
@@ -18758,7 +18784,9 @@
                 "tiktok.fallback": "予備接続にTikFinityを設定 →",
                 "tiktok.help.auto": "設定済みのEulerキーを使います。未設定の場合は、ローカル署名、キーなしのEuler、標準モード、共有Eulerキーを順に試します。",
                 "tiktok.help.local": "公開LIVEのチャットにはAPIキーは不要です。返信する場合や視聴制限のある配信に接続する場合はログインしてください。",
-                "tiktok.help.polling": "署名が必要です。返信には対応していません。",
+                "tiktok.help.polling": "ゲストとしてチャットを読み取ります。ログインして返信するには「標準」を選択してください。",
+                "tiktok.guest": "ゲストとして接続中",
+                "tiktok.guestTip": "一部のメッセージが表示されない場合は、標準モードを選んでTikTokにログインしてください。",
                 "tiktok.help.standard": "ブラウザーのウィンドウからチャットを読み取ります。手動ログインやトラブルの確認に使えます。",
                 "tiktok.help.euler-ws": "EulerのAPIキーが必要です。保存済みのTikTokログイン情報は使わず、Eulerの中継サーバーに接続します。返信はできません。",
                 "tiktok.help.custom": "上級者向け：自分のEuler APIキーまたは署名用URLを使用します。",
@@ -19323,7 +19351,9 @@
                 "tiktok.fallback": "TikFinity 대체 연결 설정 →",
                 "tiktok.help.auto": "Euler로 시작하며, 실패하면 다른 캡처 방식을 시도합니다.",
                 "tiktok.help.local": "공개 라이브 채팅에는 API 키가 필요 없습니다. 답장을 보내거나 제한된 방송에 접속하려면 로그인하세요.",
-                "tiktok.help.polling": "서명이 필요합니다. 답장은 지원하지 않습니다.",
+                "tiktok.help.polling": "게스트로 채팅을 읽습니다. 로그인하고 답장하려면 표준을 선택하세요.",
+                "tiktok.guest": "게스트로 연결됨",
+                "tiktok.guestTip": "누락된 메시지가 있나요? 표준 모드로 전환하고 TikTok에 로그인해 보세요.",
                 "tiktok.help.standard": "브라우저 창에서 채팅을 읽습니다. 직접 로그인하거나 문제를 해결할 때 사용하세요.",
                 "tiktok.help.euler-ws": "Euler API 키가 필요합니다. 저장된 TikTok 로그인 대신 Euler 중계 서버를 사용합니다. 답장은 지원하지 않습니다.",
                 "tiktok.help.custom": "고급: 자체 Euler API 키 또는 서명 URL을 사용합니다.",
@@ -19491,7 +19521,9 @@
                 'tiktok.fallback': 'Настроить резервное подключение TikFinity →',
                 'tiktok.help.auto': 'Если задан ваш ключ Euler, используется он. Иначе по очереди проверяются локальная подпись, Euler без ключа, стандартный режим и общий ключ Euler.',
                 'tiktok.help.local': 'Для открытого чата эфира ключ API не нужен. Войдите, чтобы отправлять ответы или получать доступ к закрытым эфирам.',
-                'tiktok.help.polling': 'Требуется подпись. Отправка ответов недоступна.',
+                'tiktok.help.polling': 'Чат доступен в гостевом режиме. Для входа и ответов выберите стандартный режим.',
+                "tiktok.guest": "Подключено в гостевом режиме",
+                "tiktok.guestTip": "Пропадают сообщения? Попробуйте стандартный режим и войдите в TikTok.",
                 'tiktok.help.standard': 'Захват чата из окна браузера. Подходит для ручного входа и диагностики.',
                 'tiktok.help.euler-ws': 'Требуется ключ API Euler. Подключение идёт через ретранслятор Euler без входа через сохранённый аккаунт TikTok. Отправка ответов недоступна.',
                 'tiktok.help.custom': 'Дополнительно: используйте свой ключ API Euler или URL сервиса подписи.',
@@ -20504,7 +20536,9 @@
                 "tiktok.fallback": "Set up TikFinity fallback →",
                 "tiktok.help.auto": "Uses your Euler key when configured. Otherwise tries Local signer, keyless Euler, Standard, then a shared Euler key.",
                 "tiktok.help.local": "No API key needed for public LIVE chat. Sign in for replies or restricted streams.",
-                "tiktok.help.polling": "Requires signing. Replies are not supported.",
+                "tiktok.help.polling": "Reads chat as a guest. Choose Standard to sign in and reply.",
+                "tiktok.guest": "Connected as guest",
+                "tiktok.guestTip": "Missing messages? Try Standard mode and sign in to TikTok.",
                 "tiktok.help.standard": "Reads chat from a browser window. Use it for manual sign-in and troubleshooting.",
                 "tiktok.help.euler-ws": "Requires an Euler API key. Uses Euler’s relay, not your saved TikTok login. No replies.",
                 "tiktok.help.custom": "Advanced: use your own Euler API key or signing URL.",
@@ -20631,7 +20665,9 @@
                 "tiktok.fallback": "Configurar TikFinity como alternativa →",
                 "tiktok.help.auto": "Começa com Euler; tenta outros métodos se falhar.",
                 "tiktok.help.local": "Não exige chave API para chats LIVE públicos. Entre para responder ou acessar transmissões restritas.",
-                "tiktok.help.polling": "Exige assinatura. Não permite respostas.",
+                "tiktok.help.polling": "Lê o chat como visitante. Escolha Padrão para entrar e responder.",
+                "tiktok.guest": "Conectado como visitante",
+                "tiktok.guestTip": "Faltam mensagens? Experimente o modo Padrão e entre no TikTok.",
                 "tiktok.help.standard": "Lê o chat em uma janela do navegador. Para login manual e diagnóstico.",
                 "tiktok.help.euler-ws": "Exige chave API do Euler. Usa o retransmissor do Euler, não seu login salvo do TikTok. Sem respostas.",
                 "tiktok.help.custom": "Avançado: use sua chave API do Euler ou URL de assinatura.",
@@ -20756,7 +20792,9 @@
                 "tiktok.fallback": "Configurar TikFinity como alternativa →",
                 "tiktok.help.auto": "Empieza con Euler; prueba otros métodos si falla.",
                 "tiktok.help.local": "No requiere clave API para chats LIVE públicos. Inicia sesión para responder o ver directos restringidos.",
-                "tiktok.help.polling": "Requiere firma. No admite respuestas.",
+                "tiktok.help.polling": "Lee el chat como invitado. Elige Estándar para iniciar sesión y responder.",
+                "tiktok.guest": "Conectado como invitado",
+                "tiktok.guestTip": "¿Faltan mensajes? Prueba el modo Estándar e inicia sesión en TikTok.",
                 "tiktok.help.standard": "Lee el chat desde una ventana del navegador. Para iniciar sesión manualmente y diagnosticar problemas.",
                 "tiktok.help.euler-ws": "Requiere clave API de Euler. Usa su retransmisión, no tu sesión guardada de TikTok. Sin respuestas.",
                 "tiktok.help.custom": "Avanzado: usa tu clave API de Euler o URL de firma.",
@@ -20885,7 +20923,9 @@
                 "session.title": "Vybrat relaci",
                 "tiktok.help.auto": "Začíná přes Euler; při selhání zkusí jiné metody snímání.",
                 "tiktok.help.local": "Pro veřejný LIVE chat není nutný klíč API. Pro odpovědi či omezené přenosy se přihlaste.",
-                "tiktok.help.polling": "Vyžaduje podepisování. Odpovědi nejsou podporovány.",
+                "tiktok.help.polling": "Čte chat jako host. Pro přihlášení a odpovídání vyberte Standardní režim.",
+                "tiktok.guest": "Připojeno jako host",
+                "tiktok.guestTip": "Chybí zprávy? Zkuste standardní režim a přihlaste se k TikToku.",
                 "tiktok.help.standard": "Čte chat z okna prohlížeče. Pro ruční přihlášení a řešení potíží.",
                 "tiktok.help.euler-ws": "Vyžaduje klíč API Euler. Používá přenos Euler, ne uložené přihlášení TikTok. Bez odpovědí.",
                 "tiktok.help.custom": "Pokročilé: použijte vlastní klíč API Euler nebo URL podepisování.",
@@ -21010,7 +21050,9 @@
                 "tiktok.fallback": "Configurer TikFinity en secours →",
                 "tiktok.help.auto": "Commence avec Euler et essaie d’autres méthodes en cas d’échec.",
                 "tiktok.help.local": "Aucune clé API pour les chats LIVE publics. Connectez-vous pour répondre ou accéder aux directs restreints.",
-                "tiktok.help.polling": "Signature requise. Les réponses ne sont pas prises en charge.",
+                "tiktok.help.polling": "Lit le chat en tant qu'invité. Choisissez Standard pour vous connecter et répondre.",
+                "tiktok.guest": "Connexion en tant qu'invité",
+                "tiktok.guestTip": "Des messages manquent ? Essayez le mode Standard et connectez-vous à TikTok.",
                 "tiktok.help.standard": "Lit le chat dans une fenêtre de navigateur. Pour la connexion manuelle et le dépannage.",
                 "tiktok.help.euler-ws": "Clé API Euler requise. Utilise le relais Euler, pas votre connexion TikTok enregistrée. Sans réponses.",
                 "tiktok.help.custom": "Avancé : utilisez votre clé API Euler ou URL de signature.",
@@ -21135,7 +21177,9 @@
                 "tiktok.fallback": "TikFinity als Alternative einrichten →",
                 "tiktok.help.auto": "Startet mit Euler und versucht bei Fehlern andere Aufnahmemethoden.",
                 "tiktok.help.local": "Kein API-Schlüssel für öffentliche LIVE-Chats nötig. Für Antworten oder eingeschränkte Streams anmelden.",
-                "tiktok.help.polling": "Signierung erforderlich. Antworten werden nicht unterstützt.",
+                "tiktok.help.polling": "Liest den Chat als Gast. Wähle Standard, um dich anzumelden und zu antworten.",
+                "tiktok.guest": "Als Gast verbunden",
+                "tiktok.guestTip": "Fehlen Nachrichten? Probiere den Standardmodus und melde dich bei TikTok an.",
                 "tiktok.help.standard": "Liest Chat aus einem Browserfenster. Für manuelle Anmeldung und Fehlersuche.",
                 "tiktok.help.euler-ws": "Euler-API-Schlüssel erforderlich. Nutzt Eulers Relay, nicht die gespeicherte TikTok-Anmeldung. Keine Antworten.",
                 "tiktok.help.custom": "Erweitert: eigenen Euler-API-Schlüssel oder Signierungs-URL verwenden.",
@@ -21261,7 +21305,9 @@
                 "tiktok.fallback": "Yedek TikFinity kurulumu →",
                 "tiktok.help.auto": "Euler ile başlar; başarısız olursa diğer yakalama yöntemlerini dener.",
                 "tiktok.help.local": "Herkese açık LIVE sohbeti için API anahtarı gerekmez. Yanıtlar veya kısıtlı yayınlar için giriş yapın.",
-                "tiktok.help.polling": "İmzalama gerekir. Yanıtlar desteklenmez.",
+                "tiktok.help.polling": "Sohbeti misafir olarak okur. Oturum açmak ve yanıtlamak için Standart seçeneğini seçin.",
+                "tiktok.guest": "Misafir olarak bağlandı",
+                "tiktok.guestTip": "Eksik mesajlar mı var? Standart modu deneyin ve TikTok'ta oturum açın.",
                 "tiktok.help.standard": "Sohbeti tarayıcı penceresinden okur. Elle giriş ve sorun giderme için kullanın.",
                 "tiktok.help.euler-ws": "Euler API anahtarı gerekir. Kayıtlı TikTok girişiniz yerine Euler aktarımını kullanır. Yanıt yoktur.",
                 "tiktok.help.custom": "Gelişmiş: kendi Euler API anahtarınızı veya imzalama URL’nizi kullanın.",
@@ -21386,7 +21432,9 @@
                 "tiktok.fallback": "Налаштувати резервний TikFinity →",
                 "tiktok.help.auto": "Починає з Euler; у разі збою пробує інші способи захоплення.",
                 "tiktok.help.local": "Для публічного LIVE-чату ключ API не потрібен. Увійдіть для відповідей або обмежених трансляцій.",
-                "tiktok.help.polling": "Потрібен підпис. Відповіді не підтримуються.",
+                "tiktok.help.polling": "Читає чат як гість. Щоб увійти й відповідати, виберіть стандартний режим.",
+                "tiktok.guest": "Підключено як гість",
+                "tiktok.guestTip": "Зникають повідомлення? Спробуйте стандартний режим і ввійдіть у TikTok.",
                 "tiktok.help.standard": "Читає чат із вікна браузера. Для ручного входу та діагностики.",
                 "tiktok.help.euler-ws": "Потрібен ключ API Euler. Використовує ретранслятор Euler, а не збережений вхід TikTok. Без відповідей.",
                 "tiktok.help.custom": "Додатково: власний ключ API Euler або URL підпису.",
@@ -21511,7 +21559,9 @@
                 "tiktok.fallback": "设置 TikFinity 备用连接 →",
                 "tiktok.help.auto": "先使用 Euler；失败时尝试其他捕获方式。",
                 "tiktok.help.local": "公开 LIVE 聊天无需 API 密钥。回复或受限直播需要登录。",
-                "tiktok.help.polling": "需要签名。不支持回复。",
+                "tiktok.help.polling": "以访客身份读取聊天。要登录并回复，请选择标准模式。",
+                "tiktok.guest": "已以访客身份连接",
+                "tiktok.guestTip": "有消息没显示？请尝试标准模式并登录 TikTok。",
                 "tiktok.help.standard": "从浏览器窗口读取聊天。用于手动登录和排查问题。",
                 "tiktok.help.euler-ws": "需要 Euler API 密钥。通过 Euler 中转，不使用已保存的 TikTok 登录。不支持回复。",
                 "tiktok.help.custom": "高级：使用自己的 Euler API 密钥或签名网址。",
@@ -21640,7 +21690,9 @@
                 "session.title": "選擇工作階段",
                 "tiktok.help.auto": "先使用 Euler；失敗時嘗試其他擷取方式。",
                 "tiktok.help.local": "公開 LIVE 聊天無需 API 金鑰。回覆或受限直播需要登入。",
-                "tiktok.help.polling": "需要簽署。不支援回覆。",
+                "tiktok.help.polling": "以訪客身分讀取聊天。若要登入並回覆，請選擇標準模式。",
+                "tiktok.guest": "已以訪客身分連線",
+                "tiktok.guestTip": "有訊息沒顯示嗎？請試用標準模式並登入 TikTok。",
                 "tiktok.help.standard": "從瀏覽器視窗讀取聊天。用於手動登入及排查問題。",
                 "tiktok.help.euler-ws": "需要 Euler API 金鑰。透過 Euler 轉送，不使用已儲存的 TikTok 登入。不支援回覆。",
                 "tiktok.help.custom": "進階：使用自己的 Euler API 金鑰或簽署網址。",
@@ -21855,7 +21907,9 @@
                 "tiktok.fallback": "إعداد TikFinity كبديل ←",
                 "tiktok.help.auto": "يبدأ بـ Euler، ويجرب طرق التقاط أخرى عند الفشل.",
                 "tiktok.help.local": "لا يلزم مفتاح API للدردشة العامة. سجّل الدخول للرد أو للبثوث المقيّدة.",
-                "tiktok.help.polling": "يتطلب التوقيع. الردود غير مدعومة.",
+                "tiktok.help.polling": "يقرأ الدردشة كضيف. اختر الوضع القياسي لتسجيل الدخول والرد.",
+                "tiktok.guest": "متصل كضيف",
+                "tiktok.guestTip": "هل تنقصك بعض الرسائل؟ جرّب الوضع القياسي وسجّل الدخول إلى TikTok.",
                 "tiktok.help.standard": "يقرأ الدردشة من نافذة المتصفح. للدخول اليدوي وتشخيص المشاكل.",
                 "tiktok.help.euler-ws": "يتطلب مفتاح API من Euler. يستخدم خدمة Euler، وليس دخول TikTok المحفوظ. دون ردود.",
                 "tiktok.help.custom": "متقدم: استخدم مفتاح API من Euler أو رابط التوقيع الخاص بك.",
@@ -22070,7 +22124,9 @@
                 "tiktok.fallback": "ตั้งค่า TikFinity สำรอง →",
                 "tiktok.help.auto": "เริ่มด้วย Euler หากล้มเหลวจะลองวิธีจับภาพอื่น",
                 "tiktok.help.local": "แชต LIVE สาธารณะไม่ต้องใช้คีย์ API ลงชื่อเข้าใช้เพื่อตอบหรือเข้าถึงไลฟ์ที่จำกัดสิทธิ์",
-                "tiktok.help.polling": "ต้องมีการลงนาม ไม่รองรับการตอบกลับ",
+                "tiktok.help.polling": "อ่านแชตในฐานะผู้เยี่ยมชม เลือกโหมดมาตรฐานเพื่อเข้าสู่ระบบและตอบกลับ",
+                "tiktok.guest": "เชื่อมต่อในฐานะผู้เยี่ยมชม",
+                "tiktok.guestTip": "ข้อความหายไปบางส่วนใช่ไหม ลองใช้โหมดมาตรฐานแล้วเข้าสู่ระบบ TikTok",
                 "tiktok.help.standard": "อ่านแชตจากหน้าต่างเบราว์เซอร์ ใช้สำหรับลงชื่อเข้าใช้ด้วยตนเองและแก้ปัญหา",
                 "tiktok.help.euler-ws": "ต้องใช้คีย์ API ของ Euler ใช้ระบบส่งต่อของ Euler ไม่ใช่บัญชี TikTok ที่บันทึกไว้ ไม่รองรับการตอบ",
                 "tiktok.help.custom": "ขั้นสูง: ใช้คีย์ API ของ Euler หรือ URL ลงนามของคุณ",
@@ -22457,9 +22513,10 @@
 
                 let hasSession = false;
                 let isTikTokApiConnector = false;
+                let source;
                 try {
                     if (sourceId && window.stateManager) {
-                        const source = stateManager.getSource(sourceId);
+                        source = stateManager.getSource(sourceId);
                         if (source) {
                             hasSession = !!(typeof source.tiktokSessionId === 'string' && source.tiktokSessionId.trim());
                             isTikTokApiConnector = source.connectionMode === 'tiktok-websocket' || source.connectionMode === 'tiktok-legacy';
@@ -22478,9 +22535,7 @@
 
                 btn.textContent = hasSession ? translate('tiktok.session.saved') : translate('tiktok.signin');
                 btn.classList.toggle('authenticated', hasSession);
-                btn.title = hasSession
-                    ? translate('tiktok.session.title.saved')
-                    : translate('tiktok.signin.title');
+                btn.title = getTikTokSignInTitle(source, hasSession);
             });
 
             document.querySelectorAll('[data-showtips]').forEach(btn => {

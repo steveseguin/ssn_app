@@ -14,6 +14,13 @@ function createRestreamIcon(target) {
     icon.className = 'restream-icon';
     icon.setAttribute('aria-hidden', 'true');
     icon.textContent = platform === 'rtmp-input' ? '🖥️' : platform ? '🌐' : '🔗';
+    if (platform === 'chunkcast') {
+        const image = document.createElement('img');
+        image.alt = '';
+        image.src = 'resources/chunkcast/brand-mark.svg';
+        icon.replaceChildren(image);
+        return icon;
+    }
     if (!Object.hasOwn(restreamPlatforms, platform) && platform !== 'tiktok') return icon;
 
     if (!restreamIconUrls.has(platform)) {
@@ -520,6 +527,14 @@ function showVideoRestreamStats(panel, stats) {
         if (!output) continue;
         const progress = row.querySelector('[data-output-progress]');
         const text = [];
+        if (output.chunkcast) {
+            const { viewerCount, meshOpenPeers, signedChunksSent, relayIngestQueuedBytes } = output.chunkcast;
+            text.push(viewerCount + (viewerCount === 1 ? ' viewer' : ' viewers'),
+                meshOpenPeers + (meshOpenPeers === 1 ? ' peer' : ' peers'));
+            if (relayIngestQueuedBytes > 1024 * 1024) text.push((relayIngestQueuedBytes / 1e6).toFixed(1) + ' MB waiting for relay');
+            progress.title = signedChunksSent.toLocaleString() + ' signed chunks. Viewer count updates every few seconds. Upload can be idle with no viewers.';
+            if (!output.bytes) text.push(signedChunksSent.toLocaleString() + ' signed chunks');
+        }
         if (output.bytes) {
             if (output.kbps != null) text.push(rate(output.kbps));
             text.push(restreamTransfer(output));
@@ -574,6 +589,7 @@ function renderVideoDestinations(panel, status) {
         label.textContent = entry.name;
         label.title = 'Restream log ID ' + entry.id.slice(0, 8);
         const service = entry.service || 'RTMP';
+        const chunkcast = service === 'Chunkcast';
         const showService = !label.textContent.toLowerCase().includes(service.toLowerCase());
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label', showService ? entry.name + ' (' + service + ')' : entry.name);
@@ -587,6 +603,11 @@ function renderVideoDestinations(panel, status) {
             'Auto' + (entry.active ? ' · ' + limits : '') : limits);
         mode.title = quality.mode === 'auto' ? 'Copies compatible video. If this upload falls behind, only this destination retries at lower quality.' :
             quality.mode === 'transcode' ? 'Re-encode video with these limits.' : 'Forward the original H.264 video. Audio is converted if needed.';
+        if (chunkcast) {
+            mode.textContent = (showService ? 'Chunkcast · ' : '') +
+                (entry.active ? limits : 'One-time broadcast' + (quality.mode === 'auto' ? '' : ' · ' + limits));
+            mode.title = 'Each start creates a new viewer link.';
+        }
         label.append(mode);
         if (entry.active && entry.audioMode && entry.audioMode !== 'copy') mode.textContent += ' · Audio to ' + entry.audioMode.toUpperCase();
         const elsewhere = entry.active && panel.dataset.key !== entry.key;
@@ -600,7 +621,8 @@ function renderVideoDestinations(panel, status) {
             missingLayer = entry.sourceHeight && !encoder.layers.some(layer => layer.height === entry.sourceHeight);
             if (missingLayer) select.add(new Option(entry.sourceHeight + 'p unavailable', entry.sourceHeight));
             select.value = entry.sourceHeight;
-            select.title = 'Choose the incoming WHIP resolution. Auto source can step down if this upload falls behind.';
+            select.title = chunkcast ? 'Choose the incoming WHIP resolution.' :
+                'Choose the incoming WHIP resolution. Auto source can step down if this upload falls behind.';
             select.disabled = entry.active;
             select.onchange = () => panel.selectLayer(entry.id, Number(select.value));
             label.append(select);
@@ -620,14 +642,14 @@ function renderVideoDestinations(panel, status) {
         identity.className = 'restream-identity';
         identity.append(createRestreamIcon(entry.service), label);
         row.append(identity);
-        function actionButton(action, text) {
+        function actionButton(action, text, target = row) {
             const button = document.createElement('button');
             button.type = 'button';
             button.dataset.action = action;
             button.dataset.id = entry.id;
             button.textContent = text;
             button.setAttribute('aria-label', text + ' ' + entry.name);
-            row.append(button);
+            target.append(button);
             return button;
         }
         const retry = entry.failed && entry.key === panel.dataset.key;
@@ -640,7 +662,15 @@ function renderVideoDestinations(panel, status) {
         else if (!entry.active && direct && !status.rtmp.enabled) action.title = 'Enable RTMP input to start this destination.';
         else if (!entry.active && missingLayer) action.title = 'Choose an available resolution or Auto source.';
         else if (!entry.active && action.disabled) action.title = 'Waiting for source playback.';
-        if (entry.active) actionButton('rename', 'Rename').className = 'btn-secondary';
+        if (entry.active && chunkcast && !elsewhere) {
+            if (entry.hasViewerLink) {
+                const links = document.createElement('div');
+                links.className = 'restream-viewer-links';
+                actionButton('copy-viewer-link', 'Copy viewer link', links).className = 'btn-secondary';
+                actionButton('open-viewer', 'Open viewer', links).className = 'btn-secondary';
+                row.append(links);
+            }
+        } else if (entry.active) actionButton('rename', 'Rename').className = 'btn-secondary';
         else {
             actionButton('edit', 'Edit').className = 'btn-secondary';
             actionButton('remove', 'Remove').className = 'btn-secondary';
@@ -655,7 +685,7 @@ function renderVideoDestinations(panel, status) {
     const ffmpegButton = panel.querySelector('[data-action="choose-ffmpeg"]');
     const placement = status.hasFFmpeg ? panel.querySelector('[data-relay-tools] .field-row') : ffmpegHelp;
     if (ffmpegButton.parentElement !== placement) placement.append(ffmpegButton);
-    panel.querySelector('[data-storage-help]').hidden = status.canSave;
+    panel.querySelector('[data-storage-help]').hidden = status.canSave || panel.querySelector('[name="service"]').value === 'Chunkcast';
     panel.querySelector('[data-action="copy-log"]').disabled = !status.hasLog;
     const active = status.destinations.some(entry => entry.active && entry.key === panel.dataset.key);
     panel.updateSessionChoice?.(active);
@@ -752,7 +782,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <div class="field-row restream-service-row">
                     <label><span id="restream-service-label">Destination</span>
                         <span class="restream-service-choice"><span data-service-icon></span>
-                            <select name="service" class="modal-input" aria-labelledby="restream-service-label"><option>Twitch</option><option>YouTube</option><option>Kick</option><option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option><option value="">Custom RTMP</option></select>
+                            <select name="service" class="modal-input" aria-labelledby="restream-service-label"><option>Twitch</option><option>YouTube</option><option>Kick</option><option>Chunkcast</option><option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option><option value="">Custom RTMP</option></select>
                         </span>
                     </label>
                     <button type="button" data-dashboard class="btn-secondary" title="Open the broadcaster dashboard in your browser."></button>
@@ -1049,6 +1079,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const { service, name, server, key } = form.elements;
         form.querySelector('[data-service-icon]').replaceChildren(createRestreamIcon(service.value));
         const twitch = service.value === 'Twitch';
+        const chunkcast = service.value === 'Chunkcast';
+        form.querySelector('[data-storage-help]').hidden = chunkcast || !!videoRestreamStatus?.canSave;
         dashboard.hidden = !['Twitch', 'YouTube', 'Kick'].includes(service.value);
         dashboard.textContent = service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';
@@ -1057,16 +1089,19 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         form.querySelector('[data-server-label]').textContent = webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
             service.value === 'Kick' ? 'Kick server URL' : 'Server URL';
         form.querySelector('[data-key-label]').textContent = webRtc ? 'Bearer token (optional)' : service.value ? service.value + ' stream key' : 'Stream key';
-        server.parentElement.classList.toggle('hidden', twitch);
+        server.parentElement.classList.toggle('hidden', twitch || chunkcast);
+        key.parentElement.classList.toggle('hidden', chunkcast);
+        server.disabled = key.disabled = chunkcast;
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
         const keepConnection = editing && editing.service === service.value;
         key.required = twitch && !keepConnection;
-        server.required = !keepConnection;
+        server.required = !chunkcast && !keepConnection;
         key.oninput = () => { server.required = !keepConnection || (!twitch && !!key.value.trim()); };
         server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : webRtc ? 'https://...' : 'rtmps://...';
         key.placeholder = twitch || webRtc ? '' : 'Optional for a complete publishing URL';
         if (keepConnection && twitch) key.placeholder = 'Leave blank to keep the saved key';
+        showQuality();
     }
     form.elements.service.onchange = selectService;
     selectService();
@@ -1075,7 +1110,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         bitrate.disabled = mode.value !== 'transcode';
         form.querySelector('.restream-limits').hidden = bitrate.disabled;
         form.querySelector('[data-mode-help]').textContent = {
-            auto: 'Copy compatible video. Retry at lower quality if this upload falls behind.',
+            auto: form.elements.service.value === 'Chunkcast' ? 'Start to create a one-time viewer link.' :
+                'Copy compatible video. Retry at lower quality if this upload falls behind.',
             passthrough: 'Copy video without re-encoding. Convert audio only if needed.',
             transcode: 'Re-encode video on this computer at up to 30 fps.',
         }[mode.value];
@@ -1125,6 +1161,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 Toast.success('RTMP Input', action === 'copy-rtmp-key' ? 'Stream key copied.' : 'Server URL copied.');
             } else if (action === 'copy-whip-token') {
                 Toast.success('WHIP', 'Bearer token copied.');
+            } else if (action === 'copy-viewer-link') {
+                Toast.success('Chunkcast', 'Viewer link copied.');
             } else if (action === 'copy-log') {
                 Toast.success('Restream', 'Log copied.');
             }
@@ -1276,7 +1314,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.querySelector('[type=submit]').textContent = 'Save changes';
             error.textContent = '';
             showForm(true);
-            (entry.service === 'Twitch' ? form.elements.key : form.elements.server).focus();
+            (entry.service === 'Chunkcast' ? form.elements.name : entry.service === 'Twitch' ? form.elements.key : form.elements.server).focus();
             return;
         }
         run(button.dataset.action, { id: button.dataset.id });

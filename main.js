@@ -9754,6 +9754,18 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             break;
         case 'status': break;
         case 'stats': return relay.stats(key);
+        case 'copy-viewer-link':
+        case 'open-viewer': {
+            const job = relay.jobs.get(data.id);
+            const link = job?.chunkcast?.watchUrl;
+            if (!link || job.key !== key || job.stopping) throw Error('Start the Chunkcast broadcast first.');
+            if (action === 'copy-viewer-link') clipboard.writeText(link);
+            else {
+                try { await shell.openExternal(link); }
+                catch (_) { throw Error('Could not open the viewer. Copy the viewer link and open it in your browser.'); }
+            }
+            break;
+        }
         case 'copy-log':
             await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logEntries].join('\n'));
             break;
@@ -19227,6 +19239,27 @@ ipcMain.handle('system-tts:synthesize', async (event, data) => {
         throw error;
     }
     return windowsSystemTts.synthesize(data);
+});
+
+// Sample only while a trusted speech page has diagnostics open. Share one
+// short-lived reading across docks and never make synthesis wait for the driver.
+let ttsGpuReading, ttsGpuNextRead = 0;
+ipcMain.handle('tts:gpu-usage', (event) => {
+    if (process.platform !== 'win32' || !isTrustedSystemTtsSender(event)) return null;
+    if (Date.now() < ttsGpuNextRead) return ttsGpuReading;
+    ttsGpuNextRead = Date.now() + 3000;
+    const program = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'nvidia-smi.exe');
+    ttsGpuReading = new Promise((resolve) => {
+        require('child_process').execFile(program, ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'], {
+            windowsHide: true, timeout: 1500, maxBuffer: 4096
+        }, (error, output) => {
+            // On a multi-GPU system the busiest NVIDIA card may not be the one rendering speech.
+            const samples = error ? [] : output.trim().split(/\r?\n/).filter(line => /^\d{1,3}$/.test(line)).map(Number);
+            if (!samples.length) ttsGpuNextRead = Date.now() + 60000;
+            resolve(samples.length ? Math.max(...samples) : null);
+        });
+    });
+    return ttsGpuReading;
 });
 
 ipcMain.handle('edge-tts:voices', async (event, refresh) => {

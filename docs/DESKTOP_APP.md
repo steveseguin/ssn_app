@@ -155,12 +155,19 @@ If port `3001` is already in use, Event Flow's local media features remain unava
    | Twitch | Your Twitch stream key. SSApp fills in the server. |
    | YouTube | The stream URL and stream key from YouTube Studio's Live Control Room. |
    | Kick | The server URL and stream key from your Kick broadcaster dashboard. |
+   | Chunkcast | Leave the defaults for a one-time broadcast. No account, server or key is needed. |
    | TikTok LIVE | The server URL and stream key from TikTok, or the local pair shown by your TikTok relay. |
    | Custom RTMP | A name, an RTMP or RTMPS server URL, and its key. If the service gives you a complete publishing URL, paste it into **Server URL** and leave **Stream key** empty. |
 
 4. If SSApp asks for FFmpeg, click **Choose FFmpeg...** and select the installed executable. Click **Start** beside each destination you want live and look for **Streaming** on its row. **Incoming** shows the feed from OBS. **Outgoing** shows the combined bitrate sent to all running destinations.
 
-Passthrough is automatic. SSApp forwards the same encoded video and audio to each destination. Choose a resolution and bitrate they all accept, and allow upload bandwidth for each copy. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+**Auto** copies compatible video and converts audio or video when needed. Choose **Edit > Video output** to force **Passthrough** or set a resolution and bitrate under **Transcode**. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+
+### Share a Chunkcast broadcast
+
+With any Multistream input, choose **Add destination... > Chunkcast**, then **Save destination** and **Start**. Click **Copy viewer link** to share the full link or **Open viewer** to watch in your browser. Anyone with the link can watch. Reconnecting keeps the link. After **Stop**, the next **Start** creates a new one.
+
+The card shows the audience and how many peers connect directly to you. Upload can be idle until someone joins, or exceed the video bitrate when you send to several peers.
 
 ### Go live again
 

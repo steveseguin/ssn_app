@@ -1,4 +1,5 @@
 /dist
+/build/chunkcast/
 package-lock.json
 mac.sh
 # Certificates and keys
