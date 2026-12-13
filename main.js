@@ -11369,9 +11369,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         log("\nfromBackground ??????????????????");
         log("Received settings from background:");
 
-        // Import completion is a one-time notification, not saved settings.
+        // Import and gallery completion are one-time popup notifications.
         if (cachedState?.forPopup?.settingsImported) delete cachedState.forPopup;
-        if (value?.forPopup?.settingsImported) {
+        if (value?.forPopup?.settingsImported || value?.forPopup?.chatPresetApplied) {
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.mainFrame.frames.forEach((frame) => {
                     if (matchesSocialStreamPagePath(frame.url, "popup")) {
@@ -18054,6 +18054,8 @@ function normalizePasswordValue(value) {
 function normalizeCachedStateSnapshot(state) {
 	if (!state || typeof state !== "object") return {};
 	const normalized = { ...state };
+	// Older snapshots can replay the last gallery edit on every settings save.
+	if (normalized.forPopup?.chatPresetApplied) delete normalized.forPopup;
 	if ("streamID" in normalized) {
 		const streamID = normalizeStreamIdValue(normalized.streamID);
 		if (streamID === null) {
@@ -18905,6 +18907,7 @@ app.whenReady().then(async function () {
         }
     }
 
+    require('./resources/music/library').setupMusicLibrary(requireSourceListFrame);
     setupMusicFile({
         ipcMain,
         dialog,

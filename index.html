@@ -21,6 +21,7 @@
         } catch (_) { }
     </script>
     <link rel="stylesheet" type="text/css" href="main.css" />
+    <link rel="stylesheet" href="resources/music/player.css" />
     <script src="resources/social_stream_fallback/main/thirdparty/vdoninja-sdk.js"></script>
     <script>
         window.SSAPP_DEBUG_LOGS = Boolean(window.SSAPP_DEBUG_LOGS);
@@ -117,6 +118,7 @@
             <li><a href="#" data-page="event-flow-editor">⚡ Event Flow Editor</a></li>
             <li><a href="#" data-page="vdo-ninja">🎦 Remote Camera Feed</a></li>
             <li><a href="#" data-page="multistream">📡 Multistream</a></li>
+            <li><a href="#" data-page="music">🎵 Music</a></li>
             <li><a href="#" data-page="streamdeck">🎛️ Stream Deck Setup</a></li>
             <li><a href="#" data-page="sessions">🧑‍🤝‍🧑 Sessions</a></li>
         </ul>
@@ -285,6 +287,51 @@
             </div>
         </div>
 
+        <div id="music-page" style="display:none;">
+            <section id="music-library" aria-label="Music library">
+                <aside id="ml-sidebar">
+                    <h2>Music</h2>
+                    <select id="ml-section" aria-label="Music collection"></select>
+                    <div id="ml-browse"></div>
+                    <div class="ml-heading">
+                        <h3>Playlists</h3>
+                        <button id="ml-create" data-icon="plus" aria-label="New playlist"></button>
+                    </div>
+                    <div id="ml-playlists"></div>
+                    <div class="ml-links">
+                        <button id="ml-import" data-icon="folder" aria-label="Add music"><span>Add music</span></button>
+                        <button id="ml-effects" data-icon="external" aria-label="Sound effects"><span>Sound effects</span></button>
+                    </div>
+                </aside>
+                <section id="ml-main" aria-labelledby="ml-name">
+                    <div class="ml-heading">
+                        <div class="ml-title">
+                            <h2 id="ml-name"></h2>
+                            <span id="ml-summary"></span>
+                        </div>
+                        <button id="ml-manage" data-icon="more" aria-label="Manage playlist" hidden></button>
+                        <button id="ml-play-all" data-icon="play" class="ml-primary"><span>Play all</span></button>
+                    </div>
+                    <div id="ml-filters">
+                        <input type="search" id="ml-search" placeholder="Search music" aria-label="Search music" autocomplete="off">
+                        <select id="ml-category" aria-label="Filter by style"></select>
+                    </div>
+                    <div id="ml-results" tabindex="0" aria-label="Tracks"></div>
+                    <div id="ml-message" role="status" hidden></div>
+                </section>
+                <div id="ml-menu" popover="auto"></div>
+                <dialog id="ml-dialog" aria-labelledby="ml-prompt">
+                    <form method="dialog">
+                        <h3 id="ml-prompt"></h3>
+                        <input id="ml-input" type="text" placeholder="Playlist name" aria-label="Playlist name" maxlength="70">
+                        <div class="ml-confirm">
+                            <button type="button" id="ml-cancel">Cancel</button>
+                            <button id="ml-confirm" class="ml-primary" value="ok">Create</button>
+                        </div>
+                    </form>
+                </dialog>
+            </section>
+        </div>
         <div id="streamdeck-page" style="display:none;">
             <iframe id="streamdeck-setup-frame" class="loading" style="height:100%;width:100%;border:0"
                 allow="clipboard-write" title="Stream Deck Setup" data-i18n-title="iframe.streamdeck.title"></iframe>
@@ -331,6 +378,40 @@
         </div>
 
     </main>
+    <aside id="music-player" aria-label="Music player" hidden>
+        <button id="ml-playing" title="Show music library">
+            <span class="ml-art"></span>
+            <span class="ml-title"><strong id="ml-title">Choose a track</strong><small id="ml-subtitle">Music plays on this device</small></span>
+        </button>
+        <div class="ml-transport">
+            <div class="ml-buttons">
+                <button data-icon="shuffle" id="ml-shuffle" aria-label="Shuffle" aria-pressed="false"></button>
+                <button data-icon="prev" id="ml-prev" aria-label="Previous track"></button>
+                <button data-icon="play" id="ml-toggle" aria-label="Play"></button>
+                <button data-icon="next" id="ml-next" aria-label="Next track"></button>
+                <button data-icon="repeat" id="ml-repeat" aria-label="Repeat off"></button>
+                <button data-icon="stop" id="ml-stop" aria-label="Stop playback"></button>
+            </div>
+            <div id="ml-progress">
+                <time id="ml-time">0:00</time>
+                <input id="ml-seek" type="range" min="0" max="1" value="0" step=".1" aria-label="Track position" disabled>
+                <time id="ml-duration">0:00</time>
+            </div>
+        </div>
+        <div class="ml-volume">
+            <button id="ml-mute" data-icon="volume" aria-label="Mute music"></button>
+            <input type="range" id="ml-volume" min="0" max="100" value="35" aria-label="Music volume">
+            <output id="ml-level" for="ml-volume">35%</output>
+            <button id="ml-settings" data-icon="settings" popovertarget="ml-options" aria-label="Playback settings"></button>
+        </div>
+        <div id="ml-options" popover="auto">
+            <label for="ml-fade">Crossfade <output id="ml-seconds" for="ml-fade"></output></label>
+            <input id="ml-fade" type="range" min="0" max="12" step="1" value="0">
+            <label for="ml-sleep">Sleep timer</label>
+            <select id="ml-sleep"><option value="0">Off</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="180">3 hours</option></select>
+            <small id="ml-until"></small>
+        </div>
+    </aside>
 
     <div id="sourceTemplate" class="hidden entry">
         <img data-sourceicon />
@@ -933,6 +1014,8 @@
     <script type="text/javascript" src="resources/video-restream-ui.js"></script>
     <script type="text/javascript" src="discord.js"></script>
     <script type="text/javascript" src="resources/shareplay-ui.js"></script>
+    <script src="resources/music/playback.js" defer></script>
+    <script src="resources/music/player.js" defer></script>
     <script type="text/javascript" src="resources/tiktok-troubleshooting.js"></script>
     <!-- Temporarily disabled performance monitor to fix loading issue -->
     <!-- <script type="text/javascript" src="performance-monitor.js"></script> -->
@@ -14243,6 +14326,8 @@
             document.getElementById('dashboard-page')?.style.setProperty('display', 'none', 'important');
             //document.getElementById('link-overlay-page')?.style.setProperty('display', 'none', 'important');
             document.getElementById('vdo-ninja-page')?.style.setProperty('display', 'none', 'important');
+            document.getElementById('music-page').style.display = pageId === 'music' ? 'block' : 'none';
+            if (pageId === 'music') window.musicLibrary.open();
             document.getElementById('streamdeck-page')?.style.setProperty('display', 'none', 'important');
             // if (frame1) frame1.style.setProperty('display', 'none', 'important');
             if (frame2) frame2.style.setProperty('display', 'none', 'important');
@@ -16733,6 +16818,7 @@
             // Status and Event Flow share the running background page. switchToPage
             // selects its view without rewriting the frame URL and reloading it.
             const selectedPage = document.getElementById(pageName === 'event-flow-editor' ? 'dashboard-page' : pageName + '-page');
+            if (pageName === 'music') window.musicLibrary.open();
             if (selectedPage) {
                 selectedPage.style.display = 'block';
 
@@ -17979,6 +18065,7 @@
                 'nav.eventfloweditor': '🪤 Event Flow Editor',
                 'nav.vdoninja': '🎦 Remote Camera Feed',
                 'nav.multistream': '📡 Multistream',
+                'nav.music': '🎵 Music',
                 'nav.streamdeck': '🎛️ Stream Deck Setup',
                 'nav.sessions': '🧑‍🤝‍🧑 Sessions',
 

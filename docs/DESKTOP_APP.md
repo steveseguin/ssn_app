@@ -27,6 +27,7 @@ The top navigation provides the app's normal working areas:
 - **Status and Logs** shows runtime status and diagnostic information.
 - **Event Flow Editor** creates actions triggered by chat and platform events.
 - **Remote Camera Feed** opens the camera-oriented workflow supported by the desktop runtime.
+- **Music** plays songs, DJ mixes and your own files. [Set up a playlist](#music-and-playlists).
 - **Stream Deck Setup** configures the companion plugin and source controls.
 - **Sessions** manages named Social Stream and browser-session profiles.
 
@@ -128,6 +129,18 @@ Useful controls include:
 - reload, navigate, inspect, or close a source window.
 
 The **Window** menu also provides global click-through and tray behavior. **Close to Tray** keeps SSApp running when the main window is closed. On Linux desktops without a tray host, SSApp avoids leaving the application impossible to restore.
+
+## Music and playlists
+
+Open **Music** and select a song to start playing on your computer. To include it in your stream, capture SSApp's audio in OBS. If OBS already captures your desktop audio, check the mixer before adding another audio source.
+
+- **Stream music** plays songs on demand. Under **DJ mixes**, preview 45 seconds or select the download size to save the full mix.
+- **Downloads** lists saved music and transfers in progress. Click a percentage to cancel. Click a checkmark to show the file in its folder or remove the download. SSApp keeps downloads in the Music folder under [application data](#application-data-and-portable-mode).
+- **Add music** lets you choose files or a folder, including subfolders. Removing a track from **My files** leaves the original on disk.
+
+Click **+** beside a track to create a playlist or add to one. Use **...** beside the playlist name to download it, or **...** beside a track to move or remove it. While music is playing, use **+** to play another track next or add it to the queue. Queue edits leave the saved playlist intact.
+
+Click the playing title to return to the queue from another tab. The repeat button cycles through the queue, one track and off. Use **Playback settings** beside the volume control for crossfade and the sleep timer. **Sound effects** opens a separate browser for short sounds.
 
 ## Local media and Event Flow
 
