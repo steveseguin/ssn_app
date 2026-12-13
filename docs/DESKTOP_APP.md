@@ -160,7 +160,19 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 4. If SSApp asks for FFmpeg, click **Choose FFmpeg...** and select the installed executable. Click **Start** beside each destination you want live and look for **Streaming** on its row. **Incoming** shows the feed from OBS. **Outgoing** shows the combined bitrate sent to all running destinations.
 
-Passthrough is automatic. SSApp forwards the same encoded video and audio to each destination. Choose a resolution and bitrate they all accept, and allow upload bandwidth for each copy. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+Allow upload bandwidth for each destination. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+
+### Choose video quality and hardware encoding
+
+Choose **Edit > Video output** for each stopped destination.
+
+- **Auto** copies compatible H.264 video. An established upload that falls behind can retry at lower quality.
+- **Passthrough** keeps the original H.264 resolution and frame rate. Choose settings in OBS that the destination accepts.
+- **Transcode** limits the resolution and bitrate at up to 30 fps. The default **Video encoder** is CPU (x264). To reduce CPU use, try NVIDIA NVENC, Intel Quick Sync or AMD AMF. These require a compatible GPU, driver and FFmpeg build. Keep libx264 available for Auto and CPU fallback.
+
+Check the encoder shown on the running destination. If the selected hardware encoder cannot start, SSApp tries the CPU once. A rejected stream key or invalid RTMPS certificate still needs attention.
+
+For SRT, SRTLA, RTSP and UDP inputs, save destinations with matching Transcode settings before starting them to share one video encode. Each upload still uses its own connection. If FFmpeg reports that it cannot relay AV1 over MPEG-TS, choose H.264 on the sending encoder.
 
 ### Go live again
 

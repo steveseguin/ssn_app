@@ -34,7 +34,21 @@ function outputQuality(value = { mode: 'auto' }) {
 	return { mode: 'transcode', height: value.height, kbps: value.kbps };
 }
 
-function videoArgs(quality, youtube) {
+// Only accept known presets. Keep the existing software encoder for saved
+// destinations without a preference, and for Auto's congestion retries.
+// A forced I picture alone does not make a decodable join point. Require
+// periodic IDR pictures so a late or restarted publisher can join mid-stream.
+const HARDWARE_ENCODERS = new Map([
+	['nvenc', ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-zerolatency', '1', '-forced-idr', '1']],
+	['qsv', ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-async_depth', '1', '-forced_idr', '1']],
+	['amf', ['-c:v', 'h264_amf', '-quality', 'balanced', '-usage', 'lowlatency', '-forced_idr', '1']],
+]);
+
+function videoEncoder(value) {
+	return HARDWARE_ENCODERS.has(value) ? value : 'cpu';
+}
+
+function videoArgs(quality, youtube, encoder, fps) {
 	if (quality.mode !== 'transcode') return ['-c:v', 'copy'];
 	// Fit landscape and portrait sources without upscaling. Avoid duplicating
 	// YouTube frames when video is sparse during standby.
@@ -42,10 +56,15 @@ function videoArgs(quality, youtube) {
 	const long = Math.round(short * 8 / 9) * 2;
 	const scale = `scale=w='min(iw,if(gte(iw,ih),${long},${short}))':h='min(ih,if(gte(iw,ih),${short},${long}))'` +
 		':force_original_aspect_ratio=decrease:force_divisible_by=2';
-	const filter = youtube ? "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.032)'," + scale : scale;
+	// Discard excess high-rate pictures before scaling. Preserve sparse video
+	// during YouTube standby and leave variable/unknown input rates alone.
+	const filter = youtube || (fps >= 59 && fps <= 60) ? "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.032)'," + scale : scale;
+	const hardware = HARDWARE_ENCODERS.get(encoder);
+	const codec = hardware ?
+		[...hardware, '-pix_fmt', 'nv12', '-bf', '0', '-b:v', Math.floor(quality.kbps * 0.9) + 'k'] :
+		['-c:v', 'libx264', '-threads:v', '2', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-tune', 'zerolatency', '-crf', '22'];
 	return ['-filter_threads', '1', '-vf', filter, ...(youtube ? ['-fps_mode', 'passthrough'] : ['-fpsmax', '30']),
-		'-c:v', 'libx264', '-threads:v', '2', '-pix_fmt', 'yuv420p',
-		'-preset', 'veryfast', '-tune', 'zerolatency', '-crf', '22', '-maxrate', quality.kbps + 'k',
+		...codec, '-maxrate', quality.kbps + 'k',
 		'-bufsize', (quality.kbps * 2) + 'k', '-force_key_frames', 'expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2))'];
 }
 
@@ -101,7 +120,7 @@ function mediaError(line) {
 	if (/AAC bitstream not in ADTS format|Error parsing ADTS frame header/i.test(line)) return 'Invalid AAC audio framing';
 	if (/timed out/i.test(line)) return 'Connection timed out';
 	if (/failed to resolve|cannot resolve|name or service not known|getaddrinfo/i.test(line)) return 'Could not resolve the server address';
-	if (/certificate (?:verification failed|verify failed)|untrusted root|SEC_E_UNTRUSTED_ROOT|Creating security context failed \(0x80090325\)/i.test(line)) return TLS_CERTIFICATE_ERROR;
+	if (/certificate (?:verification failed|verify failed|failed verification)|untrusted root|SEC_E_UNTRUSTED_ROOT|Creating security context failed \(0x80090325\)/i.test(line)) return TLS_CERTIFICATE_ERROR;
 	if (/TLS handshake|InitializeSecurityContext failed/i.test(line)) return 'TLS handshake failed';
 	if (/NetStream\.Publish\.BadName/i.test(line)) return 'The server rejected the stream name';
 	if (/invalid stream key|authentication failed|not authorized/i.test(line)) return 'The server rejected the publishing credentials';
@@ -213,8 +232,9 @@ class VideoRestream {
 				enabled: !!this.rtmp?.server?.listening, port: this.rtmpPort,
 				message: this.rtmp?.message || 'Waiting for encoder',
 			},
-			destinations: this.saved.map(({ id, name, service, quality, sourceHeight }) => ({
+			destinations: this.saved.map(({ id, name, service, quality, sourceHeight, encoder }) => ({
 				id, name, service: service || '', sourceHeight: sourceHeight || 0, quality: outputQuality(quality), ...this.results.get(id),
+				encoder: videoEncoder(encoder), activeEncoder: this.jobs.get(id)?.videoEncoder,
 				...(this.jobs.get(id)?.websiteInput),
 				...(this.jobs.has(id) && { output: this.jobs.get(id).output, backlog: this.jobs.get(id).backlog,
 					inputFormat: this.jobs.get(id).input.format, audioMode: this.jobs.get(id).audioMode }),
@@ -400,18 +420,19 @@ class VideoRestream {
 		return entry.service === undefined ? kickPublishingUrl(url) : url;
 	}
 
-	saveDestination({ name, service, server, key, quality }, id) {
+	saveDestination({ name, service, server, key, quality, encoder }, id) {
 		const current = id === undefined ? null : this.saved.find(entry => entry.id === id);
 		if (id !== undefined && !current) throw Error('Destination not found.');
 		if (current && this.jobs.has(id)) throw Error('Stop this destination before editing its connection.');
 		const settings = outputQuality(quality ?? current?.quality);
+		encoder = settings.mode === 'transcode' ? videoEncoder(encoder ?? current?.encoder) : 'cpu';
 		if (current && !server && !key && (current.service || '') === service) {
 			const label = String(name || current.name).trim().slice(0, 80);
 			if (!label) throw Error('Enter a destination name.');
-			const next = this.saved.map(item => item === current ? { ...item, name: label, quality: settings } : item);
+			const next = this.saved.map(item => item === current ? { ...item, name: label, quality: settings, encoder } : item);
 			if (current.protectedUrl) this.store.set('destinations', next.filter(item => item.protectedUrl));
 			this.saved = next;
-			if (JSON.stringify(outputQuality(current.quality)) !== JSON.stringify(settings)) this.results.delete(id);
+			if (videoEncoder(current.encoder) !== encoder || JSON.stringify(outputQuality(current.quality)) !== JSON.stringify(settings)) this.results.delete(id);
 			return;
 		}
 		let url = service === 'WHIP' ? whipDestination(server, key) : publishingUrl(server, key);
@@ -430,7 +451,7 @@ class VideoRestream {
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
 		}
 		const entry = { id: current?.id || randomUUID(), name: label || new URL(url.split('\n')[0]).hostname,
-			service: service || '', quality: settings, sourceHeight: current?.sourceHeight || 0 };
+			service: service || '', quality: settings, encoder, sourceHeight: current?.sourceHeight || 0 };
 		if (this.canSaveKeys()) entry.protectedUrl = safeStorage.encryptString(url).toString('base64');
 		else if (current?.protectedUrl) throw Error('Secure storage is unavailable. Unlock it to update this saved connection.');
 		const next = current ? this.saved.map(item => item === current ? entry : item) : [...this.saved, entry];
@@ -835,24 +856,45 @@ class VideoRestream {
 		const copyVideo = !input.video || input.video === 'h264';
 		if (!copyVideo && quality.mode === 'passthrough') throw Error('This source needs H.264. Choose Auto or Transcode.');
 		const output = previousJob?.output || (auto ? copyVideo ? { mode: 'passthrough' } : AUTO_LIMITS[0] : quality);
+		const preset = output.mode === 'transcode' && !auto ? videoEncoder(entry.encoder) : 'cpu';
+		const selected = previousJob?.useCpu ? 'cpu' : preset;
+		// Network inputs have one time base. Web, RTMP and WHIP inputs have
+		// independent standby/recovery clocks and must retain their own encoders.
+		const share = input.shareTranscode && quality.mode === 'transcode' &&
+			this.saved.some(other => other !== entry && other.quality?.mode === 'transcode' &&
+				other.quality.height === output.height && other.quality.kbps === output.kbps &&
+				videoEncoder(other.encoder) === preset);
 		const audioMode = (input.audio || 'aac') === (whip ? 'opus' : 'aac') ? 'copy' : whip ? 'opus' : 'aac';
 		const audioArgs = audioMode === 'copy' ? ['-c:a', 'copy', ...(whip ? [] : ['-bsf:a', 'aac_adtstoasc'])] :
 			['-c:a', whip ? 'libopus' : 'aac', '-ar', '48000', '-ac', '2', '-b:a', '128k'];
 		const child = this.run([
 			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning', '-progress', whip ? 'pipe:2' : 'pipe:1', '-threads', '1',
 			...(input.platform === 'youtube' ? YOUTUBE_TIMESTAMPS : []),
-			...(input.platform === 'whip' || input.platform === 'youtube' ? ['-analyzeduration', '300000'] : []),
+			...(encoder || input.platform === 'youtube' ? ['-analyzeduration', '300000'] : []),
 			'-f', direct || input.platform === 'whip' || input.platform === 'youtube' ? 'flv' : 'mpegts', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0',
-			...videoArgs(output, input.platform === 'youtube'), ...audioArgs, '-flvflags', 'no_duration_filesize',
+			...videoArgs(share ? { mode: 'passthrough' } : output, input.platform === 'youtube', selected, input.format?.fps),
+			...audioArgs, '-flvflags', 'no_duration_filesize',
 			...(whip ? ['-flush_packets', '1'] : ['-rw_timeout', String(UPLOAD_TIMEOUT_SECONDS * 1000000)]),
 			...(url.toLowerCase().startsWith('rtmps:') ? ['-tls_verify', '1'] : []), '-f', 'flv', whip ? 'pipe:1' : url,
 		], 'pipe', reason => {
 			if (this.jobs.get(id) === job && !job.stopping) this.record(job, 'Destination: ' + reason, true);
+		}, line => {
+			// Windows FFmpeg may report only numeric socket errors. Keep the
+			// original retry limits and exclude failed initial connections.
+			if (process.platform === 'win32' && job.monitor && !child.mediaError) {
+				if (/Error number -138 occurred/.test(line)) child.mediaError = 'Connection timed out';
+				else if (/Error number -1005[34] occurred/.test(line)) child.mediaError = 'Connection lost';
+				if (child.mediaError) child.mediaErrorTime = Date.now();
+			}
+			if (share || selected === 'cpu') return;
+			const videoError = /h264_(?:nvenc|qsv|amf)/i.test(line) &&
+				/unknown encoder|encoder .*not found|error (?:while )?opening encoder|could not open encoder|no capable devices/i.test(line);
+			if (videoError || /unrecognized option '(?:forced.idr|zerolatency|async_depth)'/i.test(line)) child.encoderFailed = true;
 		});
 		const previousBytes = previousJob?.rate.bytes || 0;
 		const previousSeconds = previousJob?.seconds || 0;
 		const job = {
-			id, key, urlId, input, child, audioMode, pinned: !!entry.sourceHeight,
+			id, key, urlId, input, child, audioMode, pinned: !!entry.sourceHeight, videoEncoder: selected,
 			transport: whip ? 'WHIP' : new URL(url).protocol.slice(0, -1).toUpperCase(),
 			rate: previousJob?.rate || new MediaRate(), seconds: previousSeconds, startSeconds: previousSeconds,
 			auto, output, step: previousJob?.step ?? (copyVideo ? 0 : 1), retriedConnection: previousJob?.retriedConnection,
@@ -866,11 +908,13 @@ class VideoRestream {
 		}
 		input.jobs.add(job);
 		this.jobs.set(id, job);
+		if (share) input.shareTranscode(job, encoder => videoArgs(output, false, encoder, input.format?.fps));
 		if (feed.session || feed.platform === 'youtube') feed.publishing = true;
 		const connecting = previousJob ? 'Reconnecting' : 'Connecting';
 		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : connecting });
 		const layer = input.platform === 'whip' ? input.format.height + 'p / ' : '';
 		this.record(job, connecting + ' | ' + layer + (auto ? 'Auto / ' : '') + qualityLabel(output) +
+			(output.mode === 'transcode' ? ' / ' + job.videoEncoder.toUpperCase() + (share ? ' shared' : '') : '') +
 			(audioMode === 'copy' ? '' : ' / Audio to ' + audioMode.toUpperCase()));
 		if (whip) {
 			const [endpoint, token] = url.split('\n');
@@ -885,6 +929,22 @@ class VideoRestream {
 		const failed = code => {
 			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
 			if (job.stopping) return this.finish(job, 'Stopped');
+			// Retry only an encoder that failed before publishing its first
+			// frame. Never replay a failed upload or retry a rejected server.
+			// FFmpeg can report nonzero audio time with frame=0 and total_size=0.
+			if (child.encoderFailed && !job.ended && !job.frames && !job.rate.bytes && !child.mediaError) {
+				this.record(job, selected.toUpperCase() + ' unavailable. Retrying on CPU.', true);
+				job.useCpu = job.waitingToReconnect = true;
+				clearTimeout(job.pipeDeadline);
+				clearInterval(job.monitor);
+				job.whip?.close();
+				if (child.exitCode !== null || child.signalCode) this.reconnectDestination(job);
+				else {
+					child.once('close', () => this.reconnectDestination(job));
+					child.kill('SIGKILL');
+				}
+				return;
+			}
 			if (!job.ended && job.reconnectUntil > performance.now() &&
 				(!child.mediaError || ['Connection lost', 'Connection timed out'].includes(child.mediaError))) {
 				job.waitingToReconnect = true;
@@ -973,6 +1033,7 @@ class VideoRestream {
 		// An EOF lets FFmpeg finish the RTMP publish. A stuck socket still has
 		// a deadline, and the destination remains occupied until it stops.
 		job.stopping = true;
+		job.transcode?.remove(job);
 		clearTimeout(job.encoderDeadline);
 		job.continuity?.close();
 		clearTimeout(job.deadline);
@@ -990,6 +1051,7 @@ class VideoRestream {
 		clearTimeout(job.pipeDeadline);
 		clearInterval(job.monitor);
 		this.jobs.delete(job.id);
+		job.transcode?.remove(job);
 		clearTimeout(job.encoderDeadline);
 		job.continuity?.close();
 		job.whip?.close();

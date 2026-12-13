@@ -137,6 +137,85 @@ async function srtlaReceiver(input, failed) {
 	return port;
 }
 
+// A shared encoder never sees a destination URL. Each uploader retains its
+// own socket, audio conversion, keyframe join, queue limit and stop controls.
+class SharedTranscode {
+	constructor(input, key, args) {
+		this.input = input;
+		this.key = key;
+		this.args = args;
+		this.jobs = new Set();
+	}
+
+	start(encoder) {
+		this.encoder = encoder;
+		this.tsJoin = undefined;
+		this.offset = 0;
+		let reason;
+		// Retain the source clock across hardware -> CPU recovery. Starting the
+		// replacement at zero makes the still-live uploaders repeat timestamps.
+		const child = this.child = this.input.relay.run([
+			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning', '-threads', '1',
+			'-copyts', '-analyzeduration', '300000', '-f', 'mpegts', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0',
+			...this.args(encoder), '-c:a', 'copy', '-f', 'mpegts', '-mpegts_copyts', '1', '-mpegts_start_pid', String(VIDEO_PID),
+			'-mpegts_pmt_start_pid', String(PMT_PID), '-muxdelay', '0', '-flush_packets', '1', 'pipe:1',
+		], 'pipe', message => { reason = message; });
+		// A failed encoder can close stdin before the child exits.
+		child.stdin.on('error', () => {});
+		child.once('error', () => { reason = 'Could not run FFmpeg.'; });
+		child.stdout.on('data', chunk => {
+			if (this.child !== child) return;
+			const offset = this.offset;
+			this.offset = (offset + chunk.length) % TS_PACKET;
+			for (const job of this.jobs) {
+				const data = joinTransportStream(job, chunk, offset);
+				if (data) this.input.relay.writeInput(job, data);
+			}
+		});
+		child.once('close', () => {
+			if (this.child !== child) return;
+			if (encoder !== 'cpu' && !this.input.closed) {
+				for (const job of this.jobs) {
+					job.videoEncoder = 'cpu';
+					job.tsJoin = undefined;
+					this.input.relay.record(job, encoder.toUpperCase() + ' stopped. Retrying on CPU.', true);
+				}
+				this.start('cpu');
+				this.input.relay.notify();
+				return;
+			}
+			this.fail(reason || 'Video encoder stopped. Check FFmpeg and restart the destination.');
+		});
+	}
+
+	write(chunk, offset) {
+		const pipe = this.child.stdin;
+		if (!pipe.writable) return;
+		const data = joinTransportStream(this, chunk, offset);
+		if (!data) return;
+		if (pipe.writableLength + data.length > 12 * 1024 * 1024) {
+			return this.fail('Video encoder fell behind. Lower the resolution or try a different encoder.');
+		}
+		pipe.write(data);
+	}
+
+	fail(reason) {
+		for (const job of this.jobs) this.input.relay.finish(job, reason, true);
+	}
+
+	remove(job) {
+		job.transcode = null;
+		if (!this.jobs.delete(job) || this.jobs.size) return;
+		this.input.transcodes.delete(this.key);
+		this.close();
+	}
+
+	close() {
+		this.child?.kill('SIGKILL');
+		this.child = null;
+	}
+}
+
 class EncoderInput {
 	constructor(relay, newRate, config) {
 		this.relay = relay;
@@ -147,7 +226,21 @@ class EncoderInput {
 		this.encrypted = !!config.passphrase;
 		this.rate = newRate();
 		this.jobs = new Set();
+		this.transcodes = new Map();
 		this.message = 'Waiting for encoder';
+	}
+
+	shareTranscode(job, args) {
+		const key = [job.videoEncoder, job.output.height, job.output.kbps].join('/');
+		let group = this.transcodes.get(key);
+		if (!group) {
+			group = new SharedTranscode(this, key, args);
+			this.transcodes.set(key, group);
+			group.start(job.videoEncoder);
+		}
+		group.jobs.add(job);
+		job.transcode = group;
+		job.videoEncoder = group.encoder;
 	}
 
 	async listen({ url, passphrase, silent }) {
@@ -185,12 +278,18 @@ class EncoderInput {
 		args.push('-map', '0:v:0', '-map', silent ? '1:a:0' : '0:a:0', '-c:v', 'copy', '-c:a', silent ? 'aac' : 'copy',
 			...(silent ? ['-shortest'] : []), '-f', 'mpegts', '-mpegts_start_pid', String(VIDEO_PID),
 			'-mpegts_pmt_start_pid', String(PMT_PID), '-muxdelay', '0', '-flush_packets', '1', 'pipe:1');
-		let output = false;
+		let output = false, missingVideo = false;
 		const child = this.child = this.relay.run(args, 'ignore', reason => { this.reason = reason; }, line => {
 			if (/^Output #0, mpegts,/.test(line)) output = true;
 			if (/Address already in use|failed to bind|bind failed/i.test(line)) this.reason = 'Input port is in use';
 			if (/Protocol not found|Unknown protocol/i.test(line)) this.reason = 'FFmpeg does not support this protocol';
+			// FFmpeg can demux AV1 in MPEG-TS as private data. Adding silent
+			// audio cannot correct a missing video mapping.
+			if (/Failed to set value '0:v:0' for option 'map'|Stream map '0:v:0' matches no streams/i.test(line)) missingVideo = true;
 			if (!output) return;
+			if (!this.closed && /codec av1, is muxed as a private data stream/i.test(line)) {
+				return this.end('This FFmpeg build cannot relay AV1 over MPEG-TS. Set the encoder to H.264 and reconnect.');
+			}
 			const video = /Video: (\w+).+?, (\d+)x(\d+)\b/.exec(line);
 			const audio = /Audio: (\w+)/.exec(line);
 			if (video) {
@@ -207,14 +306,18 @@ class EncoderInput {
 				this.message = 'Receiving';
 				this.relay.notify();
 			}
+			for (const group of this.transcodes.values()) group.write(chunk, offset);
 			for (const job of this.jobs) {
+				if (job.transcode) continue;
 				const data = joinTransportStream(job, chunk, offset);
 				if (data) this.relay.writeInput(job, data);
 			}
 		});
 		child.once('error', () => this.end('Could not run FFmpeg.'));
 		child.once('close', code => {
+			if (this.closed) return;
 			if (this.reason === 'A required audio or video track is missing') {
+				if (missingVideo) return this.end('No supported video track found. Set the encoder to H.264 and reconnect.');
 				return this.end('Missing audio or video. For a video-only feed, select Use silent audio.');
 			}
 			this.end(code && this.reason ? this.reason + '.' :
@@ -236,6 +339,7 @@ class EncoderInput {
 
 	close() {
 		this.closed = true;
+		for (const group of this.transcodes.values()) group.close();
 		clearInterval(this.monitor);
 		this.closeSockets?.();
 		this.activeLinks = null;

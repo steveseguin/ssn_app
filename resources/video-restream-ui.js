@@ -588,6 +588,12 @@ function renderVideoDestinations(panel, status) {
         mode.title = quality.mode === 'auto' ? 'Copies compatible video. If this upload falls behind, only this destination retries at lower quality.' :
             quality.mode === 'transcode' ? 'Re-encode video with these limits.' : 'Forward the original H.264 video. Audio is converted if needed.';
         label.append(mode);
+        if (effective.mode === 'transcode') {
+            const encoder = entry.active ? entry.activeEncoder : entry.encoder;
+            const names = { nvenc: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', amf: 'AMD AMF', cpu: 'CPU' };
+            if (names[encoder]) mode.textContent += ' · ' + names[encoder];
+            if (entry.active && encoder === 'cpu' && entry.encoder !== 'cpu') mode.textContent += ' (fallback)';
+        }
         if (entry.active && entry.audioMode && entry.audioMode !== 'copy') mode.textContent += ' · Audio to ' + entry.audioMode.toUpperCase();
         const elsewhere = entry.active && panel.dataset.key !== entry.key;
         let missingLayer = false;
@@ -771,6 +777,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                         <option value="480">480p</option><option value="360">360p</option></select></label>
                     <label>Max video kbps<input type="number" name="bitrate" min="300" max="12000" value="3000" required class="modal-input"></label>
                 </div>
+                <label data-encoder-choice hidden>Video encoder<select name="encoder" class="modal-input">
+                    <option value="cpu">CPU (x264)</option><option value="nvenc">NVIDIA NVENC</option>
+                    <option value="qsv">Intel Quick Sync</option><option value="amf">AMD AMF</option>
+                </select></label>
                 <span data-storage-help class="field-hint" hidden>Secure storage is unavailable. Destinations last until you quit SSApp.</span>
                 <div class="field-row">
                     <button type="submit">Save destination</button>
@@ -1074,10 +1084,11 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const { mode, bitrate } = form.elements;
         bitrate.disabled = mode.value !== 'transcode';
         form.querySelector('.restream-limits').hidden = bitrate.disabled;
+        form.querySelector('[data-encoder-choice]').hidden = bitrate.disabled;
         form.querySelector('[data-mode-help]').textContent = {
             auto: 'Copy compatible video. Retry at lower quality if this upload falls behind.',
             passthrough: 'Copy video without re-encoding. Convert audio only if needed.',
-            transcode: 'Re-encode video on this computer at up to 30 fps.',
+            transcode: 'Re-encode at up to 30 fps. GPU encoding requires a compatible GPU, driver and FFmpeg build. If the encoder cannot start, SSApp tries the CPU.',
         }[mode.value];
     }
     form.elements.mode.onchange = showQuality;
@@ -1269,6 +1280,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.elements.mode.value = entry.quality.mode;
             form.elements.resolution.value = entry.quality.height || 720;
             form.elements.bitrate.value = entry.quality.kbps || 3000;
+            form.elements.encoder.value = entry.encoder || 'cpu';
             showQuality();
             const title = form.querySelector('[data-edit-title]');
             title.textContent = 'Edit ' + entry.name;
@@ -1291,7 +1303,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         }
         const keepTwitchKey = editing?.service === 'Twitch' && service.value === 'Twitch' && !key.value;
         run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value, service: service.value,
-            server: keepTwitchKey ? '' : server.value, key: key.value, quality });
+            server: keepTwitchKey ? '' : server.value, key: key.value, quality, encoder: form.elements.encoder.value });
     });
     return resumePanel();
 }
