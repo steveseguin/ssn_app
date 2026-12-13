@@ -7275,6 +7275,7 @@ const cliAllowMultipleInstancesProvided = (
 const cliAllowMultipleInstances = cliAllowMultipleInstancesProvided || Argv.multiinstance === true || Argv.standalone === true;
 const storedAllowMultipleInstances = storedStartupFlags.allowMultipleInstances === true;
 const allowMultipleInstances = cliAllowMultipleInstances || storedAllowMultipleInstances;
+let desktopUpdater = null;
 
 // Close-to-tray: minimize to system tray instead of quitting when closing the window
 const cliCloseToTrayProvided = (
@@ -9681,6 +9682,16 @@ function requireSourceListFrame(event) {
     }
 }
 
+ipcMain.handle('desktop-updates:status', event => {
+    requireSourceListFrame(event);
+    return desktopUpdater?.start() || null;
+});
+
+ipcMain.handle('desktop-updates:review', event => {
+    requireSourceListFrame(event);
+    return desktopUpdater?.review();
+});
+
 ipcMain.handle('meshcast:sync-feeds', async (event, sources, copyKey, showPlayer) => {
     requireSourceListFrame(event);
     const service = localMediaService;
@@ -10777,6 +10788,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
     mainWindow.on("hide", () => {
         mainWindowVisible = false;
     });
+
+    if (desktopUpdater) {
+        mainWindow.on('session-end', () => { desktopUpdater.sessionEnding = true; });
+    }
 
 
     mainWindowReadyForInjectorToasts = false;
@@ -17704,7 +17719,7 @@ app.on("second-instance", (event, commandLine, workingDirectory, argv2) => {
 });
 
 app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && !desktopUpdater?.closing) {
         quitApp();
     }
 });
@@ -18638,6 +18653,25 @@ app.whenReady().then(async function () {
     log("APP READY");
 
     if (await handlePendingPortableMigration()) return;
+
+    if (process.platform === 'win32' && app.isPackaged && !headlessControlEnabled &&
+        !allowMultipleInstances && app.hasSingleInstanceLock()) {
+        const { DesktopUpdater, isInstalledBuild } = require('./resources/desktop-updater');
+        if (isInstalledBuild()) {
+            desktopUpdater = new DesktopUpdater({
+                store,
+                quit: quitApp,
+                busy() {
+                    const relay = localMediaService?.restream;
+                    return !!(relay?.jobs.size || relay?.rtmp?.publisher || relay?.encoder?.message === 'Receiving');
+                },
+                notify(state) {
+                    const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+                    if (wc && !wc.isDestroyed() && isSourceListUrl(wc.getURL())) wc.send('desktop-updates:changed', state);
+                },
+            });
+        }
+    }
 
     try {
         await processPendingUserSessionPartitionCleanup();
@@ -19709,6 +19743,8 @@ function quitApp() {
 }
 
 async function prepareAppQuit() {
+    if (desktopUpdater?.closing) return;
+    const installUpdate = desktopUpdater?.beginQuit();
     app.isQuitting = true;
     markStabilitySessionGraceful('quitApp');
     const skipUserSessionPersistence = shouldSuppressCurrentUserSessionPersistence();
@@ -19868,6 +19904,7 @@ async function prepareAppQuit() {
         } catch (e) { }
     }
     if (isMac) macQuitReady = true;
+    if (installUpdate) await installUpdate();
     app.quit();
 }
 
@@ -21336,7 +21373,9 @@ function createMenu() {
 	        // Help menu
 	        {
 	            role: "help",
-	            submenu: [{
+	            submenu: [
+            ...(desktopUpdater ? [desktopUpdater.menu(), { type: 'separator' }] : []),
+            {
                 label: "Get support on Discord",
                 click: async () => {
                     await shell.openExternal("https://discord.socialstream.ninja");

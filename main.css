@@ -3837,6 +3837,25 @@ input:checked + .slider:before {
   word-break: keep-all;
 }
 
+#newver .desktop-update {
+  display: block;
+  clear: both;
+  max-width: calc(100% - 20px);
+  margin: 8px 10px 12px;
+  padding: 7px 12px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+#newver .desktop-update:hover {
+  border-color: var(--accent);
+}
+
 .sources-label {
   clear: right; /* ensure it sits below the beta-toggle float */
   margin: 0 0 12px 10px;

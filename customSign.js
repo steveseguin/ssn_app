@@ -2,9 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { createHash } = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { getSignToolPath } = require('app-builder-lib/out/toolsets/windows');
+const { signedMessage, verifySignature } = require('./resources/desktop-update-signature');
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -80,8 +82,37 @@ async function runSignTool(toolPath, args, toolEnv, password) {
 	}
 }
 
+// Sign the final, timestamped NSIS bytes using the same Windows signing key.
+// The detached signature binds the release version as well as the file digest.
+async function signUpdate(installer, version, certificateFile, password) {
+	const hash = createHash('sha256');
+	for await (const chunk of fs.createReadStream(installer)) hash.update(chunk);
+	const digest = 'sha256:' + hash.digest('hex');
+	const script = [
+		"$ErrorActionPreference = 'Stop'",
+		'$flags = [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet',
+		'$cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($env:SSAPP_PFX, $env:SSAPP_PASSWORD, $flags)',
+		'$rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)',
+		'$data = [Convert]::FromBase64String($env:SSAPP_UPDATE_MESSAGE)',
+		'$signature = $rsa.SignData($data, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)',
+		'[Convert]::ToBase64String($signature)',
+	].join('\n');
+	const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+	const { stdout } = await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+		windowsHide: true, timeout: 30000,
+		env: { ...process.env, SSAPP_PFX: certificateFile, SSAPP_PASSWORD: password,
+			SSAPP_UPDATE_MESSAGE: signedMessage(version, digest).toString('base64') },
+	});
+	return { digest, signature: Buffer.from(stdout.trim(), 'base64') };
+}
+
+exports.signUpdate = signUpdate;
+
 exports.default = async function(configuration, packager) {
 	loadLocalEnvFiles();
+
+	const setup = /^socialstreamninja-setup-(\d+\.\d+\.\d+)\.exe$/i.exec(path.basename(configuration?.path || ''));
+	if (setup) await fs.promises.rm(configuration.path + '.sig', { force: true });
 
 	const certificateFile = resolveCertificateFile(configuration?.cscInfo?.file || 'certs/socialstream.pfx');
 	if (!certificateFile) {
@@ -112,5 +143,13 @@ exports.default = async function(configuration, packager) {
 
 	console.log(`  * signing         file=${configuration.path} certificateFile=${path.relative(__dirname, certificateFile)}`);
 	await runSignTool(toolInfo.path, args, toolInfo.env, password);
+	if (isWin && setup) {
+		const { signature, digest } = await signUpdate(configuration.path, setup[1], certificateFile, password);
+		if (verifySignature(setup[1], digest, signature)) {
+			await fs.promises.writeFile(configuration.path + '.sig', signature);
+		} else {
+			console.warn('Windows build uses a different signing key. Automatic updates will be unavailable.');
+		}
+	}
 	return true;
 };

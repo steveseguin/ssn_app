@@ -15,6 +15,7 @@
     "test:settings-loss": "node tests/electron/settings-loss-diagnostics.js",
     "test:settings-rootcause": "node tests/electron/settings-rootcause-diagnostics.js",
     "test:settings-transfer": "node tests/electron/settings-transfer-e2e.js",
+    "test:desktop-updates": "node tests/electron/desktop-updates-e2e.js",
     "test:session-isolation": "node tests/electron/session-isolation-e2e.js",
     "start:headless": "bash scripts/start-headless.sh",
     "test:headless-launcher": "bash tests/electron/headless-launcher-regression.sh",
@@ -294,6 +295,10 @@
       "writeUpdateInfo": false
     },
     "win": {
+      "publish": {
+        "provider": "generic",
+        "url": "https://github.com/steveseguin/social_stream/releases/latest/download/"
+      },
       "target": [
         {
           "target": "nsis",
@@ -311,7 +316,7 @@
       "icon": "assets/icons/win/icon.ico",
       "signtoolOptions": {
         "certificateFile": "certs/socialstream.pfx",
-        "publisherName": "Steve Seguin",
+        "publisherName": "Social Stream Ninja",
         "timeStampServer": "http://timestamp.digicert.com",
         "signingHashAlgorithms": [
           "sha256"
@@ -345,7 +350,7 @@
       "artifactName": "socialstreamninja-setup-${version}.${ext}",
       "installerIcon": "assets/icons/win/icon.ico",
       "uninstallerIcon": "assets/icons/win/icon.ico",
-      "differentialPackage": false,
+      "differentialPackage": true,
       "warningsAsErrors": false
     },
     "portable": {
@@ -394,6 +399,7 @@
     "electron-is-dev": "^3.0.1",
     "electron-prompt": "^1.7.0",
     "electron-store": "^8.2.0",
+    "electron-updater": "6.8.11",
     "es5-ext": "git+https://github.com/steveseguin/es5-ext.git#main",
     "idb": "^8.0.2",
     "kokoro-js": "^1.2.0",
@@ -401,6 +407,7 @@
     "minimist": "git+https://github.com/fortiZde/minimist.git",
     "node-media-server": "4.4.6",
     "phonemizer": "^1.2.1",
+    "semver": "^7.7.4",
     "sharp": "^0.35.4",
     "tiktok-live-api-sdk": "0.4.0-beta1",
     "tiktok-live-connector": "2.5.0",

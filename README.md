@@ -40,6 +40,12 @@ Get the app from the **[Social Stream Ninja releases page](https://github.com/st
 
 You can hide a source window while it keeps capturing. Stopping the source ends capture. The [desktop guide](docs/DESKTOP_APP.md) covers source setup, accounts, and everyday controls.
 
+### Windows desktop updates
+
+In the installed Windows app, open **Help → Desktop updates** to check for updates or turn on **Automatically download and install on quit**. Automatic downloads are off by default. The app checks at startup and keeps running while it downloads. Close to Tray leaves the app running. Choose **Exit** from the tray to quit.
+
+Click the update notice in Sources to restart and update, install on quit, or defer until another launch. Stop multistreaming before restarting. **Include desktop prereleases** is optional and independent of the Beta switch for web content. Portable, multi-instance and headless users can continue downloading releases manually.
+
 ## Built for your stream
 
 - **Multiple sources and accounts.** Combine supported platforms, choose Standard or direct-connection modes where available, and keep browser sessions separate for different accounts. Native Discord bot sources can capture and send channel messages without an open Discord Web window.

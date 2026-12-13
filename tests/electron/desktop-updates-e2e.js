@@ -1,0 +1,355 @@
+'use strict';
+
+// Windows only. The disposable NSIS packages update a private app directory
+// under TEMP. No registry keys, firewall changes, shortcuts or public releases.
+const assert = require('node:assert/strict');
+const { execFileSync, spawn } = require('node:child_process');
+const crypto = require('node:crypto');
+const dgram = require('node:dgram');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { pathToFileURL } = require('node:url');
+const { _electron } = require('playwright-core');
+const { build, Platform, Arch } = require('electron-builder');
+const { signUpdate } = require('../../customSign');
+const { verifySignature } = require('../../resources/desktop-update-signature');
+
+const root = path.resolve(__dirname, '../..');
+const { build: options } = require('../../package.json');
+const stable = '0.4.61', preview = '0.4.62';
+const setup = version => 'socialstreamninja-setup-' + version + '.exe';
+const hash = buffer => crypto.createHash('sha256').update(buffer).digest('hex');
+
+// An ephemeral test identity. Nothing is added to the Windows certificate store.
+function makeTestKey(dir) {
+	const password = crypto.randomBytes(32).toString('hex');
+	const file = path.join(dir, 'fixture.pfx');
+	const script = [
+		"$ErrorActionPreference = 'Stop'",
+		'$rsa = [Security.Cryptography.RSA]::Create(2048)',
+		'$req = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=SSApp QA", $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)',
+		'$cert = $req.CreateSelfSigned([DateTimeOffset]::Now.AddMinutes(-1), [DateTimeOffset]::Now.AddHours(1))',
+		'[IO.File]::WriteAllBytes($env:QA_FILE, $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $env:QA_PASSWORD))',
+		'[Convert]::ToBase64String($cert.RawData)',
+	].join('\n');
+	const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+		windowsHide: true, env: { ...process.env, QA_FILE: file, QA_PASSWORD: password },
+	});
+	const cert = new crypto.X509Certificate(Buffer.from(output.toString().trim(), 'base64'));
+	return { file, password, publicKey: cert.publicKey.export({ type: 'spki', format: 'pem' }) };
+}
+
+async function buildFixture(dir, version, key) {
+	const projectDir = path.join(dir, 'fixture');
+	const output = path.join(dir, 'v' + version);
+	const target = path.join(dir, 'v' + stable, 'win-unpacked', 'resources', 'app');
+	const meta = { name: 'ssapp-updater-qa', version, author: 'QA', description: 'SSApp test', main: 'bootstrap.js' };
+	fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify(meta));
+	fs.writeFileSync(path.join(projectDir, 'bootstrap.js'), '// Replaced by the isolated launcher');
+	fs.writeFileSync(path.join(projectDir, 'test.nsi'), [
+		'Name "SSApp update test"', 'RequestExecutionLevel user', 'SilentInstall silent', 'Section',
+		'SetOutPath "' + target + '"',
+		'File "' + path.join(projectDir, 'package.json') + '"',
+		'File "' + path.join(projectDir, 'payload.bin') + '"',
+		'FileOpen $0 "' + path.join(dir, version + '.installed') + '" w',
+		'FileWrite $0 "$CMDLINE"', 'FileClose $0', 'SectionEnd', '',
+	].join('\n'));
+	await build({
+		projectDir, targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64), publish: 'never',
+		config: {
+			appId: 'ssapp.updater.qa', productName: 'SSAppUpdaterQA', electronVersion: options.electronVersion,
+			asar: false, npmRebuild: false, compression: 'store', directories: { output }, publish: options.publish,
+			files: ['package.json', 'bootstrap.js'],
+			win: { publish: options.win.publish, icon: path.resolve(root, options.win.icon),
+				signtoolOptions: { publisherName: options.win.signtoolOptions.publisherName } },
+			nsis: { ...options.nsis, include: undefined, script: 'test.nsi',
+				installerIcon: path.resolve(root, options.nsis.installerIcon),
+				uninstallerIcon: path.resolve(root, options.nsis.uninstallerIcon) },
+		},
+	});
+	const installer = path.join(output, setup(version));
+	const { digest, signature } = await signUpdate(installer, version, key.file, key.password);
+	assert(verifySignature(version, digest, signature, key.publicKey));
+	assert(!verifySignature('99.99.99', digest, signature, key.publicKey));
+	assert(!verifySignature(version, 'sha256:' + '0'.repeat(64), signature, key.publicKey));
+	fs.writeFileSync(installer + '.sig', signature);
+	const files = ['latest.yml', setup(version), setup(version) + '.blockmap', setup(version) + '.sig'];
+	const assets = files.map(name => {
+		const bytes = fs.readFileSync(path.join(output, name));
+		return { name, size: bytes.length, state: 'uploaded', digest: 'sha256:' + hash(bytes) };
+	});
+	return { tag_name: 'v' + version, prerelease: version === preview, draft: false, assets };
+}
+
+async function exercise(dir) {
+	const fixture = path.join(dir, 'fixture');
+	fs.mkdirSync(fixture);
+	fs.writeFileSync(path.join(fixture, 'payload.bin'), crypto.randomBytes(512 * 1024));
+	process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+	const key = makeTestKey(dir);
+	const releases = [await buildFixture(dir, stable, key), await buildFixture(dir, preview, key)];
+	fs.unlinkSync(key.file);
+	const requests = [];
+	let offline = false, corrupt = false, hold = false;
+	const responses = [];
+	const server = http.createServer((req, res) => {
+		const url = req.url.split('?')[0];
+		const request = { url, range: req.headers.range };
+		requests.push(request);
+		if (offline) return res.writeHead(503).end();
+		if (url === '/api') return res.end(JSON.stringify(releases));
+		const [, tag, name] = url.split('/');
+		const release = releases.find(r => r.tag_name === tag);
+		if (!release?.assets.some(a => a.name === name)) return res.writeHead(404).end();
+		let bytes = fs.readFileSync(path.join(dir, tag, name));
+		if (corrupt && name.endsWith('.exe')) bytes[0] ^= 1;
+		const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+		if (range) {
+			res.statusCode = 206;
+			res.setHeader('Content-Range', 'bytes ' + range[1] + '-' + range[2] + '/' + bytes.length);
+			bytes = bytes.subarray(+range[1], +range[2] + 1);
+		}
+		res.setHeader('Content-Length', bytes.length);
+		request.bytes = bytes.length;
+		if (hold && name.endsWith('.exe')) responses.push(() => res.end(bytes));
+		else res.end(bytes);
+	});
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	const installed = path.join(dir, 'v' + stable, 'win-unpacked');
+	const resources = path.join(installed, 'resources');
+	const pkg = path.join(resources, 'app', 'package.json');
+	fs.writeFileSync(pkg, JSON.stringify({ ...JSON.parse(fs.readFileSync(pkg)), version: '0.4.60' }));
+	for (const file of ['installer-user-path.ps1', 'installer-firewall.ps1']) {
+		fs.writeFileSync(path.join(resources, file), '# Test installation marker');
+	}
+	const helper = path.join(__dirname, 'helpers', 'desktop-update-fixture.js');
+	fs.writeFileSync(path.join(resources, 'app', 'bootstrap.js'), [
+		'require(' + JSON.stringify(helper) + ')(' + server.address().port + ',' + JSON.stringify(key.publicKey) + ');',
+		'global.updateFixture.trustFixture = process.argv.includes("--qa-pinned-updates");',
+		'require(' + JSON.stringify(path.join(root, 'bootstrap.js')) + ');',
+	].join('\n'));
+
+	let app, page;
+	const source = path.resolve(process.env.SSAPP_SOURCE || path.join(root, '../social_stream'));
+	const state = () => page.evaluate(() => ipcRenderer.invoke('desktop-updates:status'));
+	const until = async predicate => {
+		const end = Date.now() + 20000;
+		while (!(await predicate())) {
+			if (Date.now() >= end) throw Error('Timed out waiting for ' + predicate + ' ' + JSON.stringify(await state()));
+			await delay(80);
+		}
+	};
+	const phase = expected => until(async () => (await state()).phase === expected);
+	const launch = async (args = []) => {
+		app = await _electron.launch({
+			executablePath: path.join(installed, 'SSAppUpdaterQA.exe'), cwd: root,
+			args: ['--filesource=' + pathToFileURL(source + path.sep).href, ...args],
+			env: { ...process.env, SSAPP_USER_DATA_DIR: path.join(dir, 'profile'), LOCALAPPDATA: path.join(dir, 'cache') },
+		});
+		page = await app.firstWindow();
+		await page.waitForFunction(() => window.stateManager?.initialized && typeof configReady !== 'undefined' && configReady);
+	};
+	const menu = (label, checked) => app.evaluate(({ Menu }, { label, checked }) => {
+		const parent = Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || [])
+			.find(i => i.label === 'Desktop updates');
+		const item = parent.submenu.items.find(i => i.label.startsWith(label));
+		if (label === 'Check for updates' || (checked !== undefined && item.checked !== checked)) item.click(item);
+		return item.checked;
+	}, { label, checked });
+	const click = async choice => {
+		const count = await app.evaluate((_, value) => {
+			global.updateFixture.choice = value;
+			return global.updateFixture.dialogs.length;
+		}, choice);
+		await page.locator('#newver .desktop-update').click({ timeout: 5000 });
+		await until(() => app.evaluate((_, n) => global.updateFixture.dialogs.length > n, count));
+		assert((await app.evaluate(() => global.updateFixture.dialogs.at(-1).buttons)).includes(choice));
+	};
+	const quit = async () => {
+		const closed = app.waitForEvent('close', { timeout: 15000 });
+		await app.evaluate(({ app }) => app.quit()).catch(() => {});
+		await closed;
+		app = null;
+	};
+	const marker = version => path.join(dir, version + '.installed');
+	try {
+		const signature = releases[0].assets.pop();
+		await launch();
+		await phase('manual');
+		assert.equal((await state()).version, stable);
+		releases[0].assets.push(signature);
+		await click('Close');
+		await menu('Check for updates');
+		await phase('available');
+		assert.equal((await state()).version, stable);
+		assert.equal(await menu('Automatically'), false);
+		assert.deepEqual(requests.map(r => r.url), ['/api', '/api']);
+		await click('Download update');
+		await phase('error');
+		assert(requests.some(r => r.url.endsWith('.sig')));
+		assert(!requests.some(r => r.url.endsWith('.exe')));
+		assert(!(await state()).onQuit);
+		console.log('Unrecognized publisher rejected before transfer. No automatic downloads by default.');
+
+		await app.evaluate(() => { global.updateFixture.trustFixture = true; });
+		corrupt = true;
+		await menu('Automatically', true);
+		await phase('error');
+		corrupt = false;
+		hold = true;
+		await click('Retry');
+		await until(() => responses.length > 0);
+		await menu('Include', true);
+		hold = false;
+		for (const send of responses) send();
+		await phase('ready');
+		assert.equal((await state()).version, preview);
+		assert((await state()).onQuit);
+		await click('Remind me later');
+		assert(!(await state()).onQuit);
+		const savedPreferences = () => JSON.parse(fs.readFileSync(path.join(dir, 'profile', 'config.json'))).desktopUpdates;
+		assert.deepEqual(savedPreferences(), { automatic: true, prereleases: true });
+		await quit();
+		assert.deepEqual(savedPreferences(), { automatic: true, prereleases: true });
+		assert(!fs.existsSync(marker(preview)));
+		console.log('Corrupt download, channel change during download and deferral passed.');
+
+		offline = true;
+		await launch(['--qa-pinned-updates']);
+		await phase('error');
+		assert.deepEqual(savedPreferences(), { automatic: true, prereleases: true });
+		assert(await menu('Automatically'));
+		assert(await menu('Include'));
+		offline = false;
+		await menu('Include', false);
+		await phase('ready');
+		assert.equal((await state()).version, stable);
+		await page.evaluate(() => localStorage.setItem('update-test', 'retained'));
+		await quit();
+		await until(() => fs.existsSync(marker(stable)));
+		assert.match(fs.readFileSync(marker(stable), 'utf8'), /--updated \/S/);
+		console.log('Offline startup and automatic installation on quit passed.');
+
+		// Simulate the previous installer retained by a differential NSIS build.
+		fs.copyFileSync(path.join(dir, 'v' + stable, setup(stable)),
+			path.join(dir, 'cache', 'ssapp-updater-qa-updater', 'installer.exe'));
+		await launch(['--qa-pinned-updates', '--closetotray']);
+		await phase('current');
+		assert.equal(await app.evaluate(({ app }) => app.getVersion()), stable);
+		assert.equal(await page.evaluate(() => localStorage.getItem('update-test')), 'retained');
+		const before = requests.length;
+		await menu('Include', true);
+		await phase('ready');
+		const ranges = requests.slice(before).filter(r => r.url.endsWith(setup(preview)));
+		const transferred = ranges.reduce((n, r) => n + r.bytes, 0);
+		assert(ranges.length && ranges.every(r => r.range), 'Expected differential download without full fallback');
+		assert(transferred > 0 && transferred < releases[1].assets[1].size);
+		console.log('Differential installer bytes', transferred, 'of', releases[1].assets[1].size);
+		const win = await app.browserWindow(page);
+		await win.evaluate(w => w.close());
+		await delay(500);
+		assert(!await win.evaluate(w => w.isVisible()));
+		assert(!fs.existsSync(marker(preview)));
+		await win.evaluate(w => w.show());
+		await click('Remind me later');
+		// Closing to tray was exercised above. Explicit Quit still saves settings.
+		await app.evaluate(({ Menu }) => {
+			const item = Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || [])
+				.find(i => i.label?.startsWith('Close to'));
+			if (item?.checked) item.click(item);
+		});
+		await quit();
+		assert(!fs.existsSync(marker(preview)));
+		console.log('Relaunch, retained settings, differential download and tray behavior passed.');
+
+		if (process.env.SSAPP_TEST_UPDATE_FFMPEG === '1') {
+			await launch(['--qa-pinned-updates']);
+			await phase('ready');
+			const socket = dgram.createSocket('udp4');
+			await new Promise(resolve => socket.bind(0, '127.0.0.1', resolve));
+			const port = socket.address().port;
+			await new Promise(resolve => socket.close(resolve));
+			const status = () => page.evaluate(() => ipcRenderer.invoke('video-feed:restream', 'status', 'encoder-input'));
+			await page.locator('a[data-page="multistream"]').click();
+			assert((await status()).hasFFmpeg);
+			await page.locator('[data-protocol]').selectOption('srt');
+			await page.locator('[data-port]').fill(String(port));
+			await page.locator('[data-toggle-encoder]').click();
+			await until(async () => (await status()).encoder?.enabled);
+			const sender = spawn('ffmpeg', [
+				'-v', 'error', '-nostdin', '-re', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
+				'-f', 'lavfi', '-i', 'sine=frequency=800:sample_rate=48000', '-t', '45', '-c:v', 'libx264',
+				'-preset', 'ultrafast', '-g', '30', '-c:a', 'aac', '-f', 'mpegts',
+				'srt://127.0.0.1:' + port + '?mode=caller&pkt_size=1316',
+			], { windowsHide: true, stdio: 'ignore', timeout: 50000 });
+			try {
+				await until(async () => (await status()).encoder?.message === 'Receiving');
+				await page.locator('#main-navigation a').first().click();
+				await click('Install when I quit');
+				const buttons = await app.evaluate(() => global.updateFixture.dialogs.at(-1).buttons);
+				assert(!buttons.includes('Restart and update'));
+				await delay(2000);
+				assert.equal((await status()).encoder.message, 'Receiving');
+				assert.equal(sender.exitCode, null);
+				await quit();
+				await delay(1200);
+				assert(!fs.existsSync(marker(preview)));
+				console.log('Active SRT input blocked restart and installation on quit.');
+			} finally {
+				sender.kill();
+			}
+		}
+
+		await launch(['--qa-pinned-updates']);
+		await phase('ready');
+		const file = path.join(dir, 'cache', 'ssapp-updater-qa-updater', 'pending', setup(preview));
+		fs.appendFileSync(file, 'modified');
+		await quit();
+		await delay(800);
+		assert(!fs.existsSync(marker(preview)), 'Installer changed after verification must be rejected');
+
+		await launch(['--qa-pinned-updates']);
+		await phase('ready');
+		const closed = app.waitForEvent('close', { timeout: 15000 });
+		await app.evaluate(() => { global.updateFixture.choice = 'Restart and update'; });
+		await page.locator('#newver .desktop-update').click().catch(() => {});
+		await closed;
+		app = null;
+		await until(() => fs.existsSync(marker(preview)));
+		assert.match(fs.readFileSync(marker(preview), 'utf8'), /--updated \/S --force-run/);
+		await launch();
+		await phase('current');
+		assert.equal(await app.evaluate(({ app }) => app.getVersion()), preview);
+		await menu('Include', false);
+		await phase('current');
+		await quit();
+		console.log('Tampered cache rejected, restart requested, prerelease installed and downgrade skipped.');
+	} finally {
+		if (app && app.process().exitCode === null) {
+			const closed = app.waitForEvent('close', { timeout: 5000 }).catch(() => {});
+			await app.evaluate(({ app }) => app.exit(1)).catch(() => {});
+			await closed;
+		}
+		server.closeAllConnections();
+		server.close();
+	}
+}
+
+async function run() {
+	assert.equal(process.platform, 'win32', 'Run the Windows installer test on Windows');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-updater-e2e-'));
+	try {
+		await exercise(dir);
+	} finally {
+		await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+			.catch(error => console.warn('Could not remove test directory', dir, error.code));
+	}
+}
+
+run().catch(error => {
+	console.error(error);
+	process.exitCode = 1;
+});

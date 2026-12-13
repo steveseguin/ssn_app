@@ -138,6 +138,9 @@ jobs:
             artifact_path: |
               dist/*.exe
               dist/*.zip
+              dist/latest.yml
+              dist/*.exe.blockmap
+              dist/*.exe.sig
           - id: linux
             os: ubuntu-latest
             build_command: npm run build:linux -- --publish never
@@ -217,6 +220,12 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: |
+          $setup = 'dist/socialstreamninja-setup-${{ needs.prepare.outputs.version }}.exe'
+          $assets = @($setup, 'dist/latest.yml', "$setup.blockmap")
+          if ($env:WIN_CSC_PFX_BASE64) { $assets += "$setup.sig" }
+          foreach ($asset in $assets) {
+            if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing Windows update asset $asset" }
+          }
           $env:SSAPP_TEST_APP = (Resolve-Path 'dist/win-unpacked/socialstream.exe').Path
           $env:SSAPP_TEST_EXECUTABLE = $env:SSAPP_TEST_APP
           $env:SSAPP_TEST_BUNDLED = '1'

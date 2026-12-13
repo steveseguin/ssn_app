@@ -93,6 +93,9 @@ Expected files:
 
 ```txt
 dist/socialstreamninja-setup-0.4.12.exe
+dist/socialstreamninja-setup-0.4.12.exe.blockmap
+dist/socialstreamninja-setup-0.4.12.exe.sig
+dist/latest.yml
 dist/socialstreamninja-portable.exe
 dist/socialstreamninja_win_v0.4.12_installer.zip
 dist/socialstreamninja_win_v0.4.12_portable.zip
@@ -104,10 +107,13 @@ Submit the two executables to VirusTotal:
 npm run submit:virustotal
 ```
 
-Copy all four Windows files before Linux cleans `dist/`:
+Copy all seven Windows files before Linux cleans `dist/`:
 
 ```powershell
 Copy-Item -LiteralPath "dist/socialstreamninja-setup-$version.exe" -Destination $windowsArtifacts
+Copy-Item -LiteralPath "dist/socialstreamninja-setup-$version.exe.blockmap" -Destination $windowsArtifacts
+Copy-Item -LiteralPath "dist/socialstreamninja-setup-$version.exe.sig" -Destination $windowsArtifacts
+Copy-Item -LiteralPath "dist/latest.yml" -Destination $windowsArtifacts
 Copy-Item -LiteralPath "dist/socialstreamninja-portable.exe" -Destination $windowsArtifacts
 Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_installer.zip" -Destination $windowsArtifacts
 Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_portable.zip" -Destination $windowsArtifacts
@@ -131,7 +137,8 @@ Copy-Item -LiteralPath "dist/socialstreamninja_linux_v${version}_x86_64.AppImage
 
 ### 7. Validate the packages
 
-- Confirm there are exactly four Windows files and one Linux file.
+- Confirm there are seven Windows files and one Linux file.
+- Keep the signed installer, its `.sig`, its `.blockmap` and `latest.yml` from the same build. Rebuilding or re-signing the installer changes its digest. The block map enables differential downloads. Leave all three update files out of the user-facing downloads table.
 - Confirm the Windows executables report the requested version and contain the expected signer.
 - A local self-signed certificate may report an untrusted or unknown trust status; the presence and identity of the signature are the important local checks.
 - Test both ZIP indexes and record SHA-256 hashes:
@@ -169,6 +176,9 @@ Create the tag and pre-release in `steveseguin/social_stream`, targeting `beta`:
 ```powershell
 gh release create "v$version" `
     "$windowsArtifacts/socialstreamninja-setup-$version.exe" `
+    "$windowsArtifacts/socialstreamninja-setup-$version.exe.blockmap" `
+    "$windowsArtifacts/socialstreamninja-setup-$version.exe.sig" `
+    "$windowsArtifacts/latest.yml" `
     "$windowsArtifacts/socialstreamninja-portable.exe" `
     "$windowsArtifacts/socialstreamninja_win_v${version}_installer.zip" `
     "$windowsArtifacts/socialstreamninja_win_v${version}_portable.zip" `
@@ -194,6 +204,7 @@ Confirm all of the following:
 - `isPrerelease` is `true` and `isDraft` is `false`.
 - The target is `beta`.
 - Every expected file is in the `uploaded` state and its byte size matches the local file.
+- Verify GitHub's SHA-256 digest for the setup executable matches the local installer. Windows updates require a verified publisher signature. A release missing update metadata or the installer digest remains available for manual download.
 - The download links point to `steveseguin/social_stream/releases/download/...`.
 - Important source fixes exist at the release tag, not merely on a later branch commit.
 - Both local repositories are clean after the release.
@@ -232,10 +243,23 @@ Expected Windows artifacts are written under `dist/`, including:
 
 ```txt
 socialstreamninja-setup-<version>.exe
+socialstreamninja-setup-<version>.exe.blockmap
+socialstreamninja-setup-<version>.exe.sig
+latest.yml
 socialstreamninja-portable.exe
 socialstreamninja_win_v<version>_installer.zip
 socialstreamninja_win_v<version>_portable.zip
 ```
+
+## Checking Windows updates
+
+Run `npm run test:desktop-updates` on Windows with the Social Stream checkout alongside SSApp. This builds isolated NSIS fixtures and tests a local feed without changing the installed app. It checks rejection of an unknown publisher, then uses a temporary signing key in the test app. Verify the real signed installer separately before broad rollout.
+
+For the live encoder check, put FFmpeg with SRT and libx264 support on PATH and set `$env:SSAPP_TEST_UPDATE_FFMPEG = "1"` before running the test. The app should keep receiving the local stream, hide the restart option and skip installation if the user exits while streaming.
+
+The Windows signing hook uses the same PFX to sign the version and SHA-256 digest of the finished installer. The updater checks this signature against the public key in `resources/desktop-update-signature.js`. Before rotating keys, ship support for the new key in an update signed by the existing key. Users need to install a build with the updater once, then can enable automatic downloads under **Help → Desktop updates**.
+
+Use the same `latest.yml` filename for each numbered release. The app checks the GitHub prerelease flag, then requests metadata from the selected release tag. Promoting a release keeps its existing assets. The desktop prerelease preference is separate from the Beta toggle for web content.
 
 ## Adding macOS to an existing numbered pre-release
 

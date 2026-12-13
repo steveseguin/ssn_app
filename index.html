@@ -1559,6 +1559,7 @@
                 recordFallbackAsset(relativePath, fromBranch, toBranch);
             });
             ipcRenderer.on('restream:status', (_event, status) => updateVideoRestreamStatus(status));
+            ipcRenderer.on('desktop-updates:changed', (_event, state) => renderDesktopUpdate(state));
             ipcRenderer.on('open-multistream', () => {
                 const tab = document.querySelector('#main-navigation a[data-page="multistream"]');
                 if (!tab.classList.contains('active')) tab.click();
@@ -16332,7 +16333,39 @@
             }
         }
 
+        function renderDesktopUpdate({ version, phase, prerelease, percent, onQuit, deferred }) {
+            const banner = document.getElementById('newver');
+            if (!banner) return;
+            banner.classList.toggle('hidden', !version || deferred);
+            if (!version || deferred) return;
+            let button = banner.querySelector('.desktop-update');
+            if (!button) {
+                button = document.createElement('button');
+                button.className = 'desktop-update';
+                button.type = 'button';
+                button.addEventListener('click', () => ipcRenderer.invoke('desktop-updates:review'));
+                banner.replaceChildren(button);
+            }
+            const label = 'SSApp ' + version + (prerelease ? ' prerelease' : '');
+            const text = {
+                available: label + ' available · Review update',
+                manual: label + ' available · Download manually',
+                downloading: 'Downloading ' + label + (percent == null ? '…' : ' · ' + percent + '%'),
+                verifying: 'Verifying ' + label + '…',
+                ready: label + (onQuit ? ' will install on quit · Options' : ' ready · Install options'),
+                error: 'Could not update to ' + label + ' · Retry or download manually',
+            };
+            button.textContent = text[phase] || label;
+        }
+
         async function checkForUpdates() {
+            if (ipcRenderer) {
+                const state = await ipcRenderer.invoke('desktop-updates:status').catch(() => null);
+                if (state) {
+                    renderDesktopUpdate(state);
+                    return;
+                }
+            }
             try {
                 const data = await fetchJsonResource('https://api.github.com/repos/steveseguin/social_stream/releases', {
                     timeoutMs: 5000,
