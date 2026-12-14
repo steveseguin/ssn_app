@@ -19541,6 +19541,16 @@ function getTtsWorker() {
     return ttsWorker || createTtsWorker();
 }
 
+// Several docks can request the same line before any one of them has audio
+// to cache. Match the synthesis inputs used by tts-worker.js, including aliases.
+function sameKokoroLine(first, next) {
+    if (typeof first?.text !== 'string' || first.text !== next?.text) return false;
+    const a = first.settings || {};
+    const b = next.settings || {};
+    return (a.voice || a.voiceName || 'af_aoede') === (b.voice || b.voiceName || 'af_aoede') &&
+        (a.speed || a.rate || 1) === (b.speed || b.rate || 1);
+}
+
 function handleTtsWorkerMessage(worker, result) {
     if (ttsWorker !== worker) return;
 
@@ -19566,6 +19576,14 @@ function handleTtsWorkerMessage(worker, result) {
         request.reject(normalizeTtsError(result.error, 'TTS request failed'));
     } else {
         request.resolve(request.inference ? result.inference : result.wavBuffer);
+        // Only share a completed WAV with adjacent callers. Preserve queue
+        // order, separate IPC replies, and independent retries after errors.
+        if (!request.inference && result.wavBuffer?.byteLength > 44) {
+            while (ttsQueue.length && !ttsQueue[0].inference && sameKokoroLine(request.data, ttsQueue[0].data)) {
+                ttsCompletedRequestCount += 1;
+                ttsQueue.shift().resolve(result.wavBuffer);
+            }
+        }
     }
     scheduleNextTtsRequest();
 }
