@@ -846,7 +846,10 @@ class VideoRestream {
 	// publisher restarts, with fresh headers and the next live keyframe.
 	retryUpload(job, reason) {
 		if (job.chunkcast || job.ended || job.stopping || job.encoderDeadline || job.waitingToReconnect) return false;
-		const established = job.monitor && job.seconds > job.startSeconds;
+		// A very slow upload can fill the queue before a whole second of video
+		// gets through. Count actual frames on this attempt, never a header alone.
+		const established = job.monitor && (job.seconds > job.startSeconds ||
+			(job.youtubeUpload && job.frames > 0 && job.outputMs > 0));
 		const error = job.child.mediaError;
 		let delay = 0;
 		let action = '';
