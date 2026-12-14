@@ -124,6 +124,10 @@ const BASE_PATTERNS = [
     '/games/arcade.css',
     '/games/season.js',
     '/games/stream-packs.js',
+    // Backgrounds for the alert pack preview.
+    '/overlays/photos/thumbs/rainy-loft-office.webp',
+    '/overlays/photos/thumbs/heartland-sunset.webp',
+    '/overlays/photos/thumbs/basement-arcade.webp',
     '/themes/previews/chat/*.webp',
     '/themes/previews/reactions/*.webp',
     '/themes/reaction-styles.css',

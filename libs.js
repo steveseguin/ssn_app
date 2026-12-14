@@ -508,7 +508,7 @@ const tipsContent = {
 	  <ol>
 		<li>Open your Rumble stream in a browser</li>
 		<li>Copy the page URL from the address bar</li>
-		<li>Add a new source using <strong>Rumble Video</strong> or <strong>Other</strong> and paste that normal URL</li>
+		<li>Choose <strong>Rumble</strong>, then <strong>Use a stream link</strong> and paste the URL.</li>
 	  </ol>
 	</div>
 	<div class="tips-section">
@@ -1672,21 +1672,44 @@ function getSourceGuideContent(platform, lang) {
 }
 
 function showTips(ele) {
-	showTipsModal(ele.parentNode.dataset.target || ele.dataset.target || ele.parentNode.parentNode.dataset.target);
+	const row = ele.closest("[data-source-id]");
+	const source = row && stateManager.getSource(row.dataset.sourceId);
+	showTipsModal(source?.target || ele.closest("[data-target]")?.dataset.target, source);
 }
-function showTipsModal(platform) {
+function showTipsModal(platform, source) {
 	const modal = document.getElementById('tipsModal');
 	const modalTitle = document.getElementById('tipsModalTitle');
 	const modalContent = document.getElementById('tipsModalContent');
 	const lang = getSourceGuideLanguage();
-	const platformName = getSourceGuidePlatformLabel(platform, lang);
-	modalTitle.textContent = `${sourceGuideTitlePrefixes[lang] || sourceGuideTitlePrefixes.en} ${platformName}`;
-	modalContent.innerHTML = getSourceGuideContent(platform, lang);
+	const prefix = sourceGuideTitlePrefixes[lang] || sourceGuideTitlePrefixes.en;
+	const connection = isSourceConnectionPage(source);
+	const content = platform === "meshcast"
+		? '<p>Choose <strong>Open player</strong> to view the video. To use it in Multistream, enable <strong>Local video feed</strong> in the source settings.</p>'
+		: connection ? '<p></p>' : getSourceGuideContent(platform, lang);
+	modalContent.innerHTML = content;
+	const first = modalContent.firstElementChild;
+	function updateGuide() {
+		if (first !== modalContent.firstElementChild) return;
+		const entry = getSourceDirectoryEntry(platform);
+		const name = source?.siteName || entry?.name || getSourceGuidePlatformLabel(platform, lang);
+		modalTitle.textContent = `${prefix} ${name}`;
+		if (connection) {
+			first.textContent = entry?.hint || translate("btn.connectwebsocket");
+		} else if (content === genericTipsContent && entry?.hint && entry.kind !== "connection") {
+			const note = document.createElement("p");
+			note.textContent = entry.hint;
+			first.querySelector("h3").after(note);
+		}
+		modalContent.tabIndex = modalContent.scrollHeight > modalContent.clientHeight ? 0 : -1;
+	}
 	const closeButton = modal.querySelector('[onclick="closeTipsModal()"]');
 	if (closeButton) {
 		closeButton.textContent = sourceGuideCloseLabels[lang] || sourceGuideCloseLabels.en;
 	}
 	modal.classList.remove('hidden');
+	updateGuide();
+	modalContent.scrollTop = 0;
+	if (!getSourceDirectoryEntry(platform) && platform !== "meshcast") loadSourceDirectory().then(updateGuide);
 	activateModal(modal, closeTipsModal);
 	modalTitle.focus();
 }

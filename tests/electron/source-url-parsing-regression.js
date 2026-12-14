@@ -57,6 +57,7 @@ const context = {
 };
 vm.createContext(context);
 const youtubeParsingBlock = [
+	"isYouTubeChannelId",
 	"hasYoutubeShortsMarker",
 	"extractYoutubeVideoId",
 	"parseYoutubeUrl",

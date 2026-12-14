@@ -154,6 +154,9 @@
         <div id="streams-page">
             <div class="addnew">
                 <p data-i18n="source.add">Add a new source:</p>
+                <div class="browse-sites">
+                    <button type="button" disabled onclick="showSourcePicker()"><span aria-hidden="true"></span><span data-i18n="sites.browse">Browse sites</span></button>
+                </div>
                 <span><button onclick="showYouTubeAddSourcePrompt('youtube');" data-source-type="youtube"><img
                             src="https://cache.socialstream.ninja/sources/images/youtube.png" class="icon" />YouTube</button></span>
                 <span><button onclick="newSourcePrompt('twitch');" data-source-type="twitch"><img
@@ -169,17 +172,17 @@
                             src="https://cache.socialstream.ninja/sources/images/kick.png" class="icon" />Kick</button></span>
                 <span><button onclick="showDiscordAddSourcePrompt();" data-source-type="discord"><img
                             src="https://cache.socialstream.ninja/sources/images/discord.png" class="icon" />Discord</button></span>
-                <span><button onclick="newSourcePrompt('x');"><img src="https://cache.socialstream.ninja/sources/images/x.png"
+                <span><button onclick="newSourcePrompt('x');" data-source-type="x"><img src="https://cache.socialstream.ninja/sources/images/x.png"
                             class="icon" />X.com</button></span>
                 <span><button onclick="showRumbleAddSourcePrompt();" data-source-type="rumble"><img
                             src="https://cache.socialstream.ninja/sources/images/rumble.png" class="icon" />Rumble</button></span>
                 <span><button onclick="showBilibiliSourceSetup();" data-source-type="bilibili"><img
                             src="https://cache.socialstream.ninja/sources/images/bilibili.png" class="icon" />Bilibili</button></span>
-                <span><button onclick="newSourcePrompt('chzzk');"><img
+                <span><button onclick="newSourcePrompt('chzzk');" data-source-type="chzzk"><img
                             src="https://cache.socialstream.ninja/sources/images/chzzk.png" class="icon" />CHZZK</button></span>
-                <span><button onclick="newSourcePrompt('sooplive');"><img
+                <span><button onclick="newSourcePrompt('sooplive');" data-source-type="sooplive"><img
                             src="https://cache.socialstream.ninja/sources/images/sooplive.png" class="icon" />SOOP Live</button></span>
-                <span><button onclick="newSourcePrompt('nimo');"><img
+                <span><button onclick="newSourcePrompt('nimo');" data-source-type="nimo"><img
                             src="https://cache.socialstream.ninja/sources/images/nimo.png" class="icon" />Nimo</button></span>
                 <span><button onclick="showNamedSourceSetup('bigo');" data-source-type="bigo"><img
                             src="https://cache.socialstream.ninja/sources/images/bigo.png" class="icon" />BIGO Live</button></span>
@@ -187,30 +190,30 @@
                             src="https://cache.socialstream.ninja/sources/images/ebay.png" class="icon" />eBay Live</button></span>
                 <span><button onclick="showWhatnotSourceSetup();" data-source-type="whatnot"><img
                             src="https://cache.socialstream.ninja/sources/images/whatnot.png" class="icon" />Whatnot</button></span>
-                <span><button onclick="newSourcePrompt('twitcasting');"><img
+                <span><button onclick="newSourcePrompt('twitcasting');" data-source-type="twitcasting"><img
                             src="https://cache.socialstream.ninja/sources/images/twitcasting.png" class="icon" />TwitCasting</button></span>
-                <span><button onclick="newSourcePrompt('mixcloud');"><img
+                <span><button onclick="newSourcePrompt('mixcloud');" data-source-type="mixcloud"><img
                             src="https://cache.socialstream.ninja/sources/images/mixcloud.png" class="icon" />Mixcloud</button></span>
-                <span><button onclick="newSourcePrompt('younow');"><img
+                <span><button onclick="newSourcePrompt('younow');" data-source-type="younow"><img
                             src="https://cache.socialstream.ninja/sources/images/younow.png" class="icon" />YouNow</button></span>
                 <span><button onclick="showNamedSourceSetup('loco');" data-source-type="loco"><img
                             src="https://cache.socialstream.ninja/sources/images/loco.png" class="icon" />Loco</button></span>
-                <span><button onclick="newSourcePrompt('picarto');"><img
+                <span><button onclick="newSourcePrompt('picarto');" data-source-type="picarto"><img
                             src="https://cache.socialstream.ninja/sources/images/picarto.png" class="icon" />Picarto</button></span>
                 <span><button onclick="showSharePlaySetup();" data-source-type="shareplay"><img
                             src="https://cache.socialstream.ninja/sources/images/shareplay.png" class="icon" />SharePlay</button></span>
-                <span><button onclick="newSourcePrompt('parti');"><img
+                <span><button onclick="newSourcePrompt('parti');" data-source-type="parti"><img
                             src="https://cache.socialstream.ninja/sources/images/parti.png" class="icon" />Parti</button></span>
-                <span><button onclick="newSourcePrompt('beamstream');"><img
+                <span><button onclick="newSourcePrompt('beamstream');" data-source-type="beamstream"><img
                             src="https://cache.socialstream.ninja/sources/images/beamstream.png" class="icon" />Beamstream</button></span>
                 <span><button onclick="newSourcePrompt('l2games');" data-source-type="l2games"><img
                             src="https://cache.socialstream.ninja/sources/images/l2games.png" class="icon" />l2.games</button></span>
-                <span><button onclick="newSourcePrompt('arenasocial');"><img
+                <span><button onclick="newSourcePrompt('arenasocial');" data-source-type="arenasocial"><img
                             src="https://cache.socialstream.ninja/sources/images/arenasocial.png" class="icon" />Arena Social</button></span>
                 <span><button onclick="newSourcePrompt('vpzone');" data-source-type="vpzone"><img
                             src="https://cache.socialstream.ninja/sources/images/vpzone.png" class="icon" />VPZONE</button></span>
                 <span><button onclick="newSourcePrompt('velora');" data-source-type="velora"><img
-                            src="https://velora.tv/favicon.ico" class="icon" />Velora</button></span>
+                            src="https://cache.socialstream.ninja/sources/images/velora.png" class="icon" />Velora</button></span>
                 <span><button onclick="newOtherSourcePrompt('peertube');"><img
                             src="https://cache.socialstream.ninja/sources/images/peertube.png" class="icon" />Peertube</button></span>
                 <span><button onclick="showHoulaSourceSetup();" data-source-type="houla"><img
@@ -1011,6 +1014,7 @@
     <script type="text/javascript" src="seller-streams.js"></script>
     <script type="text/javascript" src="resources/meshcast-playback.js"></script>
     <script type="text/javascript" src="source-setup.js"></script>
+    <script type="text/javascript" src="resources/source-picker.js"></script>
     <script type="text/javascript" src="resources/video-restream-ui.js"></script>
     <script type="text/javascript" src="discord.js"></script>
     <script type="text/javascript" src="resources/shareplay-ui.js"></script>
@@ -2356,11 +2360,22 @@
             return labels[normalizeAccountRole(role)] || labels.normal;
         }
 
+        const sourceIconNames = {
+            bilibilicom: 'bilibili', bilibilitv: 'bilibili', meets: 'meet',
+            instafeed: 'generic', verticalpixelzone: 'generic', wix2: 'wix', 'x-studio': 'x', discordstreamkit: 'discord'
+        };
+
         function getSourceIconUrl(target) {
             if (target === 'meshcast') return 'https://app.meshcast.io/static/favicon.svg';
-            if (target === 'velora') return 'https://velora.tv/favicon.ico';
-            const iconTarget = (target === 'bilibilicom' || target === 'bilibilitv') ? 'bilibili' : (target || 'unknown');
+            const iconTarget = sourceIconNames[target] || target || 'unknown';
             return `${SSAPP_STATIC_ORIGIN}/sources/images/${iconTarget}.png`;
+        }
+
+        function sourceRowName(source) {
+            if (!source.siteName || source.username !== source.target) return source.username || '';
+            // Use the saved duplicate number for unnamed pages. Never put a private URL in the finder.
+            const duplicate = source.id?.match(/-dup-(\d+)$/);
+            return duplicate ? `${source.siteName} (${Number(duplicate[1]) + 1})` : source.siteName;
         }
 
         // --- Core UI Update Functions ---
@@ -2372,8 +2387,8 @@
             element.dataset.target = source.target;
 
             element.querySelector("[data-sourceicon]").src = getSourceIconUrl(source.target);
-            element.querySelector("[data-sourceicon]").title = source.target || "unknown";
-            element.querySelector("[data-channelname]").textContent = source.username || "";
+            element.querySelector("[data-sourceicon]").title = source.siteName || source.target || "unknown";
+            element.querySelector("[data-channelname]").textContent = sourceRowName(source);
             element.querySelector("[data-sourcename]").textContent = source.videoId || "";
             const sourceUrlInput = element.querySelector("[data-sourceurl]");
             if (sourceUrlInput) {
@@ -3020,26 +3035,26 @@
                 || 'https://cache.socialstream.ninja/sources/images/youtube.png';
         }
 
-        async function showYouTubeAddSourcePrompt(target = 'youtube') {
+        async function showYouTubeAddSourcePrompt(target = 'youtube', initialUrl = '') {
             const mode = await showYouTubeAddModeModal();
             if (mode === 'owner') {
                 return startYouTubeOwnerGroupFlow(target);
             }
             if (mode === 'public') {
-                return newSourcePrompt(target);
+                return newSourcePrompt(target, initialUrl);
             }
             if (mode === 'video') {
-                return newSourceVideoIDPrompt(target);
+                return newSourceVideoIDPrompt(target, initialUrl);
             }
         }
 
-        async function showRumbleAddSourcePrompt() {
+        async function showRumbleAddSourcePrompt(initialUrl = '') {
             const mode = await showRumbleAddModeModal();
             if (mode === 'channel') {
-                return newSourcePrompt('rumble');
+                return newSourcePrompt('rumble', initialUrl);
             }
             if (mode === 'video') {
-                return newSourceVideoIDPrompt('rumble');
+                return newSourceVideoIDPrompt('rumble', initialUrl);
             }
             if (mode === 'api') {
                 return newRumbleApiTrackerPrompt();
@@ -3881,8 +3896,8 @@
             return { value: trimmed, isChannelName: true };
         }
 
-        async function newSourcePrompt(target) {
-            let username = '';
+        async function newSourcePrompt(target, initialUrl = '', exampleUrl = '') {
+            let username = initialUrl;
             let isChannelName = false;
             let lastError = '';
             let lastInvalidToast = null;
@@ -3905,24 +3920,24 @@
                 facebook: "Facebook username or URL",
                 vpzone: "VPZONE username"
             };
-            const promptTargetLabel = promptTargetLabels[target] || `${getSourcePlatformLabel(target)} user name`;
+            let promptTargetLabel = promptTargetLabels[target] || `${getSourcePlatformLabel(target)} user name`;
+            if (exampleUrl && !promptTargetLabel.includes('URL')) promptTargetLabel += ' or URL';
 
             const spaceErrorMessage = translate('error.username.spaces');
             const emptyErrorMessage = translate('error.username.empty');
             const invalidTikTokErrorMessage = translate('error.tiktok.invalid');
             const invalidTwitchErrorMessage = 'Enter a Twitch username or Twitch channel/chat URL.';
+            const promptErrors = {
+                space: spaceErrorMessage,
+                empty: emptyErrorMessage,
+                'tiktok-invalid': invalidTikTokErrorMessage,
+                'twitch-invalid': invalidTwitchErrorMessage,
+                'kick-invalid': 'Open the Kick channel and copy its address, or enter the channel slug.'
+            };
 
             while (true) {
                 const errorType = lastError;
-                const errorMessage = errorType === 'space'
-                    ? spaceErrorMessage
-                    : errorType === 'empty'
-                        ? emptyErrorMessage
-                        : errorType === 'tiktok-invalid'
-                            ? invalidTikTokErrorMessage
-                            : errorType === 'twitch-invalid'
-                                ? invalidTwitchErrorMessage
-                            : '';
+                const errorMessage = promptErrors[errorType] || '';
                 lastError = '';
 
                 let response;
@@ -3996,7 +4011,7 @@
                     isChannelName = false;
                 } else {
                     const messageParts = [];
-                    if (errorMessage) messageParts.push(errorMessage);
+                    if (errorMessage && !exampleUrl && errorType !== 'kick-invalid') messageParts.push(errorMessage);
                     if (target === "kick") {
                         messageParts.push('Paste the Kick channel URL, like https://kick.com/koos-kaap, or enter only the URL slug, like koos-kaap.');
                         messageParts.push('Do not use the display name if it differs from the URL. Kick display names can use underscores while the URL slug uses hyphens.');
@@ -4008,6 +4023,8 @@
                         messageParts.push('Enter the Instagram username for the account that is live, or paste the live URL.');
                         messageParts.push('If you are the host, Instagram may hide chat on your own public live page. Use the producer page instead: the Instagram page you are publishing from, where the Comments tab is visible.');
                         messageParts.push('In the standalone app, that page must be open inside the SSN capture page. If you go live from a normal browser tab, use the Chrome extension instead, or sign in with a different Instagram account to watch the live.');
+                    } else if (exampleUrl) {
+                        messageParts.push('Example: ' + exampleUrl);
                     } else {
                         messageParts.push('Note: Usernames cannot contain spaces.');
                     }
@@ -4078,6 +4095,16 @@
                     continue;
                 }
 
+                if (exampleUrl) {
+                    try {
+                        normalizeSimpleSourceInput(target, trimmedInput);
+                    } catch (error) {
+                        promptErrors['channel-invalid'] = error.message;
+                        lastError = 'channel-invalid';
+                        username = inputValue;
+                        continue;
+                    }
+                }
                 if (target === 'twitch') {
                     const twitchUsername = normalizeTwitchUsernameInput(trimmedInput);
                     if (!twitchUsername) {
@@ -4095,6 +4122,10 @@
                     const kickSlug = extractKickSlugFromInput(trimmedInput);
                     if (kickSlug) {
                         normalizedInput = kickSlug;
+                    } else if (/^(?:https?:\/\/|(?:www\.)?kick\.com(?:\/|$))/i.test(trimmedInput)) {
+                        lastError = 'kick-invalid';
+                        username = inputValue;
+                        continue;
                     }
                 } else if (target === 'tiktok') {
                     const tiktokUsername = normalizeTikTokUsernameInput(trimmedInput);
@@ -4168,14 +4199,15 @@
                 username = username.replace(/^@+/, '').trim();
             }
 
-            await newSource(target, username, false, {}, isChannelName);
+            revealAddedSource(await newSource(target, username, false, {}, isChannelName));
         }
 
-        async function newSourceVideoIDPrompt(targetPlatform) {
+        async function newSourceVideoIDPrompt(targetPlatform, initialUrl = '') {
             let videoID, target = targetPlatform, isShorts = false;
             if (target === "youtube" || target === "youtubeshorts") {
                 const response = await ipcRenderer.sendSync('prompt', {
                     title: "Enter the YouTube video ID or URL",
+                    value: initialUrl,
                     message: "Example: dQw4w9WgXcQ or https://youtube.com/watch?v=dQw4w9WgXcQ\nThe video must be already LIVE, and set to public or unlisted.",
                     showShortsCheckbox: true
                 });
@@ -4193,7 +4225,11 @@
                     return;
                 }
             } else if (target === "rumble") {
-                const input = window.prompt("Enter the Rumble stream or video URL.\n\nExample: https://rumble.com/v60552h-newsmax2-live.html\nSSApp will try to detect the popup chat automatically.");
+                const input = window.prompt({
+                    title: "Enter the Rumble stream or video URL",
+                    message: "Example: https://rumble.com/v60552h-newsmax2-live.html\nSSApp will try to detect the popup chat automatically.",
+                    value: initialUrl
+                });
                 if (input) {
                     // Check if it's a full Rumble URL and extract the video ID or full path
                     const trimmedInput = input.trim();
@@ -4236,12 +4272,16 @@
             }
 
             if (videoID) {
-                await newSourceVideoID(target, videoID.trim(), false, { isAutoDiscovered: false });
+                revealAddedSource(await newSourceVideoID(target, videoID.trim(), false, { isAutoDiscovered: false }));
             }
         }
 
-        async function newRumbleApiTrackerPrompt() {
-            const input = window.prompt("Paste the Rumble Live Stream API URL.\n\nYou can get it from https://rumble.com/account/livestream-api\n\nThis URL includes a private key. Keep it private.");
+        async function newRumbleApiTrackerPrompt(initialUrl = '') {
+            const input = window.prompt({
+                title: "Paste the Rumble Live Stream API URL",
+                message: "You can get it from https://rumble.com/account/livestream-api\n\nThis URL includes a private key. Keep it private.",
+                value: initialUrl
+            });
             if (!input) return;
 
             const apiUrl = String(input || '').trim();
@@ -4273,6 +4313,7 @@
 
             const sourceElement = document.querySelector(`[data-source-id="${sourceId}"]`);
             Toast.info('Rumble API Tracker', 'Tracker added. Activate it to connect.');
+            revealAddedSource(sourceElement);
             return sourceElement;
         }
 
@@ -4301,7 +4342,12 @@
             return scripts[0].split(".js")[0].split("/").pop();
         }
 
-        async function addOtherSourceFromUrl(target, URL) {
+        function isTikTokLiveCenterPage(value) {
+            const url = parseSourcePageUrl(value);
+            return url?.hostname === 'livecenter.tiktok.com' && url.protocol === 'https:' && !normalizeTikTokUsernameInput(url.href);
+        }
+
+        async function addOtherSourceFromUrl(target, URL, siteName = '') {
             if (URL) {
                 URL = URL.trim();
                 // If no scheme provided, default to https://
@@ -4319,6 +4365,9 @@
                 }
                 let typeGuess = target;
                 const initialState = {};
+                if (siteName) initialState.siteName = siteName;
+                // A pasted Live Center page has no public handle for the TikTok connectors.
+                if (siteName && target === 'tiktok' && isTikTokLiveCenterPage(URL)) initialState.connectionMode = 'classic';
                 const normalizeSourceScriptPath = (value) => {
                     if (!value || typeof value !== "string") return "";
                     return value.trim().replace(/\\/g, "/").replace(/^\.?\//, "");
@@ -4360,7 +4409,7 @@
                 if (typeGuess === "youtube" && (URL.includes("&shorts") || URL.includes("?shorts"))) {
                     typeGuess = "youtubeshorts";
                 }
-                await newOtherSource(typeGuess, URL, false, initialState);
+                return newOtherSource(typeGuess, URL, false, initialState);
             }
         }
 
@@ -4780,7 +4829,7 @@
             document.getElementById('welcomeFrame')?.remove();
             if (!URL) return;
 
-            let displayName = initialState.username || '';
+            let displayName = initialState.username || (initialState.siteName ? target : '');
             let chatId = null;
             const supportsWSS = platformSupportsWebSocket(target);
             const vpzoneChannel = target === 'vpzone'
@@ -8211,6 +8260,14 @@
         }
 
 
+        // Only explicit add dialogs should move focus. Restores and background discovery stay put.
+        function revealAddedSource(row) {
+            if (!row) return;
+            const button = row.querySelector('[data-activatehtml], .group-actions .settings-btn');
+            button?.focus({ preventScroll: true });
+            row.scrollIntoView({ block: 'nearest' });
+        }
+
         function focusSourceRow(sourceId) {
             const row = entryForSourceId(sourceId);
             if (!row) return;
@@ -8241,28 +8298,35 @@
                 form.hidden = !available;
                 if (!available || !input.value.trim()) return clear();
 
-                const words = input.value.trim().toLowerCase().split(/\s+/);
+                const query = input.value.trim().toLowerCase();
+                const words = query.split(/\s+/);
                 const focusedId = document.activeElement.dataset.findId;
+                const exactMatches = document.createDocumentFragment();
                 const matches = document.createDocumentFragment();
                 let restoreFocus;
                 for (const row of document.querySelectorAll('#sources .entry[data-source-id]')) {
                     const source = stateManager.getSource(row.dataset.sourceId);
                     if (!source) continue;
                     const group = source.groupId && stateManager.getGroup(source.groupId);
-                    const name = [source.username, source.videoId].filter(Boolean).join(' ') || source.url;
-                    const label = [name, group?.channelTitle || group?.username, getSourcePlatformLabel(source.target)]
+                    const site = getSourceDirectoryEntry(source.target);
+                    const platform = getSourcePlatformLabel(source.target);
+                    const name = [sourceRowName(source), source.videoId].filter(Boolean).join(' ') || source.url;
+                    const siteLabel = source.siteName && source.username === source.target ? '' : source.siteName || site?.name || platform;
+                    const label = [...new Set([name, group?.channelTitle || group?.username, siteLabel])]
                         .filter(Boolean).join(' · ');
-                    const searchable = label.toLowerCase();
+                    const searchable = [label, source.username, platform, site?.name, site?.aliases].join(' ').toLowerCase();
                     if (!words.every(word => searchable.includes(word))) continue;
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.dataset.findId = source.id;
                     button.textContent = label;
-                    matches.appendChild(button);
+                    const exact = [name, source.siteName, site?.name, platform, source.target]
+                        .some(value => typeof value === 'string' && value.toLowerCase() === query);
+                    (exact ? exactMatches : matches).appendChild(button);
                     if (source.id === focusedId) restoreFocus = button;
                 }
                 if (focusedId) input.focus({ preventScroll: true });
-                results.replaceChildren(matches);
+                results.replaceChildren(exactMatches, matches);
                 empty.hidden = !!results.firstElementChild;
                 restoreFocus?.focus({ preventScroll: true });
             }
@@ -8271,6 +8335,11 @@
                 if (button) focusSourceRow(button.dataset.findId);
             }
 
+            input.addEventListener('focus', async event => {
+                if (form.contains(event.relatedTarget)) return;
+                await loadSourceDirectory();
+                if (input.value && document.activeElement === input) refresh();
+            });
             input.addEventListener('input', refresh);
             form.addEventListener('submit', event => {
                 event.preventDefault();
@@ -13993,9 +14062,13 @@
                     const connMode = source.connectionMode;
                     const allowTip = isManual && target !== 'meshcast' && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
                     if (allowTip) {
-                        updateConnectionStatus(element, 'info', target === 'tikfinity'
-                            ? 'Use the Activity Feed URL from TikFinity → Overlays → OBS Docks, then activate. Keep TikFinity open and connected to LIVE.'
-                            : translate('source.manualTip'));
+                        let tip = translate('source.manualTip');
+                        if (target === 'tikfinity') {
+                            tip = 'Use the Activity Feed URL from TikFinity → Overlays → OBS Docks, then activate. Keep TikFinity open and connected to LIVE.';
+                        } else if (isSourceConnectionPage(source)) {
+                            tip = getSourceDirectoryEntry(target)?.hint;
+                        }
+                        if (tip) updateConnectionStatus(element, 'info', tip);
                         element.dataset.tipShown = '1';
                     }
                 } catch (_) { }
@@ -14258,13 +14331,18 @@
             let channelLoad;
             function loadSelectedChannel() {
                 if (!channelLoad) {
+                    const browse = document.querySelector('.browse-sites button');
+                    browse.disabled = true;
                     channelLoad = (async () => {
                         while (true) {
                             const selected = isBetaMode;
                             const ready = await initializeApplication(() => selected === isBetaMode);
                             if (selected === isBetaMode) return ready;
                         }
-                    })().finally(() => { channelLoad = null; });
+                    })().finally(() => {
+                        channelLoad = null;
+                        browse.disabled = false;
+                    });
                 }
                 return channelLoad;
             }
@@ -14428,6 +14506,14 @@
                 if (typeof process !== 'undefined' && process.platform === 'linux') {
                     handle.classList.add('overlay-handle-static');
                 }
+
+                const navigation = document.getElementById('main-navigation');
+                const menuToggle = navigation.querySelector('.menu-toggle');
+                new ResizeObserver(() => {
+                    // Keep the power button below wrapped navigation. The open menu overlays the panel.
+                    if (menuToggle.offsetHeight && menuToggle.getAttribute('aria-expanded') === 'true') return;
+                    linkOverlay.style.top = navigation.getBoundingClientRect().bottom + 'px';
+                }).observe(navigation, { box: 'border-box' });
 
                 const compactLayout = window.matchMedia('(max-width: 900px)');
                 let compactExpanded = false;
@@ -17026,6 +17112,16 @@
                 "connection.failed": "Nie udało się połączyć",
                 "sources.added": "Dodane źródła",
                 "sources.find": "Znajdź źródło",
+                "sites.browse": "Przeglądaj strony",
+                "sites.search": "Szukaj stron lub wklej URL",
+                "sites.all": "Wszystkie",
+                "sites.live": "Na żywo",
+                "sites.messages": "Wiadomości",
+                "sites.meetings": "Spotkania",
+                "sites.alerts": "Alerty",
+                "sites.custom": "Własny URL",
+                "sites.count": "Wyniki ({count})",
+                "sites.noMatches": "Nie znaleziono stron",
                 "sources.noMatches": "Brak pasujących źródeł",
                 "beta.desktop": "Aplikacja desktopowa",
                 "beta.stable": "Rdzeń · Stabilny",
@@ -17290,6 +17386,16 @@
                 "connection.failed": "Gagal terhubung",
                 "sources.added": "Sumber yang ditambahkan",
                 "sources.find": "Cari sumber",
+                "sites.browse": "Jelajahi situs",
+                "sites.search": "Cari situs atau tempel URL",
+                "sites.all": "Semua situs",
+                "sites.live": "Siaran langsung",
+                "sites.messages": "Pesan",
+                "sites.meetings": "Rapat",
+                "sites.alerts": "Peringatan",
+                "sites.custom": "URL khusus",
+                "sites.count": "Hasil ({count})",
+                "sites.noMatches": "Tidak ada situs yang cocok",
                 "sources.noMatches": "Tidak ada sumber yang cocok",
                 "beta.desktop": "Aplikasi desktop",
                 "beta.stable": "Inti bawaan · Stabil",
@@ -17554,6 +17660,16 @@
                 "connection.failed": "Không kết nối được",
                 "sources.added": "Nguồn đã thêm",
                 "sources.find": "Tìm nguồn",
+                "sites.browse": "Duyệt trang web",
+                "sites.search": "Tìm trang web hoặc dán URL",
+                "sites.all": "Tất cả",
+                "sites.live": "Trực tiếp",
+                "sites.messages": "Tin nhắn",
+                "sites.meetings": "Cuộc họp",
+                "sites.alerts": "Cảnh báo",
+                "sites.custom": "URL tùy chỉnh",
+                "sites.count": "Kết quả ({count})",
+                "sites.noMatches": "Không tìm thấy trang web phù hợp",
                 "sources.noMatches": "Không có nguồn phù hợp",
                 "beta.desktop": "Ứng dụng máy tính",
                 "beta.stable": "Lõi tích hợp · Ổn định",
@@ -17818,6 +17934,16 @@
                 'connection.failed': 'Ühendamine ebaõnnestus',
                 'sources.added': 'Lisatud allikad',
                 'sources.find': 'Otsi allikat',
+                "sites.browse": "Sirvi saite",
+                "sites.search": "Otsi saite või kleebi URL",
+                "sites.all": "Kõik saidid",
+                "sites.live": "Otse",
+                "sites.messages": "Sõnumid",
+                "sites.meetings": "Koosolekud",
+                "sites.alerts": "Teavitused",
+                "sites.custom": "Kohandatud URL",
+                "sites.count": "Tulemused ({count})",
+                "sites.noMatches": "Sobivaid saite ei leitud",
                 'sources.noMatches': 'Sobivaid allikaid ei leitud',
                 'beta.desktop': 'Töölauarakenduse mootor',
                 'beta.stable': 'Sisseehitatud tuum · Stabiilne',
@@ -17957,6 +18083,16 @@
                 "signin.browserChromeHelp": "ميزة تجريبية. جرّب هذا الخيار إذا رفض الموقع تسجيل الدخول من نافذة SSApp.",
                 "tiktok.eulerReplyNotice": "لإرسال ردود Event Flow من حسابك على TikTok، احفظ مفتاح Euler الذي يتيح الوصول إلى الدردشة وسجّل الدخول. عند إرسال رد، تُرسل بيانات جلسة TikTok الخاصة بك إلى Euler.",
                 "sources.find": "البحث عن مصدر",
+                "sites.browse": "تصفح المواقع",
+                "sites.search": "ابحث عن موقع أو الصق رابطا",
+                "sites.all": "كل المواقع",
+                "sites.live": "بث مباشر",
+                "sites.messages": "رسائل",
+                "sites.meetings": "اجتماعات",
+                "sites.alerts": "تنبيهات",
+                "sites.custom": "رابط مخصص",
+                "sites.count": "النتائج ({count})",
+                "sites.noMatches": "لا توجد مواقع مطابقة",
                 "sources.noMatches": "لا توجد مصادر مطابقة",
                 "btn.disconnect": "⏹️ قطع الاتصال",
                 "tiktok.connect.auto": "اتصال TikTok تلقائي",
@@ -17994,6 +18130,16 @@
                 "signin.browserChromeHelp": "ฟีเจอร์ทดลอง ลองใช้ตัวเลือกนี้หากเว็บไซต์ไม่อนุญาตให้เข้าสู่ระบบผ่านหน้าต่าง SSApp",
                 "tiktok.eulerReplyNotice": "หากต้องการส่งคำตอบจาก Event Flow ในนามบัญชี TikTok ของคุณ ให้บันทึกคีย์ Euler ที่มีสิทธิ์เข้าถึงแชตแล้วเข้าสู่ระบบ เมื่อส่งคำตอบ ระบบจะส่งข้อมูลเซสชัน TikTok ของคุณไปยัง Euler",
                 "sources.find": "ค้นหาแหล่งที่มา",
+                "sites.browse": "ดูเว็บไซต์",
+                "sites.search": "ค้นหาเว็บไซต์หรือวาง URL",
+                "sites.all": "ทุกเว็บไซต์",
+                "sites.live": "ถ่ายทอดสด",
+                "sites.messages": "ข้อความ",
+                "sites.meetings": "การประชุม",
+                "sites.alerts": "การแจ้งเตือน",
+                "sites.custom": "URL ที่กำหนดเอง",
+                "sites.count": "ผลลัพธ์ ({count})",
+                "sites.noMatches": "ไม่พบเว็บไซต์ที่ตรงกัน",
                 "sources.noMatches": "ไม่พบแหล่งที่มาที่ตรงกัน",
                 "btn.disconnect": "⏹️ ตัดการเชื่อมต่อ",
                 "tiktok.connect.auto": "เชื่อมต่อ TikTok อัตโนมัติ",
@@ -18020,6 +18166,16 @@
             },
             'en': {
                 "sources.find": "Find a source",
+                "sites.browse": "Browse sites",
+                "sites.search": "Search sites or paste a URL",
+                "sites.all": "All sites",
+                "sites.live": "Live",
+                "sites.messages": "Messages",
+                "sites.meetings": "Meetings",
+                "sites.alerts": "Alerts",
+                "sites.custom": "Custom URL",
+                "sites.count": "Results ({count})",
+                "sites.noMatches": "No matching sites",
                 "sources.noMatches": "No matching sources",
                 "btn.disconnect": "⏹️ Disconnect",
                 "tiktok.connect.auto": "Connect TikTok Auto",
@@ -18161,6 +18317,16 @@
                 "signin.browserChromeHelp": "Experimental. Tente esta opção se o site recusar o login pela janela do SSApp.",
                 "tiktok.eulerReplyNotice": "Para enviar respostas do Event Flow pela sua conta do TikTok, salve uma chave Euler com acesso ao chat e faça login. Ao enviar uma resposta, os dados da sua sessão do TikTok são enviados ao Euler.",
                 "sources.find": "Localizar uma fonte",
+                "sites.browse": "Ver sites",
+                "sites.search": "Pesquise sites ou cole uma URL",
+                "sites.all": "Todos os sites",
+                "sites.live": "Ao vivo",
+                "sites.messages": "Mensagens",
+                "sites.meetings": "Reuniões",
+                "sites.alerts": "Alertas",
+                "sites.custom": "URL personalizada",
+                "sites.count": "Resultados ({count})",
+                "sites.noMatches": "Nenhum site encontrado",
                 "sources.noMatches": "Nenhuma fonte encontrada",
                 "btn.disconnect": "⏹️ Desconectar",
                 "tiktok.connect.auto": "Conectar TikTok Auto",
@@ -18281,6 +18447,16 @@
                 "signin.browserChromeHelp": "Experimental. Prueba esta opción si el sitio rechaza el inicio de sesión desde la ventana de SSApp.",
                 "tiktok.eulerReplyNotice": "Para publicar respuestas de Event Flow desde tu cuenta de TikTok, guarda una clave de Euler con acceso al chat e inicia sesión. Al enviar una respuesta, se envían los datos de tu sesión de TikTok a Euler.",
                 "sources.find": "Buscar una fuente",
+                "sites.browse": "Ver sitios",
+                "sites.search": "Busca sitios o pega una URL",
+                "sites.all": "Todos",
+                "sites.live": "En directo",
+                "sites.messages": "Mensajes",
+                "sites.meetings": "Reuniones",
+                "sites.alerts": "Alertas",
+                "sites.custom": "URL personalizada",
+                "sites.count": "Resultados ({count})",
+                "sites.noMatches": "No se encontraron sitios",
                 "sources.noMatches": "No se encontraron fuentes",
                 "btn.disconnect": "⏹️ Desconectar",
                 "tiktok.connect.auto": "Conectar TikTok Auto",
@@ -18401,6 +18577,16 @@
                 "signin.browserChromeHelp": "Experimentální možnost. Vyzkoušejte ji, pokud web odmítá přihlášení přes okno SSApp.",
                 "tiktok.eulerReplyNotice": "Chcete-li odesílat odpovědi z Event Flow ze svého účtu TikTok, uložte klíč Euler s přístupem k chatu a přihlaste se. Při odeslání odpovědi se údaje o vaší relaci TikTok předají službě Euler.",
                 "sources.find": "Najít zdroj",
+                "sites.browse": "Procházet weby",
+                "sites.search": "Hledat weby nebo vložit URL",
+                "sites.all": "Všechny weby",
+                "sites.live": "Živě",
+                "sites.messages": "Zprávy",
+                "sites.meetings": "Schůzky",
+                "sites.alerts": "Upozornění",
+                "sites.custom": "Vlastní URL",
+                "sites.count": "Výsledky ({count})",
+                "sites.noMatches": "Žádné odpovídající weby",
                 "sources.noMatches": "Žádné odpovídající zdroje",
                 "btn.disconnect": "⏹️ Odpojit",
                 "tiktok.connect.auto": "Připojit TikTok Auto",
@@ -18514,6 +18700,16 @@
                 "signin.browserChromeHelp": "Expérimental. Essayez cette option si le site refuse la connexion depuis la fenêtre de SSApp.",
                 "tiktok.eulerReplyNotice": "Pour publier des réponses Event Flow depuis votre compte TikTok, enregistrez une clé Euler avec accès au chat et connectez-vous. Lorsque vous envoyez une réponse, les données de votre session TikTok sont transmises à Euler.",
                 "sources.find": "Rechercher une source",
+                "sites.browse": "Voir les sites",
+                "sites.search": "Rechercher un site ou coller une URL",
+                "sites.all": "Tous les sites",
+                "sites.live": "En direct",
+                "sites.messages": "Messages",
+                "sites.meetings": "Réunions",
+                "sites.alerts": "Alertes",
+                "sites.custom": "URL personnalisée",
+                "sites.count": "Résultats ({count})",
+                "sites.noMatches": "Aucun site trouvé",
                 "sources.noMatches": "Aucune source correspondante",
                 "btn.disconnect": "⏹️ Déconnecter",
                 "tiktok.connect.auto": "Connecter TikTok Auto",
@@ -18628,6 +18824,16 @@
                 "signin.browserChromeHelp": "Experimentell. Probiere diese Option, wenn die Website die Anmeldung über das SSApp-Fenster ablehnt.",
                 "tiktok.eulerReplyNotice": "Um mit deinem TikTok-Konto aus Event Flow zu antworten, speichere einen Euler-Schlüssel mit Chat-Zugriff und melde dich an. Beim Senden einer Antwort werden deine TikTok-Sitzungsdaten an Euler übermittelt.",
                 "sources.find": "Quelle suchen",
+                "sites.browse": "Seiten suchen",
+                "sites.search": "Seiten suchen oder URL einfügen",
+                "sites.all": "Alle Seiten",
+                "sites.live": "Live",
+                "sites.messages": "Nachrichten",
+                "sites.meetings": "Besprechungen",
+                "sites.alerts": "Benachrichtigungen",
+                "sites.custom": "Eigene URL",
+                "sites.count": "Treffer ({count})",
+                "sites.noMatches": "Keine passenden Seiten",
                 "sources.noMatches": "Keine passenden Quellen",
                 "btn.disconnect": "⏹️ Trennen",
                 "tiktok.connect.auto": "TikTok Auto verbinden",
@@ -18772,6 +18978,16 @@
                 "nav.language": "Lingua",
                 "sources.added": "Sorgenti aggiunte",
                 "sources.find": "Trova una sorgente",
+                "sites.browse": "Sfoglia siti",
+                "sites.search": "Cerca siti o incolla un URL",
+                "sites.all": "Tutti i siti",
+                "sites.live": "In diretta",
+                "sites.messages": "Messaggi",
+                "sites.meetings": "Riunioni",
+                "sites.alerts": "Avvisi",
+                "sites.custom": "URL personalizzato",
+                "sites.count": "Risultati ({count})",
+                "sites.noMatches": "Nessun sito trovato",
                 "sources.noMatches": "Nessuna sorgente corrispondente",
                 "beta.desktop": "App desktop",
                 "beta.stable": "Core integrato · Stabile",
@@ -19018,6 +19234,16 @@
                 "nav.language": "言語",
                 "sources.added": "追加済みのソース",
                 "sources.find": "ソースを検索",
+                "sites.browse": "サイト一覧",
+                "sites.search": "サイトを検索するかURLを貼り付け",
+                "sites.all": "すべて",
+                "sites.live": "ライブ",
+                "sites.messages": "メッセージ",
+                "sites.meetings": "会議",
+                "sites.alerts": "アラート",
+                "sites.custom": "カスタムURL",
+                "sites.count": "検索結果 ({count})",
+                "sites.noMatches": "一致するサイトがありません",
                 "sources.noMatches": "一致するソースがありません",
                 "beta.desktop": "デスクトップアプリ",
                 "beta.stable": "内蔵コア · 安定版",
@@ -19233,6 +19459,16 @@
                 "signin.browserChromeHelp": "实验性功能。如果网站拒绝通过 SSApp 窗口登录，请尝试此选项。",
                 "tiktok.eulerReplyNotice": "要使用你的 TikTok 账号发送 Event Flow 回复，请保存具有聊天访问权限的 Euler 密钥并登录。发送回复时，你的 TikTok 会话信息会发送给 Euler。",
                 "sources.find": "查找来源",
+                "sites.browse": "浏览网站",
+                "sites.search": "搜索网站或粘贴网址",
+                "sites.all": "所有网站",
+                "sites.live": "直播",
+                "sites.messages": "消息",
+                "sites.meetings": "会议",
+                "sites.alerts": "提醒",
+                "sites.custom": "自定义网址",
+                "sites.count": "结果 ({count})",
+                "sites.noMatches": "未找到匹配的网站",
                 "sources.noMatches": "没有匹配的来源",
                 "btn.disconnect": "⏹️ 断开连接",
                 "tiktok.connect.auto": "连接 TikTok 自动模式",
@@ -19346,6 +19582,16 @@
                 "signin.browserChromeHelp": "實驗性功能。如果網站拒絕透過 SSApp 視窗登入，請試試這個選項。",
                 "tiktok.eulerReplyNotice": "若要使用你的 TikTok 帳號傳送 Event Flow 回覆，請儲存具有聊天室存取權限的 Euler 金鑰並登入。傳送回覆時，你的 TikTok 工作階段資訊會傳給 Euler。",
                 "sources.find": "尋找來源",
+                "sites.browse": "瀏覽網站",
+                "sites.search": "搜尋網站或貼上網址",
+                "sites.all": "所有網站",
+                "sites.live": "直播",
+                "sites.messages": "訊息",
+                "sites.meetings": "會議",
+                "sites.alerts": "提醒",
+                "sites.custom": "自訂網址",
+                "sites.count": "結果 ({count})",
+                "sites.noMatches": "找不到相符的網站",
                 "sources.noMatches": "沒有相符的來源",
                 "btn.disconnect": "⏹️ 中斷連線",
                 "tiktok.connect.auto": "連線 TikTok 自動模式",
@@ -19585,6 +19831,16 @@
                 "rumble.discovery.checkError": "Rumble 확인에 실패했습니다. 자동으로 다시 시도합니다.",
                 "sources.added": "추가된 소스",
                 "sources.find": "소스 찾기",
+                "sites.browse": "사이트 둘러보기",
+                "sites.search": "사이트 검색 또는 URL 붙여넣기",
+                "sites.all": "모든 사이트",
+                "sites.live": "라이브",
+                "sites.messages": "메시지",
+                "sites.meetings": "회의",
+                "sites.alerts": "알림",
+                "sites.custom": "사용자 지정 URL",
+                "sites.count": "결과 ({count})",
+                "sites.noMatches": "일치하는 사이트가 없습니다",
                 "sources.noMatches": "일치하는 소스가 없습니다",
                 "beta.desktop": "데스크톱 앱 엔진",
                 "beta.stable": "내장 코어 · 안정판",
@@ -19755,6 +20011,16 @@
                 'nav.language': 'Язык',
                 'sources.added': 'Добавленные источники',
                 'sources.find': 'Найти источник',
+                "sites.browse": "Список сайтов",
+                "sites.search": "Найдите сайт или вставьте URL",
+                "sites.all": "Все сайты",
+                "sites.live": "Эфиры",
+                "sites.messages": "Сообщения",
+                "sites.meetings": "Встречи",
+                "sites.alerts": "Оповещения",
+                "sites.custom": "Свой URL",
+                "sites.count": "Результаты ({count})",
+                "sites.noMatches": "Подходящих сайтов нет",
                 'sources.noMatches': 'Подходящих источников нет',
                 'beta.desktop': 'Ядро настольного приложения',
                 'beta.stable': 'Встроенное ядро · Стабильная версия',
@@ -19970,6 +20236,16 @@
                 "signin.browserChromeHelp": "Deneysel. Site SSApp penceresinden oturum açmayı reddederse bu seçeneği deneyin.",
                 "tiktok.eulerReplyNotice": "TikTok hesabınızdan Event Flow yanıtları göndermek için sohbete erişimi olan bir Euler anahtarı kaydedip oturum açın. Yanıt gönderdiğinizde TikTok oturum bilgileriniz Euler'e iletilir.",
                 "sources.find": "Kaynak ara",
+                "sites.browse": "Siteleri bul",
+                "sites.search": "Site ara veya URL yapıştır",
+                "sites.all": "Tüm siteler",
+                "sites.live": "Canlı",
+                "sites.messages": "Mesajlar",
+                "sites.meetings": "Toplantılar",
+                "sites.alerts": "Uyarılar",
+                "sites.custom": "Özel URL",
+                "sites.count": "Sonuçlar ({count})",
+                "sites.noMatches": "Eşleşen site yok",
                 "sources.noMatches": "Eşleşen kaynak yok",
                 "btn.disconnect": "⏹️ Bağlantıyı kes",
                 "tiktok.connect.auto": "TikTok Otomatik bağlan",
@@ -20083,6 +20359,16 @@
                 "signin.browserChromeHelp": "Експериментальна функція. Спробуйте її, якщо сайт відхиляє вхід через вікно SSApp.",
                 "tiktok.eulerReplyNotice": "Щоб надсилати відповіді з Event Flow зі свого облікового запису TikTok, збережіть ключ Euler із доступом до чату й увійдіть у свій обліковий запис. Коли ви надсилаєте відповідь, дані вашого сеансу TikTok передаються до Euler.",
                 "sources.find": "Знайти джерело",
+                "sites.browse": "Список сайтів",
+                "sites.search": "Знайдіть сайт або вставте URL",
+                "sites.all": "Усі сайти",
+                "sites.live": "Ефіри",
+                "sites.messages": "Повідомлення",
+                "sites.meetings": "Зустрічі",
+                "sites.alerts": "Сповіщення",
+                "sites.custom": "Власна URL-адреса",
+                "sites.count": "Результати ({count})",
+                "sites.noMatches": "Збігів не знайдено",
                 "sources.noMatches": "Відповідних джерел немає",
                 "btn.disconnect": "⏹️ Від’єднати",
                 "tiktok.connect.auto": "Підключити TikTok Авто",
@@ -22841,7 +23127,8 @@
             });
 
             document.querySelectorAll('[data-showtips]').forEach(btn => {
-                const source = window.stateManager?.getSource(btn.closest('.entry')?.dataset.sourceId);
+                const sourceId = btn.closest('.entry')?.dataset.sourceId;
+                const source = sourceId && window.stateManager?.getSource(sourceId);
                 if (source?.discordNative || source?.shareplayNative) return;
                 btn.textContent = translate('btn.help');
             });

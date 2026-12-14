@@ -39,6 +39,10 @@ In desktop text-entry prompts, press Enter in the text field to submit or Escape
 
 ## Sources and connection modes
 
+Choose **Browse sites** in **Sources and Settings**. Search for a site or paste the address of the page showing your chat. Follow the setup prompt, then choose **Activate source** or **Connect WebSocket** on the new row. Open **Help** on that row for sign-in or chat instructions.
+
+For a self-hosted service, paste the chat link and choose the software running on that domain, such as Owncast. If you already know the source script you need, **Add other source** is still available.
+
 Each added source is a saved definition. Activating it creates either a real Electron source window or a direct connector, depending on the selected mode and platform.
 
 ### Standard mode

@@ -96,7 +96,8 @@ function showNamedSourceSetup(target) {
         async modal => {
             const parsed = parseNamedSourceInput(target, modal.querySelector('input').value);
             closeModal(); // Restore the source template before creating a row.
-            await newOtherSource(target, parsed.url, false, { username: parsed.username, sourceFile: 'sources/' + target + '.js' });
+            const row = await newOtherSource(target, parsed.url, false, { username: parsed.username, sourceFile: 'sources/' + target + '.js' });
+            revealAddedSource(row);
         });
 }
 
@@ -124,7 +125,7 @@ function showBilibiliSourceSetup() {
                 id = match[1];
             }
             closeModal();
-            await newSource(target, id);
+            revealAddedSource(await newSource(target, id));
         });
 }
 
@@ -183,7 +184,7 @@ function showTikfinityDockSetup(sourceId = null) {
                 Toast.info('OBS Dock URL saved', 'Activate this source and keep TikFinity open and connected to your LIVE.');
             } else {
                 closeModal();
-                await addOtherSourceFromUrl('tikfinity', url);
+                revealAddedSource(await addOtherSourceFromUrl('tikfinity', url, 'TikFinity Activity Feed'));
             }
         });
     if (source) {
@@ -219,13 +220,14 @@ function showHoulaSourceSetup() {
                 url = parsed.href;
             }
             closeModal();
-            await newOtherSource('houla', url, false, {
+            const row = await newOtherSource('houla', url, false, {
                 username: mode === 'websocket' ? 'Hou.la' : '',
                 connectionMode: mode,
                 sourceFile: 'sources/houla.js',
                 isVisible: true,
                 autoActivate: false
             });
+            revealAddedSource(row);
         });
     modal.querySelector('#houla-mode').onchange = event => {
         const standard = event.target.value === 'classic';
@@ -237,8 +239,17 @@ function showHoulaSourceSetup() {
     };
 }
 
-function newOtherSourcePrompt(target = '') {
-    createSourceSetup('Add other source',
+function parseSourcePageUrl(value) {
+    let url;
+    try { url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value); } catch (_) { }
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || !(url.hostname.includes('.') || url.hostname === 'localhost' || url.hostname.startsWith('['))) {
+        return null;
+    }
+    return url;
+}
+
+function newOtherSourcePrompt(target = '', initialUrl = '') {
+    const dialog = createSourceSetup('Add other source',
         '<p>Paste the URL of the page showing your chat.</p>',
         `<label for="source-setup-input">Chat page URL</label>
         <input id="source-setup-input" type="text" required aria-label="Chat page URL" autocomplete="off" spellcheck="false" placeholder="https://...">
@@ -251,17 +262,22 @@ function newOtherSourcePrompt(target = '') {
         </details>`,
         async modal => {
             const value = modal.querySelector('input').value.trim();
-            let url;
-            try { url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value); } catch (_) { }
-            if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || !(url.hostname.includes('.') || url.hostname === 'localhost' || url.hostname.startsWith('['))) {
-                throw new Error('Enter a full http:// or https:// page URL.');
-            }
+            const url = parseSourcePageUrl(value);
+            if (!url) throw new Error('Enter a full http:// or https:// page URL.');
             if (!target && url.hostname === 'app.meshcast.io' && !getMeshcastPlayback(url.href)) {
                 throw new Error('Paste a public Meshcast viewer, embed, HLS, or WHEP link.');
             }
             closeModal();
-            await addOtherSourceFromUrl(target, url.href);
+            revealAddedSource(await addOtherSourceFromUrl(target, url.href));
         });
+    if (initialUrl) dialog.querySelector('input').value = initialUrl;
+    if (!target) {
+        const browse = document.createElement('button');
+        browse.type = 'button';
+        browse.textContent = translate('sites.browse');
+        browse.onclick = () => showSourcePicker(dialog.querySelector('input').value.trim());
+        dialog.querySelector('.source-setup-help').append(browse);
+    }
 }
 
 function toggleLocalVideoFeed(input) {

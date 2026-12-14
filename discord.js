@@ -345,6 +345,7 @@
 	}
 
 	function closeModal() {
+		modalState.initialUrl = '';
 		const modal = element('discordAddSourceModal');
 		if (modal) {
 			modal.classList.add('hidden');
@@ -355,9 +356,11 @@
 	}
 
 	async function addStreamKitSourcePrompt() {
-		const value = window.prompt(
-			'Paste the Discord StreamKit Chat Widget URL from https://streamkit.discord.com/overlay:'
-		);
+		const value = window.prompt({
+			title: 'Paste the Discord StreamKit Chat Widget URL',
+			message: 'Copy the chat widget link from https://streamkit.discord.com/overlay',
+			value: modalState.initialUrl || ''
+		});
 		if (!value) return;
 
 		let url;
@@ -381,16 +384,17 @@
 		}
 
 		closeModal();
-		await newOtherSource('discord', url.toString(), false, {
+		const row = await newOtherSource('discord', url.toString(), false, {
 			username: 'Discord StreamKit',
 			sourceFile: 'sources/discordstreamkit.js',
 			sourceFiles: ['sources/discordstreamkit.js'],
 			discordStreamKit: true,
 		});
+		revealAddedSource(row);
 		Toast.info('Discord StreamKit', 'Source added. Keep Discord Desktop running, then activate the source.');
 	}
 
-	async function showDiscordAddSourcePrompt(sourceId = null) {
+	async function showDiscordAddSourcePrompt(sourceId = null, initialUrl = '') {
 		const modal = element('discordAddSourceModal');
 		if (!modal) return;
 		if (!bridge()) {
@@ -398,6 +402,7 @@
 			return;
 		}
 		modalState.editingSourceId = sourceId || null;
+		modalState.initialUrl = initialUrl;
 		element('discordBotTokenInput').value = '';
 		element('discordIncludeWebhooksInput').checked = !!editingSource()?.includeWebhookMessages;
 		element('discordAddSourceButton').textContent = sourceId ? 'Save changes' : 'Add source';
@@ -561,8 +566,9 @@
 		modal.dataset.initialized = 'true';
 		element('discordNativeModeButton')?.addEventListener('click', showNativeSetup);
 		element('discordWebModeButton')?.addEventListener('click', () => {
+			const url = modalState.initialUrl;
 			closeModal();
-			if (typeof newOtherSourcePrompt === 'function') newOtherSourcePrompt('discord');
+			if (typeof newOtherSourcePrompt === 'function') newOtherSourcePrompt('discord', url);
 		});
 		element('discordStreamKitModeButton')?.addEventListener('click', addStreamKitSourcePrompt);
 		element('discordBackButton')?.addEventListener('click', showModeChoice);
