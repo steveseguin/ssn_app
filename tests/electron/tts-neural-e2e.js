@@ -116,7 +116,7 @@ async function exercise({ base, vendor, testShared }) {
 				return { samples, db: 10 * Math.log10(energy / samples) };
 			}
 			const native = await measure(false);
-			if (['kaletiny', 'nanoedge', 'kittenmini'].includes(engine)) {
+			if (['kaletiny', 'nanoedge', 'kittenmini', 'kittenpico'].includes(engine)) {
 				// Lose the desktop session after warmup. The worker must replay
 				// this request locally, with no missing or duplicated speech.
 				let declined = false;

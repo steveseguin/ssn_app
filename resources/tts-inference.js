@@ -15,15 +15,15 @@ const models = new Map([
 	['95481626fee1ba70ce683e69c534fc7cb38433c46ce42d3abbeafb4b9f1a4123', { size: 41384970, optimize: true }],
 	['0f5bbae4fc4800c98dbc544a87ecfa79510de2fb8222db30d12e5bfe9177df91', { size: 78268016, optimize: true }],
 	// Kitten TTS 2 Mini and Pico (one graph per language)
-	['96a06a7066bc7f2f7619decc3071287fd139ecf1959cb8fe0a0ae887979b2a36', { size: 82711386 }],
-	['e8f6aceb5e6d6a883a0622c1f664f04941b8c6faa1a87393632495353bd90213', { size: 7953526 }], // en
-	['a5fb3bdee18ca3a43edfe8d41d0fc4ff5f87e66b0be31569ea5250d046e9326e', { size: 7953526 }], // de
-	['743dbb9badf768789742718928caa359279525fd9fa78166b385e25a99f02fb8', { size: 7953526 }], // it
-	['9a13c8ff7e53825b56c3ad48c0f40f4586db0b4471852c664419aedc3c28c421', { size: 7953526 }], // es
-	['b3e87d97330cd5d6e785349dd2534c91a7b5317cd9e856e8572a334a422f5962', { size: 7953526 }], // pt
-	['9fd6e76de4423df29f6f6585f95ede212dc1b5a16b7a486072041bfb6c495fc3', { size: 7953526 }], // fr
-	['4780c2f50d3f58a316ab97538be9fe0a0aef71f3e5f7ac41daa009781a01a2b8', { size: 7953526 }], // ru
-	['939c7307bba4f1df5972697330ee9e4d48842fa1c1a4bbdc4e0bb3f41eb9dc89', { size: 7953526 }], // hi
+	['96a06a7066bc7f2f7619decc3071287fd139ecf1959cb8fe0a0ae887979b2a36', { size: 82711386, optimize: 'kitten2' }],
+	['e8f6aceb5e6d6a883a0622c1f664f04941b8c6faa1a87393632495353bd90213', { size: 7953526, optimize: 'kitten2' }], // en
+	['a5fb3bdee18ca3a43edfe8d41d0fc4ff5f87e66b0be31569ea5250d046e9326e', { size: 7953526, optimize: 'kitten2' }], // de
+	['743dbb9badf768789742718928caa359279525fd9fa78166b385e25a99f02fb8', { size: 7953526, optimize: 'kitten2' }], // it
+	['9a13c8ff7e53825b56c3ad48c0f40f4586db0b4471852c664419aedc3c28c421', { size: 7953526, optimize: 'kitten2' }], // es
+	['b3e87d97330cd5d6e785349dd2534c91a7b5317cd9e856e8572a334a422f5962', { size: 7953526, optimize: 'kitten2' }], // pt
+	['9fd6e76de4423df29f6f6585f95ede212dc1b5a16b7a486072041bfb6c495fc3', { size: 7953526, optimize: 'kitten2' }], // fr
+	['4780c2f50d3f58a316ab97538be9fe0a0aef71f3e5f7ac41daa009781a01a2b8', { size: 7953526, optimize: 'kitten2' }], // ru
+	['939c7307bba4f1df5972697330ee9e4d48842fa1c1a4bbdc4e0bb3f41eb9dc89', { size: 7953526, optimize: 'kitten2' }], // hi
 	// Paradee 8M b569f5e and Kale Nano 5421c97
 	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee', maxThreads: 4 }],
 	['4d5269974de4fba7a66f947608a9a5381b4e39c1a8a6073df6001ab7e7f76288', { size: 14767138, engine: 'kale', maxThreads: 4 }],
@@ -226,7 +226,6 @@ async function load(model, bytes) {
 	}
 	const kokoro = createRequire(require.resolve('kokoro-js'));
 	const ort = createRequire(kokoro.resolve('@huggingface/transformers'))('onnxruntime-node');
-	const graph = descriptor.optimize ? require('./tts-cpu-graph').optimizeSpeechGraph(bytes) : bytes;
 	const modelThreads = Math.min(threads, descriptor.maxThreads || threads);
 	const options = {
 		executionProviders: ['cpu'],
@@ -236,8 +235,21 @@ async function load(model, bytes) {
 		interOpNumThreads: 1,
 		extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
 	};
-	const session = descriptor.engine === 'nanoedge' ?
-		await loadNanoEdge(ort, graph, options) : await ort.InferenceSession.create(graph, options);
+	let session;
+	if (descriptor.engine === 'nanoedge') {
+		session = await loadNanoEdge(ort, bytes, options);
+	} else if (descriptor.optimize) {
+		try {
+			const graph = require('./tts-cpu-graph').optimizeSpeechGraph(bytes, descriptor.optimize);
+			session = await ort.InferenceSession.create(graph, options);
+		} catch (error) {
+			if (descriptor.optimize !== 'kitten2') throw error;
+			// Older runtimes can still run the original verified model.
+			session = await ort.InferenceSession.create(bytes, options);
+		}
+	} else {
+		session = await ort.InferenceSession.create(bytes, options);
+	}
 	return { session, ort, threads: modelThreads };
 }
 
