@@ -5,6 +5,7 @@ const { createHash, randomUUID } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { createInterface } = require('readline');
+const { Writable } = require('stream');
 const { dialog, safeStorage } = require('electron');
 const Store = require('electron-store');
 const { StreamContinuity } = require('./stream-continuity');
@@ -12,7 +13,10 @@ const { StreamContinuity } = require('./stream-continuity');
 const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
 const BASE_OUTPUT_QUEUE = 4 * 1024 * 1024;
 const MAX_OUTPUT_QUEUE = 12 * 1024 * 1024;
+const MAX_YOUTUBE_PASSTHROUGH_QUEUE = 128 * 1024 * 1024;
 const UPLOAD_TIMEOUT_SECONDS = 10;
+const UPLOAD_RETRY_SECONDS = [1, 1, 1, 2, 4, 8, 16, 30];
+const INGEST_KBPS = new Map([['Twitch', 6000], ['Kick', 8000]]);
 const MAX_LOG_ENTRIES = 100;
 const STALL_MS = 15000;
 const YOUTUBE_RECOVERY_MS = 5 * 60 * 1000;
@@ -74,6 +78,51 @@ function videoArgs(quality, youtube, encoder, fps) {
 
 function qualityLabel(output) {
 	return output.mode === 'transcode' ? 'Transcode up to ' + output.height + 'p / ' + output.kbps + ' kbps' : 'Passthrough';
+}
+
+function uploadLimit(job) {
+	return job.youtubeUpload && !job.auto && job.output.mode === 'passthrough' ? MAX_YOUTUBE_PASSTHROUGH_QUEUE : MAX_OUTPUT_QUEUE;
+}
+
+// Compare the video handed to this publisher with FFmpeg's latest progress.
+// Both clocks restart at the first keyframe. Neither includes player latency.
+function uploadLag(job) {
+	if (job.firstVideoMs == null || job.outputMs == null || job.waitingToReconnect) return null;
+	return Math.max(0, job.continuity.video - job.firstVideoMs - job.outputMs);
+}
+
+function uploadDetails(job, queue) {
+	const now = performance.now();
+	const bytes = queue ? queue.queuedBytes : job.pipe.writableLength;
+	const lag = bytes > 1024 * 1024 ? uploadLag(job) : null;
+	const age = queue ? queue.msSinceOutput : job.rate.last == null ? null : Math.round(now - job.rate.last);
+	const format = job.input.format;
+	return bytes + ' queued bytes' +
+		(lag == null ? '' : ', ~' + (lag / 1000).toFixed(1) + ' s behind') +
+		(age == null ? ', no output yet' : ', ' + age + ' ms since output') +
+		(format ? ' | ' + format.width + 'x' + format.height + (format.fps ? ' ' + format.fps + ' fps' : '') : '') +
+		' | ' + (job.input.rate.read(now).kbps ?? '?') + ' kbps in, ' + (job.rate.read(now).kbps ?? '?') + ' kbps out (recent)';
+}
+
+// A child pipe can combine all pending writes into one batch. Its writableLength
+// then counts even the part FFmpeg has already read until the entire batch drains.
+// Let the pipe batch small tags, but wait for each full batch to drain.
+function youtubeUploadPipe(stdin) {
+	return new Writable({
+		write(tag, encoding, done) {
+			if (stdin.writableLength + tag.length >= stdin.writableHighWaterMark) stdin.write(tag, done);
+			else {
+				stdin.write(tag);
+				done();
+			}
+		},
+		final(done) { stdin.end(done); },
+	});
+}
+
+function transientUploadError(reason) {
+	return ['Connection lost', 'Connection timed out', 'Connection refused', 'Could not resolve the server address'].includes(reason) ||
+		reason?.startsWith('TCP connection failed') || /^HTTP 5\d\d$/.test(reason);
 }
 
 // Count bytes at each media pipe over the last five complete seconds.
@@ -261,7 +310,9 @@ class VideoRestream {
 		for (const job of this.jobs.values()) {
 			if (job.key === key) outputs.push({ id: job.id, ...job.rate.read(now), seconds: job.seconds,
 				...(job.chunkcast && { chunkcast: job.chunkcast.stats }),
-				continuity: job.continuity?.stats(now), queuedBytes: job.child.stdin.writableLength });
+				...(job.youtubeUpload && { uploadLagMs: uploadLag(job), uploadLimit: uploadLimit(job), retryReason: job.retryReason,
+					retryIn: job.retryAt ? Math.max(0, Math.ceil((job.retryAt - now) / 1000)) : null }),
+				continuity: job.continuity?.stats(now), queuedBytes: job.pipe.writableLength });
 		}
 		return { input: input ? { ...input.rate.read(now), format: input.format, video: input.video, audio: input.audio, activeLinks: input.activeLinks?.(),
 			layers: input.available?.().map(layer => ({ ...layer.format, ...layer.rate.read(now) })) } : null, outputs };
@@ -314,13 +365,34 @@ class VideoRestream {
 		this.saved = next;
 	}
 
+	logLine(job, message) {
+		const service = job.ingestKbps && job.youtubeUpload ? job.service + ' ' : '';
+		return job.input.platform + ' -> ' + service + job.transport + ' ' + job.id.slice(0, 8) + ' | ' + message;
+	}
+
+	logSnapshot() {
+		const lines = [...this.logEntries];
+		for (const job of this.jobs.values()) {
+			if (!job.youtubeUpload) continue;
+			const status = job.retryAt ? job.retryReason + '. Retry #' + job.retryStep : this.results.get(job.id)?.message;
+			const detail = job.waitingToReconnect ? 'Waiting to reconnect' : uploadDetails(job);
+			lines.push(new Date().toISOString() + ' ' + this.logLine(job,
+				'Current: ' + status + ' | ' + (job.auto ? 'Auto / ' : '') + qualityLabel(job.output) + ' | ' + detail));
+		}
+		return lines;
+	}
+
 	record(job, message, failed = false) {
 		const queue = job.backlog;
 		if (queue && message.startsWith('Upload fell behind')) {
-			message += ' | ' + queue.queuedBytes + ' queued bytes, ' +
+			if (job.youtubeUpload) {
+				const cause = queue.limitBytes !== BASE_OUTPUT_QUEUE ? 'Queue full' :
+					queue.msSinceOutput == null ? 'No initial output' : 'No output for ' + UPLOAD_TIMEOUT_SECONDS + ' s';
+				message += ' | ' + cause + ' (' + queue.limitBytes / 1048576 + ' MiB limit) | ' + uploadDetails(job, queue);
+			} else message += ' | ' + queue.queuedBytes + ' queued bytes, ' +
 				(queue.msSinceOutput == null ? 'no output yet' : queue.msSinceOutput + ' ms since output');
 		}
-		this.writeLog(job.input.platform + ' -> ' + job.transport + ' ' + job.id.slice(0, 8) + ' | ' + message, failed);
+		this.writeLog(this.logLine(job, message), failed);
 	}
 
 	writeLog(message, failed) {
@@ -615,7 +687,7 @@ class VideoRestream {
 		if (standby) {
 			details = 'Repeating keyframe with muted audio | ' +
 				Math.round(performance.now() - job.continuity.lastVideo) + ' ms since video, ' +
-				job.child.stdin.writableLength + ' queued upload bytes';
+				job.pipe.writableLength + ' queued upload bytes';
 			if (input.platform === 'youtube' && !input.gapCheck) this.inspectYoutubeGap(input);
 		} else {
 			clearTimeout(job.encoderDeadline);
@@ -732,7 +804,7 @@ class VideoRestream {
 			job.ended = true;
 			job.sourceError = sourceError;
 			job.continuity?.close(true);
-			job.child.stdin.end();
+			job.pipe.end();
 		}
 		if (this.inputs.get(input.key) === input) this.releaseInput(input);
 	}
@@ -743,12 +815,7 @@ class VideoRestream {
 		catch (_) { this.finish(job, 'Could not reconnect this destination. Check its connection and start it again.', true); }
 	}
 
-	// Only retry established Auto uploads. Keep ownership of the destination
-	// until its old publisher closes, and leave the shared reader running.
-	retryUpload(job, reason) {
-		if (job.chunkcast || !job.auto || !job.monitor || job.seconds <= job.startSeconds || job.ended || job.stopping || job.encoderDeadline ||
-			job.waitingToReconnect || job.input.recoveryTimer ||
-			(job.child.mediaError && !['Connection timed out', 'Connection lost'].includes(job.child.mediaError))) return false;
+	adjustAutoUpload(job, reason) {
 		// Simulcast layers emitted together can cross the stale threshold a
 		// few milliseconds apart. Only switch to a demonstrably live layer.
 		const now = performance.now();
@@ -772,15 +839,68 @@ class VideoRestream {
 			job.output = { ...limit, kbps: cap };
 			job.step++;
 		}
-		job.waitingToReconnect = job.restarting = true;
+		return true;
+	}
+
+	// Keep the shared reader and the destination reservation. Only the failed
+	// publisher restarts, with fresh headers and the next live keyframe.
+	retryUpload(job, reason) {
+		if (job.chunkcast || job.ended || job.stopping || job.encoderDeadline || job.waitingToReconnect) return false;
+		const established = job.monitor && job.seconds > job.startSeconds;
+		const error = job.child.mediaError;
+		let delay = 0;
+		let action = '';
+		if (job.youtubeUpload) {
+			if (job.rejected || (error && !transientUploadError(error))) return false;
+			if (job.seconds - job.startSeconds >= 60) job.retryStep = 0;
+			// An ingest server may disconnect before our queue fills. Use the
+			// recent input rate only on repeated drops, never to interrupt a stream.
+			const overRate = job.auto && job.retryStep && job.ingestKbps && job.output.mode === 'passthrough' &&
+				reason === 'Connection lost' && job.input.rate.read(performance.now()).kbps > job.ingestKbps;
+			if (job.auto && established && (overRate || reason === 'Upload fell behind' || reason === 'Connection timed out')) {
+				if (overRate) action += 'Repeated disconnects above ' + job.ingestKbps + ' kbps | ';
+				if (this.adjustAutoUpload(job, 'Upload fell behind')) action += 'Auto lowered quality to ';
+			}
+			delay = UPLOAD_RETRY_SECONDS[Math.min(job.retryStep, UPLOAD_RETRY_SECONDS.length - 1)];
+			job.retryStep++;
+			job.retryReason = reason;
+			job.retrySince ??= performance.now();
+		} else if (!job.auto || !established || job.input.recoveryTimer ||
+			(error && !['Connection timed out', 'Connection lost'].includes(error)) || !this.adjustAutoUpload(job, reason)) {
+			return false;
+		}
 		clearTimeout(job.pipeDeadline);
 		clearInterval(job.monitor);
 		const layer = job.nextInput ? job.nextInput.format.height + 'p / ' : '';
-		this.record(job, reason + '. Auto retry: ' + layer + qualityLabel(job.output), true);
+		const retry = reason + '. Retrying in ' + delay + ' s';
+		const extra = job.youtubeUpload && reason !== 'Upload fell behind' ? ' | ' + uploadDetails(job) : '';
+		this.record(job, (delay ? retry + ' (#' + job.retryStep + ') | ' : reason + '. Auto retry: ') +
+			action + layer + qualityLabel(job.output) + extra, true);
+		job.waitingToReconnect = job.restarting = true;
+		if (job.youtubeUpload) {
+			job.continuity.close();
+			job.pipe.destroy();
+			this.results.set(job.id, { key: job.key, message: retry });
+			this.notify();
+		}
 		job.whip?.close();
-		if (job.child.exitCode !== null || job.child.signalCode) this.reconnectDestination(job);
+		const restart = () => {
+			if (this.jobs.get(job.id) !== job) return;
+			if (!delay) return this.reconnectDestination(job);
+			job.retryAt = performance.now() + delay * 1000;
+			job.deadline = setTimeout(() => {
+				// Reader recovery will reconnect on its first fresh keyframe.
+				job.restarting = false;
+				if (!job.input.recoveryTimer) return this.reconnectDestination(job);
+				job.retryAt = null;
+				this.record(job, 'Retry waiting for YouTube playback');
+				this.results.set(job.id, { key: job.key, message: 'Waiting for source' });
+				this.notify();
+			}, delay * 1000);
+		};
+		if (job.child.exitCode !== null || job.child.signalCode) restart();
 		else {
-			job.child.once('close', () => this.reconnectDestination(job));
+			job.child.once('close', restart);
 			job.child.kill('SIGKILL');
 		}
 		return true;
@@ -794,16 +914,20 @@ class VideoRestream {
 
 	writePublisher(job, chunk) {
 		if (job.waitingToReconnect || this.jobs.get(job.id) !== job) return;
-		const pipe = job.child.stdin;
+		const pipe = job.pipe;
+		if (job.youtubeUpload && job.firstVideoMs == null && chunk[0] === 9 && chunk[12] === 1) {
+			job.firstVideoMs = job.continuity.video;
+		}
 		const queued = pipe.writableLength + chunk.length;
 		if (queued > BASE_OUTPUT_QUEUE) {
-			// At 8 Mbps, 4 MiB fills in about four seconds. Allow an established
-			// upload time to drain the pipe, with a separate hard cap per destination.
+			// Give manual YouTube passthrough more room to drain while FFmpeg is
+			// making progress. Keep Auto's earlier bitrate reduction and the stall timeout.
+			const maxQueue = uploadLimit(job);
 			const last = job.chunkcast ? job.lastProgress : job.rate.last;
-			if (queued > MAX_OUTPUT_QUEUE || !last || performance.now() - last >= UPLOAD_TIMEOUT_SECONDS * 1000) {
+			if (queued > maxQueue || !last || performance.now() - last >= UPLOAD_TIMEOUT_SECONDS * 1000) {
 				job.backlog = {
 					queuedBytes: queued,
-					limitBytes: queued > MAX_OUTPUT_QUEUE ? MAX_OUTPUT_QUEUE : BASE_OUTPUT_QUEUE,
+					limitBytes: queued > maxQueue ? maxQueue : BASE_OUTPUT_QUEUE,
 					msSinceOutput: last == null ? null : Math.round(performance.now() - last),
 				};
 				if (job.whip && !job.whip.connected) return this.finish(job, 'WHIP did not connect before the upload buffer filled. Check the endpoint.', true);
@@ -870,6 +994,7 @@ class VideoRestream {
 			if (!layers.includes(input)) throw Error('Choose an available WHIP resolution or Auto source.');
 		}
 		const copyVideo = !input.video || input.video === 'h264';
+		const youtubeUpload = input.platform === 'youtube' && !whip && !chunkcast;
 		if (!copyVideo && quality.mode === 'passthrough') throw Error('This source needs H.264. Choose Auto or Transcode.');
 		const output = previousJob?.output || (auto ? copyVideo ? { mode: 'passthrough' } : AUTO_LIMITS[0] : quality);
 		const preset = output.mode === 'transcode' && !auto ? videoEncoder(entry.encoder) : 'cpu';
@@ -901,11 +1026,13 @@ class VideoRestream {
 				...(url.toLowerCase().startsWith('rtmps:') ? ['-tls_verify', '1'] : []), '-f', 'flv', whip ? 'pipe:1' : url,
 			]),
 		], 'pipe', reason => {
+			// A broken pipe during shutdown must not mask a credential, TLS or codec rejection.
+			if (youtubeUpload && !transientUploadError(reason)) job.rejected = true;
 			if (this.jobs.get(id) === job && !job.stopping) this.record(job, 'Destination: ' + reason, true);
 		}, line => {
-			// Windows FFmpeg may report only numeric socket errors. Keep the
-			// original retry limits and exclude failed initial connections.
-			if (process.platform === 'win32' && job.monitor && !child.mediaError) {
+			// Windows FFmpeg may report only numeric socket errors, including
+			// during a reconnect before the first progress report.
+			if (process.platform === 'win32' && (job.monitor || youtubeUpload) && !child.mediaError) {
 				if (/Error number -138 occurred/.test(line)) child.mediaError = 'Connection timed out';
 				else if (/Error number -1005[34] occurred/.test(line)) child.mediaError = 'Connection lost';
 				if (child.mediaError) child.mediaErrorTime = Date.now();
@@ -921,11 +1048,20 @@ class VideoRestream {
 		const previousSeconds = previousJob?.seconds || 0;
 		const job = {
 			id, key, urlId, input, child, audioMode, pinned: !!entry.sourceHeight, videoEncoder: selected,
+			youtubeUpload, pipe: youtubeUpload ? youtubeUploadPipe(child.stdin) : child.stdin,
+			retryStep: previousJob?.retryStep || 0, retrySince: previousJob?.retrySince, retryReason: previousJob?.retryReason,
+			service: entry.service, ingestKbps: INGEST_KBPS.get(entry.service),
 			transport: chunkcast ? 'Chunkcast' : whip ? 'WHIP' : new URL(url).protocol.slice(0, -1).toUpperCase(),
 			rate: previousJob?.rate || new MediaRate(), seconds: previousSeconds, startSeconds: previousSeconds,
 			auto, output, step: previousJob?.step ?? (copyVideo ? 0 : 1), retriedConnection: previousJob?.retriedConnection,
 			backlog: previousJob?.backlog,
 		};
+		// Keep lifetime totals but don't carry throughput or the last output time
+		// into a fresh FFmpeg process that hasn't sent anything yet.
+		if (youtubeUpload && previousJob) {
+			job.rate = new MediaRate();
+			job.rate.bytes = previousBytes;
+		}
 		if (feed.session) job.websiteInput = { watch: feed.watch, customSession: feed.customSession, youtubeHeight: feed.youtubeHeight };
 		if (previousJob) {
 			previousJob.input.jobs.delete(previousJob);
@@ -942,7 +1078,9 @@ class VideoRestream {
 		const layer = input.platform === 'whip' ? input.format.height + 'p / ' : '';
 		this.record(job, connecting + ' | ' + layer + (auto ? 'Auto / ' : '') + qualityLabel(output) +
 			(output.mode === 'transcode' ? ' / ' + job.videoEncoder.toUpperCase() + (share ? ' shared' : '') : '') +
-			(audioMode === 'copy' ? '' : ' / Audio to ' + audioMode.toUpperCase()));
+			(audioMode === 'copy' ? '' : ' / Audio to ' + audioMode.toUpperCase()) +
+			(youtubeUpload ? ' | ' + uploadLimit(job) / 1048576 + ' MiB queue' +
+				(job.retrySince != null ? ' | Skipping backlog, waiting for next keyframe' : '') : ''));
 		if (chunkcast) {
 			job.chunkcast = new ChunkcastOutput(child.stdout, stats => {
 				if (this.jobs.get(id) !== job || job.stopping) return;
@@ -967,8 +1105,7 @@ class VideoRestream {
 		const failed = code => {
 			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
 			if (job.stopping) return this.finish(job, 'Stopped');
-			// Retry only an encoder that failed before publishing its first
-			// frame. Never replay a failed upload or retry a rejected server.
+			// Switch encoders only before publishing the first frame.
 			// FFmpeg can report nonzero audio time with frame=0 and total_size=0.
 			if (child.encoderFailed && !job.chunkcast?.watchUrl && !job.ended && !job.frames && !job.rate.bytes && !child.mediaError) {
 				this.record(job, selected.toUpperCase() + ' unavailable. Retrying on CPU.', true);
@@ -983,7 +1120,11 @@ class VideoRestream {
 				}
 				return;
 			}
-			if (!chunkcast && !job.ended && job.reconnectUntil > performance.now() &&
+			// A server may drop an established publisher without a socket error.
+			// Don't treat an unrecognized initial failure as a lost connection.
+			if (youtubeUpload && child.pid && (child.mediaError || job.rate.bytes || job.retryStep) &&
+				this.retryUpload(job, child.mediaError || 'Connection lost')) return;
+			if (!youtubeUpload && !chunkcast && !job.ended && job.reconnectUntil > performance.now() &&
 				(!child.mediaError || ['Connection lost', 'Connection timed out'].includes(child.mediaError))) {
 				job.waitingToReconnect = true;
 				clearTimeout(job.pipeDeadline);
@@ -992,7 +1133,7 @@ class VideoRestream {
 				if (!input.recoveryTimer) this.reconnectDestination(job);
 				return;
 			}
-			if (['Connection lost', 'Connection timed out'].includes(child.mediaError) && this.retryUpload(job, child.mediaError)) return;
+			if (!youtubeUpload && ['Connection lost', 'Connection timed out'].includes(child.mediaError) && this.retryUpload(job, child.mediaError)) return;
 			let message = chunkcast ? 'Could not prepare video for Chunkcast. Try Transcode.' :
 				'Upload failed. Check the server and stream key, then start again.';
 			if (child.mediaError?.includes('libx264')) message = 'Choose another FFmpeg build or use Passthrough.';
@@ -1001,11 +1142,13 @@ class VideoRestream {
 			this.finish(job, message, true, child, code);
 		};
 		child.once('error', error => failed(error.code));
-		child.stdin.on('error', error => {
+		const pipeError = error => {
 			// A rejected upload can close stdin before its diagnostic and exit
 			// code arrive. Give the close event time to collect both.
 			if (this.jobs.get(id) === job && !job.waitingToReconnect && !job.pipeDeadline) job.pipeDeadline = setTimeout(() => failed(error.code), 1500);
-		});
+		};
+		child.stdin.on('error', pipeError);
+		if (youtubeUpload) job.pipe.on('error', pipeError);
 		child.once('close', (code, signal) => {
 			if (job.stopping) this.finish(job, 'Stopped');
 			else if (job.sourceError) this.finish(job, job.sourceError, true);
@@ -1024,6 +1167,7 @@ class VideoRestream {
 			}
 			const time = /^out_time_us=([1-9]\d*)$/.exec(line);
 			if (!time) return;
+			if (youtubeUpload) job.outputMs = Math.round(Number(time[1]) / 1000);
 			const seconds = previousSeconds + Math.floor(Number(time[1]) / 1e6);
 			if (!job.monitor || job.seconds !== seconds) job.lastProgress = performance.now();
 			job.seconds = seconds;
@@ -1050,9 +1194,24 @@ class VideoRestream {
 		else if (job.continuity?.gap) message = 'Standby: ' + job.continuity.gap.reason;
 		else if (job.input.recoveryTimer || now - job.input.rate.last >= STALL_MS) message = 'Waiting for source';
 		else if (job.frames === 0 || (job.lastVideo != null && now - job.lastVideo >= STALL_MS)) message = 'Waiting for video';
+		if (job.youtubeUpload) {
+			const queued = job.pipe.writableLength;
+			if (queued > BASE_OUTPUT_QUEUE && !job.uploadBehind) {
+				job.uploadBehind = true;
+				this.record(job, 'Upload queue growing | ' + uploadDetails(job));
+			} else if (job.uploadBehind && queued < 1024 * 1024) {
+				job.uploadBehind = false;
+				this.record(job, 'Upload queue drained | ' + uploadDetails(job));
+			}
+			if (message === 'Streaming' && job.retrySince != null && job.frames > 0) {
+				job.recovery = 'Reconnected after ' + ((now - job.retrySince) / 1000).toFixed(1) + ' s';
+				details = [job.recovery + ' on retry #' + job.retryStep, qualityLabel(job.output), details].filter(Boolean).join(' | ');
+				job.retrySince = null;
+			}
+		}
 		if (!details && this.results.get(job.id)?.message === message) return;
-		this.results.set(job.id, { key: job.key, message });
-		if (message === 'No upload progress') details ||= job.child.stdin.writableLength + ' queued bytes';
+		this.results.set(job.id, { key: job.key, message, recovery: job.recovery });
+		if (message === 'No upload progress') details ||= job.pipe.writableLength + ' queued bytes';
 		this.record(job, details ? message + ' | ' + details : message,
 			message === 'No upload progress' || (message !== 'Streaming' && !job.continuity?.gap));
 		this.notify();
@@ -1082,7 +1241,7 @@ class VideoRestream {
 		if (!job.input.jobs.size && this.inputs.get(key) === job.input) this.releaseInput(job.input);
 		this.results.set(id, { key, message: 'Stopping' });
 		job.deadline = setTimeout(() => this.finish(job, 'Stopped'), 5000);
-		job.child.stdin.end();
+		job.pipe.end();
 		this.notify();
 	}
 
@@ -1095,6 +1254,7 @@ class VideoRestream {
 		job.transcode?.remove(job);
 		clearTimeout(job.encoderDeadline);
 		job.continuity?.close();
+		if (job.youtubeUpload) job.pipe.destroy();
 		job.whip?.close();
 		job.chunkcast?.close();
 		job.input.jobs.delete(job);

@@ -539,6 +539,10 @@ function showVideoRestreamStats(panel, stats) {
         if (!output) continue;
         const progress = row.querySelector('[data-output-progress]');
         const text = [];
+        if (output.retryIn != null) {
+            const detail = row.querySelector('[role="status"]');
+            detail.textContent = output.retryReason + '. Retrying in ' + output.retryIn + ' s';
+        }
         if (output.chunkcast) {
             const { viewerCount, meshOpenPeers, signedChunksSent, relayIngestQueuedBytes } = output.chunkcast;
             text.push(viewerCount + (viewerCount === 1 ? ' viewer' : ' viewers'),
@@ -553,9 +557,18 @@ function showVideoRestreamStats(panel, stats) {
         }
         const flow = output.continuity;
         if (flow?.standby) text.push('Muted ' + Math.floor(flow.standbyMs / 1000) + ' s');
-        else if (flow?.bufferMs >= 100) text.push('Buffer ' + (flow.bufferMs / 1000).toFixed(1) + ' s');
-        if (output.queuedBytes > 1024 * 1024) text.push((output.queuedBytes / 1e6).toFixed(1) + ' MB waiting to upload');
+        else if (flow?.bufferMs >= 100) text.push((output.uploadLimit ? 'Source buffer ' : 'Buffer ') + (flow.bufferMs / 1000).toFixed(1) + ' s');
+        let upload = '';
+        if (output.uploadLimit) {
+            const queued = output.queuedBytes > 1024 * 1024 && output.retryIn == null;
+            if (queued) {
+                const lag = output.uploadLagMs >= 1000 ? ' ~' + (output.uploadLagMs / 1000).toFixed(1) + ' s behind' : '';
+                upload = 'Upload' + lag + ' · ' + (output.queuedBytes / 1048576).toFixed(1) + ' / ' + output.uploadLimit / 1048576 + ' MiB queued';
+            }
+            progress.title = queued ? 'Estimated delay inside SSApp. Viewers may see additional delay. If the queue keeps growing, try Auto or lower the video bitrate.' : '';
+        } else if (output.queuedBytes > 1024 * 1024) text.push((output.queuedBytes / 1e6).toFixed(1) + ' MB waiting to upload');
         progress.textContent = text.join(' · ');
+        if (upload) progress.append(document.createElement('br'), upload);
     }
 }
 
@@ -649,7 +662,10 @@ function renderVideoDestinations(panel, status) {
         detail.className = 'field-hint';
         detail.setAttribute('role', 'status');
         detail.textContent = elsewhere ? 'In use by another source' : entry.key === panel.dataset.key ? entry.message : '';
-        if (entry.active && !elsewhere && entry.message === 'Streaming') detail.classList.add('restream-live');
+        if (entry.active && !elsewhere && entry.message === 'Streaming') {
+            detail.classList.add('restream-live');
+            if (entry.recovery) detail.textContent += ' · ' + entry.recovery;
+        }
         label.append(detail);
         const progress = document.createElement('small');
         progress.className = 'field-hint restream-numbers';

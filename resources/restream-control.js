@@ -130,7 +130,7 @@ async function restreamStatus(relay, logLimit) {
 			...(job && {
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,
 				continuity: job.continuity?.stats(now),
-				queuedBytes: job.child.stdin.writableLength, msSinceOutput: age(job.rate.last),
+				queuedBytes: job.pipe.writableLength, msSinceOutput: age(job.rate.last),
 				msSinceFrame: age(job.lastVideo), reconnecting: !!(job.waitingToReconnect || job.chunkcast?.reconnecting),
 			}),
 		};

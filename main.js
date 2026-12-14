@@ -9895,7 +9895,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             break;
         }
         case 'copy-log':
-            await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logEntries].join('\n'));
+            await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logSnapshot()].join('\n'));
             break;
         case 'add': relay.saveDestination(data); break;
         case 'edit':
