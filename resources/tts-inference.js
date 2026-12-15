@@ -9,7 +9,7 @@ const { isDeepStrictEqual } = require('node:util');
 // includes its existing float CumSum adjustment. Never accept paths or URLs.
 const models = new Map([
 	// Kokoro 1939ad2, Q8 and full precision
-	['fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', { size: 92361116, optimize: true, shareSamples: true }],
+	['fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', { size: 92361116, optimize: 'kokoro', shareSamples: true }],
 	['8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb', { size: 325532232, shareSamples: true }],
 	// Kitten 0.8 Nano, Micro and Mini
 	['f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc', { size: 24369971, optimize: true }],

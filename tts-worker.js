@@ -27,7 +27,7 @@ async function loadKokoro() {
 				AutoConfig.from_pretrained(modelPath),
 				AutoTokenizer.from_pretrained(modelPath),
 			]);
-			session = await ort.InferenceSession.create(optimizeSpeechGraph(bytes), {
+			session = await ort.InferenceSession.create(optimizeSpeechGraph(bytes, 'kokoro'), {
 				executionProviders: ['cpu'],
 				graphOptimizationLevel: 'all',
 				extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
