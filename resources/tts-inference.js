@@ -26,7 +26,7 @@ const models = new Map([
 	['4780c2f50d3f58a316ab97538be9fe0a0aef71f3e5f7ac41daa009781a01a2b8', { size: 7953526, optimize: 'kitten2' }], // ru
 	['939c7307bba4f1df5972697330ee9e4d48842fa1c1a4bbdc4e0bb3f41eb9dc89', { size: 7953526, optimize: 'kitten2' }], // hi
 	// Paradee 8M b569f5e and Kale Nano 5421c97
-	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee', maxThreads: 4 }],
+	['f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f', { size: 8462503, engine: 'paradee', optimize: 'paradee', maxThreads: 4 }],
 	['4d5269974de4fba7a66f947608a9a5381b4e39c1a8a6073df6001ab7e7f76288', { size: 14767138, engine: 'kale', maxThreads: 4 }],
 	// Kale Tiny ceb6082 with Ettin sentence context.
 	['8f255ef6f2b22c130cce15bdf92c5d420a821b2e5e39dbdef34064d52d6dc495', { size: 79902853, engine: 'kaletiny' }],
@@ -251,7 +251,7 @@ async function load(model, bytes) {
 			const graph = require('./tts-cpu-graph').optimizeSpeechGraph(bytes, descriptor.optimize);
 			session = await ort.InferenceSession.create(graph, options);
 		} catch (error) {
-			if (descriptor.optimize !== 'kitten2') throw error;
+			if (descriptor.optimize !== 'kitten2' && descriptor.optimize !== 'paradee') throw error;
 			// Older runtimes can still run the original verified model.
 			session = await ort.InferenceSession.create(bytes, options);
 		}
