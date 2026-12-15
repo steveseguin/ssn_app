@@ -846,10 +846,7 @@ class VideoRestream {
 	// publisher restarts, with fresh headers and the next live keyframe.
 	retryUpload(job, reason) {
 		if (job.chunkcast || job.ended || job.stopping || job.encoderDeadline || job.waitingToReconnect) return false;
-		// A very slow upload can fill the queue before a whole second of video
-		// gets through. Count actual frames on this attempt, never a header alone.
-		const established = job.monitor && (job.seconds > job.startSeconds ||
-			(job.youtubeUpload && job.frames > 0 && job.outputMs > 0));
+		const established = job.monitor && job.seconds > job.startSeconds;
 		const error = job.child.mediaError;
 		let delay = 0;
 		let action = '';
@@ -860,7 +857,11 @@ class VideoRestream {
 			// recent input rate only on repeated drops, never to interrupt a stream.
 			const overRate = job.auto && job.retryStep && job.ingestKbps && job.output.mode === 'passthrough' &&
 				reason === 'Connection lost' && job.input.rate.read(performance.now()).kbps > job.ingestKbps;
-			if (job.auto && established && (overRate || reason === 'Upload fell behind' || reason === 'Connection timed out')) {
+			// FFmpeg can send frames and fill the queue while out_time_us is still zero.
+			// rate.last requires new bytes on this attempt, even after a reconnect.
+			const queueFull = reason === 'Upload fell behind';
+			const sentVideo = job.frames > 0 && (job.outputMs > 0 || (queueFull && job.rate.last != null));
+			if (job.auto && (established || sentVideo) && (overRate || queueFull || reason === 'Connection timed out')) {
 				if (overRate) action += 'Repeated disconnects above ' + job.ingestKbps + ' kbps | ';
 				if (this.adjustAutoUpload(job, 'Upload fell behind')) action += 'Auto lowered quality to ';
 			}
