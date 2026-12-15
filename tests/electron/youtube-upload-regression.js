@@ -7,14 +7,14 @@ const { test } = require('node:test');
 const { VideoRestream } = require('../../resources/video-restream');
 
 // Replay FFmpeg progress through the real publisher parser. No socket or media server is needed.
-function publisher(t, mode = 'auto', platform = 'youtube') {
+function publisher(t, mode = 'auto', platform = 'youtube', service) {
 	const input = {
 		platform, session: true, jobs: new Set(), addJob() {},
 		rate: { bytes: 16000000, started: 0, last: 3000, read: () => ({ kbps: 44000 }) },
 	};
 	const inputs = new Map([['feed', input]]);
 	const relay = Object.assign(Object.create(VideoRestream.prototype), {
-		inputs, jobs: new Map(), results: new Map(), saved: [{ id: 'out', quality: { mode } }],
+		inputs, jobs: new Map(), results: new Map(), saved: [{ id: 'out', service, quality: { mode } }],
 		service: { isRunning: () => true, videoFeeds: { feeds: inputs } },
 		appVersion: 'test', logEntries: [], store: { set() {} },
 		executable: 'ffmpeg', destinationUrl: () => 'rtmp://127.0.0.1/live/test',
@@ -83,4 +83,23 @@ test('manual passthrough, disconnects, rejections and other inputs keep their re
 	rejected.job.rejected = true;
 	assert.equal(rejected.retry(), false);
 	assert.equal(publisher(t, 'auto', 'twitch')(21, 3624892).retry(), false);
+});
+
+test('repeated YouTube disconnects distinguish buffered bursts from video above the destination limit', t => {
+	// The reader receives 44 Mbps in every case, regardless of the encoded bitrate.
+	for (const [service, limit] of [['Twitch', 6000], ['Kick', 8000]]) {
+		for (const kbps of [limit - 1, limit, limit + 1]) {
+			const start = publisher(t, 'auto', 'youtube', service);
+			const first = start(72, kbps * 1200 / 8, 1200000);
+			first.job.input.mediaRate = { read: () => ({ kbps }) };
+			assert(first.retry('Connection lost'));
+			assert.equal(first.job.output.mode, 'passthrough');
+
+			// The reconnect sent video but hasn't reached a whole second yet.
+			const second = start(16, Math.round(kbps * 267 / 8), 267000);
+			assert(second.retry('Connection lost'));
+			const expected = kbps > limit ? 'transcode' : 'passthrough';
+			assert.equal(second.job.output.mode, expected, service + ' at ' + kbps + ' kbps');
+		}
+	}
 });
