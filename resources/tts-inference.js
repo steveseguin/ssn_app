@@ -9,8 +9,8 @@ const { isDeepStrictEqual } = require('node:util');
 // includes its existing float CumSum adjustment. Never accept paths or URLs.
 const models = new Map([
 	// Kokoro 1939ad2, Q8 and full precision
-	['fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', { size: 92361116, optimize: 'kokoro', shareSamples: true }],
-	['8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb', { size: 325532232, shareSamples: true }],
+	['fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', { size: 92361116, optimize: 'kokoro', kokoro: true }],
+	['8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb', { size: 325532232, kokoro: true }],
 	// Kitten 0.8 Nano, Micro and Mini
 	['f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc', { size: 24369971, optimize: true }],
 	['95481626fee1ba70ce683e69c534fc7cb38433c46ce42d3abbeafb4b9f1a4123', { size: 41384970, optimize: true }],
@@ -66,7 +66,7 @@ const models = new Map([
 // Only the pinned Kokoro graphs opt in. Other engines can generate fresh
 // noise per run. Compare the complete parsed feeds, including voice style.
 function canShareInference(first, next) {
-	return !!first.ids && first.model === next.model && models.get(first.model)?.shareSamples === true &&
+	return !!first.ids && first.model === next.model && models.get(first.model)?.kokoro === true &&
 		isDeepStrictEqual(first, next);
 }
 
@@ -83,7 +83,13 @@ function parseRequest(data) {
 			!Number.isSafeInteger(offset) || offset < 0 || offset + bytes.byteLength > models.get(model).size) return null;
 		return { model, bytes, offset };
 	}
-	if (ids === undefined) return { model };
+	if (ids === undefined) {
+		if (models.get(model).kokoro) {
+			const loadId = Number.isSafeInteger(data.loadId) && data.loadId > 0 ? data.loadId : undefined;
+			if (loadId || data.stalled === true) return { model, loadId, stalled: data.stalled === true };
+		}
+		return { model };
+	}
 	const descriptor = models.get(model);
 	const { engine } = descriptor;
 	if (engine === 'melo') {
@@ -141,10 +147,14 @@ function parseRequest(data) {
 // though the queue runs just one chunk or inference at a time.
 const sessions = new Map();
 const uploads = new Map();
-// One deadline per pinned model. A second dock can take over if the first
-// one closes or cancels while reading its local cache or transferring bytes.
-const pendingUntil = new Map();
+// A dock reading a large Kokoro graph can renew its turn before the first
+// upload chunk. A cancelled reader stops renewing, so another can take over.
+const pendingLoads = new Map();
+let nextLoadId = 0;
 const LOAD_GRACE_MS = 1000;
+// Assembling and caching the full 325 MB file can pause the reader's timers.
+// Keep the shorter timeout for unconfirmed readers and partial uploads.
+const ACTIVE_READ_GRACE_MS = 3000;
 const MAX_MODELS = 2;
 const threads = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2)));
 
@@ -261,17 +271,30 @@ async function load(model, bytes) {
 	return { session, ort, threads: modelThreads };
 }
 
+function loadStatus({ model, loadId, stalled }, offset) {
+	const now = performance.now();
+	const current = pendingLoads.get(model);
+	if (loadId && current?.id === loadId) {
+		current.until = stalled ? now : now + ACTIVE_READ_GRACE_MS;
+		current.reading = !stalled;
+		return { offset, pending: false, loadId };
+	}
+	if (current && now < current.until) {
+		return current.reading ? { offset, pending: true, reading: true } : { offset, pending: true };
+	}
+	// Readers whose own transfer failed may follow a peer, never claim its turn.
+	if (stalled) return null;
+	const id = models.get(model).kokoro ? ++nextLoadId : undefined;
+	pendingLoads.set(model, { id, until: now + LOAD_GRACE_MS });
+	return id ? { offset, pending: false, loadId: id } : { offset, pending: false };
+}
+
 async function infer(request) {
 	const { model, offset, bytes, ids, style, speed, speaker, extra, scales, tones } = request;
 	let entry = sessions.get(model);
 	if (!entry) {
 		let upload = uploads.get(model);
-		if (!bytes) {
-			const now = performance.now();
-			const pending = now < (pendingUntil.get(model) || 0);
-			if (!pending) pendingUntil.set(model, now + LOAD_GRACE_MS);
-			return { offset: upload?.offset || 0, pending };
-		}
+		if (!bytes) return loadStatus(request, upload?.offset || 0);
 		if (!upload) {
 			if (offset !== 0 || uploads.size >= MAX_MODELS) return null;
 			const size = models.get(model).size;
@@ -286,12 +309,12 @@ async function infer(request) {
 		upload.offset += bytes.byteLength;
 		clearTimeout(upload.timer);
 		if (upload.offset < upload.data.length) {
-			pendingUntil.set(model, performance.now() + LOAD_GRACE_MS);
+			pendingLoads.set(model, { until: performance.now() + LOAD_GRACE_MS });
 			upload.timer = setTimeout(() => uploads.delete(model), 30000).unref();
 			return { offset: upload.offset };
 		}
 		uploads.delete(model);
-		pendingUntil.delete(model);
+		pendingLoads.delete(model);
 		entry = await load(model, upload.data);
 	}
 	clearTimeout(entry.timer);

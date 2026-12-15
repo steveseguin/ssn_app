@@ -13,11 +13,36 @@ const start = source.indexOf('const TTS_WORKER_PATH =');
 const end = source.indexOf('function getTtsDiagnosticsSnapshot()', start);
 assert(start >= 0 && end > start);
 const appRequire = createRequire(main);
-const { parseRequest } = appRequire('./resources/tts-inference');
+const { infer, parseRequest } = appRequire('./resources/tts-inference');
 
 const compact = 'fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478';
 const full = '8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb';
 const kitten = 'f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc';
+
+test('a slow Kokoro reader keeps its turn until it stalls, cancels or closes', async t => {
+	let now = 0;
+	t.mock.method(performance, 'now', () => now);
+	const probe = (model, options) => infer(parseRequest({ model, ...options }));
+	const first = await probe(full);
+	assert(first.loadId);
+	for (now = 400; now <= 16000; now += 400) {
+		await probe(full, { loadId: first.loadId });
+		assert.deepEqual(await probe(full), { offset: 0, pending: true, reading: true });
+	}
+	// Assembling the 325 MB graph can delay progress updates by more than a second.
+	now += 1500;
+	assert.equal((await probe(full)).pending, true);
+	// A stalled reader can watch for a replacement without delaying it.
+	await probe(full, { loadId: first.loadId, stalled: true });
+	const next = await probe(full);
+	assert(next.loadId && next.loadId !== first.loadId);
+	assert.equal((await probe(full, { loadId: first.loadId })).pending, true);
+	assert.equal((await probe(compact)).pending, false);
+	assert.deepEqual(await probe(kitten), { offset: 0, pending: false });
+	now += 1001;
+	assert.equal(await probe(full, { stalled: true }), null, 'failed reads cannot block the next dock');
+	assert.equal((await probe(full)).pending, false);
+});
 
 function request(model = compact, overrides = {}) {
 	const data = parseRequest({ model, ids: [0, 21, 25, 0], style: Array(256).fill(0.5), speed: 1, ...overrides });
