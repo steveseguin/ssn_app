@@ -54,6 +54,7 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 	const tracks = { audio: [], video: [] };
 	const publishPending = { audio: null, video: null };
 	let ended = false;
+	let completeSince = null;
 	let bufferingSince = 0;
 	// Keep old segment URLs distinct after a player is opened again.
 	const start = Date.now();
@@ -79,24 +80,35 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 		const response = player?.getPlayerResponse?.();
 		const broadcast = response?.microformat?.playerMicroformatRenderer?.liveBroadcastDetails;
 		const live = response?.videoDetails?.isLive || broadcast?.isLiveNow;
-		if (dedicated && player?.classList.contains('ad-showing')) lastQuality = null;
-		if (!group || video.mediaKeys || protectedGroups.has(group) || player.classList.contains('ad-showing') ||
-			player.getVideoData?.().video_id !== id || !live) {
-			if (response?.videoDetails?.videoId === id && broadcast?.isLiveNow === false && broadcast.endTimestamp) {
-				if (group && group === currentGroup && video.mediaKeys) clearTracks();
-				if (!ended) {
-					// No next initialization segment will arrive to publish the final live fragments.
-					for (const kind of ['audio', 'video']) {
-						publishPending[kind]?.(true);
-						publishPending[kind] = null;
-					}
-					ended = true;
-				}
+		const ad = player?.classList.contains('ad-showing');
+		if (dedicated && ad) lastQuality = null;
+		const programVideo = group && !video.mediaKeys && !protectedGroups.has(group) && !ad &&
+			player.getVideoData?.()?.video_id === id;
+		const matching = response?.videoDetails?.videoId === id;
+		// Live metadata can outlast playback. A stall, pause or ad alone is never an end.
+		const complete = dedicated && matching && programVideo && group === currentGroup &&
+			group.readyState === 'ended' && !video.error;
+		completeSince = complete ? completeSince ?? performance.now() : null;
+		const finished = complete && performance.now() - completeSince >= 2000 &&
+			video.ended && player.getPlayerState?.() === 0;
+		const broadcastEnded = matching && broadcast?.isLiveNow === false && broadcast.endTimestamp &&
+			(dedicated || !programVideo || !live);
+		// The player can still have seconds left to play when the last append
+		// finishes. Release those fragments before the reader runs out of video.
+		if (complete || broadcastEnded) {
+			if (group && group === currentGroup && video.mediaKeys) clearTracks();
+			for (const kind of ['audio', 'video']) {
+				publishPending[kind]?.(true);
+				publishPending[kind] = null;
 			}
+		}
+		if (broadcastEnded || finished) {
+			ended = true;
 			return null;
 		}
+		if (!programVideo || !live) return null;
 		ended = false;
-		return { player, video, group };
+		return { player, video, group, complete };
 	}
 	function selectQuality(player) {
 		const formats = player.getPlayerResponse()?.streamingData?.adaptiveFormats || [];
@@ -277,7 +289,7 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 					if (row.discontinuity) list.push('#EXT-X-DISCONTINUITY');
 					list.push('#EXT-X-MAP:URI="' + prefix + row.number + '.mp4"', '#EXTINF:' + row.duration.toFixed(6) + ',', prefix + row.number + '.m4s');
 				}
-				if (ended || playerError) list.push('#EXT-X-ENDLIST');
+				if (ended || playerError || active?.complete) list.push('#EXT-X-ENDLIST');
 				return { text: list.join('\n') + '\n', playerError };
 			}
 			for (const row of rows) {

@@ -3647,7 +3647,8 @@ input:checked + .slider:before {
    ============================================================ */
 
 /* Modal sizing helpers */
-#video-restream [data-add] { margin-top: 16px; }
+#video-restream .restream-actions { margin: 16px 0 12px; }
+#video-restream .restream-actions button { margin: 0; }
 #multistream-page { padding: clamp(14px, 3vw, 36px); }
 .multistream-workspace { max-width: 1080px; margin: 0 auto; }
 .multistream-workspace h1 { margin: 0 0 14px; font-size: 26px; }
@@ -3709,7 +3710,7 @@ input:checked + .slider:before {
 #video-restream .restream-instructions { margin: 0 0 12px; color: var(--text-secondary); line-height: 1.5; }
 #video-restream .restream-live { color: var(--success, #76d8a1); }
 #video-restream [data-relay-tools] { font-size: 14px; color: var(--text-secondary); }
-#video-restream [data-no-destinations]:not([hidden]) ~ [data-add] {
+#video-restream [data-no-destinations]:not([hidden]) + .restream-actions [data-add] {
   background: var(--accent-hover) !important; color: var(--text-primary) !important;
 }
 #video-restream .restream-limits { align-items: end; }

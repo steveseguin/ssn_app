@@ -715,6 +715,10 @@ function renderVideoDestinations(panel, status) {
         }
     }
     const ffmpegHelp = panel.querySelector('[data-ffmpeg-help]');
+    const group = panel.querySelector('[data-destination-actions]');
+    group.hidden = status.destinations.length < 2;
+    group.querySelector('[data-action="start-all"]').disabled = !list.querySelector('[data-action="start"]:enabled');
+    group.querySelector('[data-action="stop-all"]').disabled = !list.querySelector('[data-action="stop"]:enabled');
     ffmpegHelp.hidden = status.hasFFmpeg;
     const ffmpegButton = panel.querySelector('[data-action="choose-ffmpeg"]');
     const placement = status.hasFFmpeg ? panel.querySelector('[data-relay-tools] .field-row') : ffmpegHelp;
@@ -810,7 +814,13 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             <p data-ffmpeg-help class="restream-instructions" hidden>To enable Start, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">get FFmpeg</a> and select the extracted executable. </p>
             <div data-destinations class="modal-body"></div>
             <p data-no-destinations class="restream-instructions" hidden>Add a channel, then choose Start when you're ready to send it video.</p>
-            <button type="button" data-add aria-controls="restream-new-destination" aria-expanded="false" class="btn-secondary">Add destination...</button>
+            <div class="field-row restream-actions">
+                <div class="field-row" data-destination-actions hidden>
+                    <button type="button" data-action="start-all" title="Start all available destinations for this input">Start all</button>
+                    <button type="button" data-action="stop-all" class="btn-secondary" title="Stop all destinations using this input">Stop all</button>
+                </div>
+                <button type="button" data-add aria-controls="restream-new-destination" aria-expanded="false" class="btn-secondary">Add destination...</button>
+            </div>
             <form class="modal-body hidden" id="restream-new-destination" autocomplete="off">
                 <strong data-edit-title hidden></strong>
                 <div class="field-row restream-service-row">
@@ -1189,12 +1199,33 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         showForm(form.classList.contains('hidden'));
         if (!form.classList.contains('hidden')) form.elements.service.focus();
     };
+    function actionError(err) {
+        return String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '');
+    }
     async function run(action, data) {
         if (busy) return;
         busy = true;
         panel.updateSessionChoice?.();
         error.textContent = '';
         try {
+            if (action === 'start-all' || action === 'stop-all') {
+                // Snapshot eligible rows before the first status update rebuilds the list.
+                const single = action === 'start-all' ? 'start' : 'stop';
+                const buttons = panel.querySelectorAll('[data-destinations] [data-action="' + single + '"]:enabled');
+                const failures = [];
+                for (const button of buttons) {
+                    const id = button.dataset.id;
+                    try {
+                        const status = await ipcRenderer.invoke('video-feed:restream', single, key, { id });
+                        updateVideoRestreamStatus(status);
+                    } catch (err) {
+                        const name = videoRestreamStatus.destinations.find(entry => entry.id === id)?.name || 'Destination';
+                        failures.push(name + ': ' + actionError(err));
+                    }
+                }
+                error.textContent = failures.join(' ');
+                return;
+            }
             const status = await ipcRenderer.invoke('video-feed:restream', action, key, data);
             updateVideoRestreamStatus(status);
             if (action === 'add' || action === 'edit' || (action === 'remove' && editing?.id === data.id)) {
@@ -1209,7 +1240,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 Toast.success('Restream', 'Log copied.');
             }
         } catch (err) {
-            const message = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '');
+            const message = actionError(err);
             if (action === 'enable-rtmp') {
                 panel.querySelector('[data-rtmp-options]').open = true;
                 const problem = panel.querySelector('[data-rtmp-error]');

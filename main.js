@@ -212,6 +212,7 @@ const { setupInstagramOAuthHandler } = require('./resources/electron-instagram-h
 const { setupVeloraOAuthHandler } = require('./resources/electron-velora-handler');
 const { setupKickOAuthHandler } = require('./resources/electron-kick-handler');
 const { setupExternalBrowserSigninHandler } = require('./resources/electron-rumble-handler');
+const { createChromeChat } = require('./resources/chrome-chat');
 const { setupVpzoneOAuthHandler } = require('./resources/electron-vpzone-handler');
 const { setupMediaUploadHandler } = require('./resources/electron-media-upload-handler');
 const { setupDiscordHandler, clearDiscordBotAuthStore } = require('./resources/electron-discord-handler');
@@ -2199,6 +2200,47 @@ function getDiscordTestClientOptions() {
         return {};
     }
 }
+
+const chromeChat = createChromeChat({
+    isActive: () => !!cachedState?.state,
+    async approve(origin, host) {
+        if (!mainWindow || mainWindow.isDestroyed()) return false;
+        const result = await dialog.showMessageBox(mainWindow, {
+            type: 'question', buttons: ['Allow', 'Cancel'], defaultId: 1, cancelId: 1,
+            message: 'Receive chat from ' + host + '?',
+            detail: 'Only allow this if you just chose to send chat from the SSN extension. This allows the extension until you turn off Chrome chat or quit SSN.\n\nExtension ID: ' + origin.slice('chrome-extension://'.length)
+        });
+        return result.response === 0;
+    },
+    deliver(payload, tabId, reply) {
+        if (!mainWindow || mainWindow.isDestroyed()) return false;
+        const frame = mainWindow.webContents.mainFrame.frames.find(child => matchesSocialStreamPagePath(child.url, 'background'));
+        if (!frame || frame.detached) return false;
+        frame.postMessage('fromMainSender', [payload, { tab: { id: tabId } }, reply]);
+        if (sourceObservationService) sourceObservationService.recordCapture(payload, { sourceId: 'chrome' + tabId, tabId });
+        return true;
+    },
+    update(tabs, removed) {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.webContents.send('chrome-chat:tabs', tabs);
+        if (removed?.source === 'youtube' || removed?.source === 'youtubeshorts') {
+            const frame = mainWindow.webContents.mainFrame.frames.find(child => matchesSocialStreamPagePath(child.url, 'background'));
+            if (frame && !frame.detached) frame.postMessage('chrome-chat:closed', removed.id);
+        }
+    },
+    onError(error) {
+        console.warn('[Chrome chat] Could not start receiver:', error.message);
+        createMenu();
+        dialog.showErrorBox('Chrome chat', 'Could not receive chat on this computer. Check whether another copy of SSN is already receiving Chrome chat.\n\n' + error.message);
+    }
+});
+
+ipcMain.on('chrome-chat:tabs', (event, stopId) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+        event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    if (Number.isInteger(stopId)) chromeChat.stop(stopId);
+    else event.reply('chrome-chat:tabs', chromeChat.list());
+});
 
 const discordIntegration = setupDiscordHandler({
     getMainWindow: () => mainWindow,
@@ -10863,6 +10905,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             mainWindowReadyForInjectorToasts = false;
         });
         wc.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+            if (mainApp && chromeChat.enabled() && !_isInPlace && (isMainFrame || matchesSocialStreamPagePath(_url, 'background'))) {
+                chromeChat.holdForReload();
+            }
             if (isMainFrame === false) return;
             if (!_isInPlace) startupDiagnostics = {};
             if (!_isInPlace) localMediaService?.videoFeeds.releasePreviews();
@@ -11561,7 +11606,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 	            }
 	            sanitized[key] = val;
 	        });
+	        const captureChanged = typeof sanitized.state === 'boolean' && sanitized.state !== cachedState.state;
 	        cachedState = { ...cachedState, ...sanitized };
+	        if (captureChanged) chromeChat.syncState();
 	        if (shouldClearPassword) {
 	            delete cachedState.password;
 	        }
@@ -11680,6 +11727,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             return;
         }
         const hasPersistedPayload = hasPersistedFieldPayload(value);
+        if (hasPersistedPayload && chromeChat.enabled() && mainWindow && !mainWindow.isDestroyed() && eventRet.sender === mainWindow.webContents &&
+            matchesSocialStreamPagePath(eventRet.senderFrame?.url, "background")) {
+            chromeChat.backgroundReady();
+        }
         const didPersistedStateChange = hasPersistedPayload
             ? applyPersistedStateFieldsFromResponse(value, "fromBackgroundPopupResponse")
             : false;
@@ -11715,6 +11766,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             if (!mainWindow || mainWindow.isDestroyed() || eventRet.sender !== mainWindow.webContents ||
                 !matchesSocialStreamPagePath(eventRet.senderFrame?.url || '', "background") ||
                 typeof reply.id !== 'string') return;
+            if (Number.isInteger(reply.chromeChat)) {
+                chromeChat.acknowledge(reply, value);
+                return;
+            }
             try {
                 const frame = webFrameMain.fromId(reply.processId, reply.routingId);
                 if (frame && !frame.detached) frame.send('ssapp:capture-response', reply.id, value);
@@ -11763,6 +11818,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             } else if (value.cmd == "setOnOffState") {
                 if (value.data) {
                     cachedState.state = value.data.value || false;
+                    chromeChat.syncState();
                 }
                 eventRet.returnValue = {
                     state: cachedState.state || false
@@ -17827,6 +17883,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("will-quit", () => {
+    chromeChat.disable();
     markStabilitySessionGraceful('will-quit');
     safeUnregisterGlobalShortcuts('will-quit');
 });
@@ -18670,6 +18727,7 @@ function applyPersistedStateFieldsFromResponse(value, sourceTag = "fromBackgroun
 
 	if ("state" in value && cachedState.state !== value.state) {
 		cachedState.state = value.state;
+		chromeChat.syncState();
 		changed = true;
 	}
 
@@ -18872,6 +18930,8 @@ app.whenReady().then(async function () {
 	        cachedStateReady = true;
 	        log(`[STARTUP] cachedState ready. Settings keys: ${cachedState?.settings ? Object.keys(cachedState.settings).length : 0}`);
 	    }
+
+    if (store.get('receiveChromeChat') === true) chromeChat.enable();
 
     // If no --filesource provided, use saved local source path (if any)
     try {
@@ -21139,6 +21199,16 @@ function createMenu() {
                 },
                 {
                     type: 'separator'
+                },
+                {
+                    label: 'Receive chat from Chrome',
+                    type: 'checkbox',
+                    checked: chromeChat.enabled(),
+                    click: menuItem => {
+                        store.set('receiveChromeChat', menuItem.checked);
+                        if (menuItem.checked) chromeChat.enable();
+                        else chromeChat.disable();
+                    }
                 },
                 {
                     label: wsServer.server ? `Stop Local Server (${wsServer.port})` : `Enable Local Server (${wsServer.port})`,

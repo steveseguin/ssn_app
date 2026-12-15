@@ -8,6 +8,12 @@ const { createInterface } = require('readline');
 const { app, MessageChannelMain, WebContentsView } = require('electron');
 
 const MAX_FRAGMENT = 8 * 1024 * 1024;
+// Only surface known SDK failures. Never put raw helper output or a signed link in the log.
+const NATIVE_ERRORS = new Map([
+	['expected fragmented MP4 with H.264 video and optional AAC-LC audio', 'format-error'],
+	['no complete H.264 keyframe fragment', 'fragment-error'],
+	['Chunkcast connection failed after retries', 'connect-error'],
+]);
 const PUBLISHER = path.join(__dirname, 'chunkcast', 'publisher.html');
 const NATIVE = path.join(app.isPackaged
 	? path.join(process.resourcesPath, 'app.asar.unpacked', 'chunkcast')
@@ -84,23 +90,32 @@ class ChunkcastOutput {
 		}
 	}
 
-	fail(message) {
+	fail(message, retryAudio = false) {
 		if (this.closed) return;
+		const beforePublish = !this.watchUrl;
 		this.close();
-		this.failed(message);
+		this.failed(message, retryAudio && beforePublish);
 	}
 
 	startNative(stream) {
-		const child = this.child = spawn(NATIVE, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+		const child = this.child = spawn(NATIVE, [], { windowsHide: true, stdio: 'pipe' });
 		this.stream = stream;
-		const lost = () => this.fail('Chunkcast publisher stopped. Check the connection or try Transcode.');
+		let reason;
+		const lost = () => reason ? this.receive({ type: reason }) :
+			this.fail('Chunkcast publisher stopped. Start this destination again.');
+		const errors = createInterface({ input: child.stderr });
+		errors.on('error', lost);
+		errors.on('line', line => { reason ||= NATIVE_ERRORS.get(line); });
 		child.once('error', () => this.fail('Could not start the native Chunkcast publisher.'));
-		child.once('exit', () => {
+		child.once('close', () => {
 			// FFmpeg can end normally when the input finishes. The job owns
 			// that transition and reports its exit status.
 			if (!stream.readableEnded) lost();
 		});
-		child.stdin.on('error', lost);
+		// A broken pipe can arrive before stderr. Allow close to drain it first.
+		child.stdin.on('error', () => {
+			if (!this.closed && !this.pipeDeadline) this.pipeDeadline = setTimeout(lost, 1500);
+		});
 		stream.once('error', lost);
 
 		// An encoder input may wait indefinitely before the first byte.
@@ -120,7 +135,9 @@ class ChunkcastOutput {
 			this.receive(data);
 		});
 		stream.once('data', watchdog);
-		stream.pipe(child.stdin);
+		// EOF makes the helper close every peer immediately, including peers
+		// still sending the final fragment. Let the job end stdin in close().
+		stream.pipe(child.stdin, { end: false });
 	}
 
 	async runBrowser(stream) {
@@ -194,8 +211,8 @@ class ChunkcastOutput {
 				}
 				this.changed(this.stats);
 				break;
-			case 'connect-error': return this.fail('Could not connect to Chunkcast. Check the connection and retry.');
-			case 'format-error': return this.fail('Chunkcast could not read this video format. Try Transcode.');
+			case 'connect-error': return this.fail('Could not connect to Chunkcast. Check the connection and start this destination again.');
+			case 'format-error': return this.fail('Chunkcast needs H.264 video and AAC-LC audio. Check the encoder settings.', true);
 			case 'publish-error': return this.fail('Chunkcast could not publish the next fragment. Start this destination again.');
 			case 'fragment-error': return this.fail('Chunkcast needs H.264 keyframes. Try Transcode or set a 2 second keyframe interval.');
 		}
@@ -205,6 +222,7 @@ class ChunkcastOutput {
 		if (this.closed) return;
 		this.closed = true;
 		clearTimeout(this.deadline);
+		clearTimeout(this.pipeDeadline);
 		this.ack?.();
 		this.watchUrl = null;
 		if (this.child) {

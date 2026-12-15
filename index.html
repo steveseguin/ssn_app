@@ -241,6 +241,7 @@
                     <div id="source-find-results"></div>
                     <span role="status" data-i18n="sources.noMatches" hidden>No matching sources</span>
                 </form>
+                <div id="chrome-chat-tabs" hidden></div>
             </div>
 
             <div id="link-overlay-page" style="min-width:400px;right:0;position:absolute;top:56px;bottom:0;width:35%">
@@ -13244,7 +13245,7 @@
             });
 
             const sourcesContainer = document.getElementById("sources");
-            sourcesContainer.querySelectorAll(".entry:not(#sourceTemplate):not(#groupTemplate)").forEach(removeSourceRow);
+            sourcesContainer.querySelectorAll(".entry:not(#sourceTemplate):not(#groupTemplate):not([data-chrome-tab])").forEach(removeSourceRow);
 
             const groups = stateManager.getGroups();
             groups.forEach(group => {
@@ -14710,6 +14711,30 @@
                     });
                 })();
 
+                // These rows follow open Chrome tabs. They are never saved as desktop capture windows.
+                ipcRenderer.on('chrome-chat:tabs', (event, tabs) => {
+                    const container = document.getElementById('chrome-chat-tabs');
+                    const hadTabs = !container.hidden;
+                    container.replaceChildren();
+                    container.hidden = !tabs.length;
+                    for (const tab of tabs) {
+                        const row = document.createElement('div');
+                        row.className = 'entry';
+                        row.dataset.chromeTab = tab.id;
+                        row.innerHTML = '<img data-sourceicon alt=""><span><span data-channelname></span> <span class="badge-chip">Chrome</span></span><button type="button"></button>';
+                        const icon = row.querySelector('img');
+                        icon.onerror = () => icon.remove();
+                        icon.src = getSourceIconUrl(tab.source);
+                        row.querySelector('[data-channelname]').textContent = tab.host;
+                        const stop = row.querySelector('button');
+                        stop.textContent = translate('btn.stop');
+                        stop.title = 'Stop forwarding without closing the Chrome tab';
+                        stop.onclick = () => ipcRenderer.send('chrome-chat:tabs', tab.id);
+                        container.appendChild(row);
+                    }
+                    if (hadTabs !== !!tabs.length) manageWelcomePage();
+                });
+                ipcRenderer.send('chrome-chat:tabs');
                 ipcRenderer.on('fromMainToIndex', async (event, ...args) => {
                     log("FROM MAIN TO INDEX", args[0]);
                     if (args[0] == "serverStarted") {

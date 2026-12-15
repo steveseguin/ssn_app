@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { createInterface } = require('readline');
 const { Writable } = require('stream');
-const { dialog, safeStorage } = require('electron');
+const { app, dialog, safeStorage } = require('electron');
 const Store = require('electron-store');
 const { StreamContinuity } = require('./stream-continuity');
 
@@ -18,11 +18,13 @@ const UPLOAD_TIMEOUT_SECONDS = 10;
 const UPLOAD_RETRY_SECONDS = [1, 1, 1, 2, 4, 8, 16, 30];
 const INGEST_KBPS = new Map([['Twitch', 6000], ['Kick', 8000]]);
 const MAX_LOG_ENTRIES = 100;
+const SESSION_MARKER = 'Multistream session started | SSApp ';
 const STALL_MS = 15000;
 const YOUTUBE_RECOVERY_MS = 5 * 60 * 1000;
 // YouTube buffers the two tracks separately. Closing a gap in just one
 // track moves it out of sync. Preserve their common clock through both pipes.
 const YOUTUBE_TIMESTAMPS = ['-copyts', '-start_at_zero'];
+const CHUNKCAST_FRAGMENT_MS = 400;
 const TLS_CERTIFICATE_ERROR = 'TLS certificate verification failed';
 const AUTO_LIMITS = [
 	{ mode: 'transcode', height: 720, kbps: 3000 },
@@ -91,6 +93,11 @@ function uploadLag(job) {
 	return Math.max(0, job.continuity.video - job.firstVideoMs - job.outputMs);
 }
 
+function encodedKbps(input) {
+	const media = input.mediaRate;
+	return media?.read(media.last).kbps;
+}
+
 function uploadDetails(job, queue) {
 	const now = performance.now();
 	const bytes = queue ? queue.queuedBytes : job.pipe.writableLength;
@@ -101,22 +108,70 @@ function uploadDetails(job, queue) {
 		(lag == null ? '' : ', ~' + (lag / 1000).toFixed(1) + ' s behind') +
 		(age == null ? ', no output yet' : ', ' + age + ' ms since output') +
 		(format ? ' | ' + format.width + 'x' + format.height + (format.fps ? ' ' + format.fps + ' fps' : '') : '') +
-		' | ' + (job.input.rate.read(now).kbps ?? '?') + ' kbps in, ' + (job.rate.read(now).kbps ?? '?') + ' kbps out (recent)';
+		' | ' + (job.input.rate.read(now).kbps ?? '?') + ' kbps received, ' +
+		(encodedKbps(job.input) ?? '?') + ' kbps encoded, ' + (job.rate.read(now).kbps ?? '?') + ' kbps out (recent)';
+}
+
+function uploadSummary(job) {
+	if (job.chunkcast) {
+		const stats = job.chunkcast.stats;
+		if (!stats) return '';
+		const audience = job.chunkcast.reconnecting ? '' :
+			' | Viewers ' + stats.viewerCount + ', direct peers ' + stats.meshOpenPeers;
+		return audience + ' | Signed chunks ' + stats.signedChunksSent +
+			' | Peer bytes ' + stats.meshBytesSent + ', relay bytes ' + stats.relayIngestBytesSent;
+	}
+	const stats = job.summary;
+	if (!stats) return '';
+	// Use elapsed time across all attempts. FFmpeg's output clock can lag by
+	// seconds on slow links and starts over with each new publisher.
+	const elapsed = performance.now() - stats.started;
+	const average = Math.round(job.rate.bytes * 8 / Math.max(1, elapsed));
+	const delay = stats.peakLag == null ? 'unmeasured' : '~' + (stats.peakLag / 1000).toFixed(1) + ' s';
+	return ' | ' + average + ' kbps average upload over ' + (elapsed / 1000).toFixed(1) + ' s' +
+		' | Peak queue ' + stats.peakBytes + ' bytes, peak upload delay ' + delay +
+		' | Queue drains ' + stats.drains + ', video resumes ' + stats.resumes +
+		', retries ' + stats.retries + ', reconnects ' + stats.reconnects;
 }
 
 // A child pipe can combine all pending writes into one batch. Its writableLength
 // then counts even the part FFmpeg has already read until the entire batch drains.
 // Let the pipe batch small tags, but wait for each full batch to drain.
-function youtubeUploadPipe(stdin) {
+function youtubeUploadPipe(job) {
+	const stdin = job.child.stdin;
+	let lastVideo, due = 0, timer;
+	function send(tag, done) {
+		if (stdin.writableLength + tag.length >= stdin.writableHighWaterMark) stdin.write(tag, done);
+		else {
+			stdin.write(tag);
+			done();
+		}
+	}
 	return new Writable({
 		write(tag, encoding, done) {
-			if (stdin.writableLength + tag.length >= stdin.writableHighWaterMark) stdin.write(tag, done);
-			else {
-				stdin.write(tag);
-				done();
+			// Pace catch-up by the queued video clock, keeping audio in order.
+			// Leave normal playback, startup, long backlogs and shutdown unthrottled.
+			if (tag[0] === 9 && tag[12] === 1 && job.monitor && !job.stopping && !job.ended) {
+				const ms = tag.readUIntBE(4, 3) + tag[7] * 0x1000000;
+				const behind = job.continuity.video - ms;
+				const now = performance.now();
+				const delta = ms - lastVideo;
+				lastVideo = ms;
+				if (delta > 0 && delta < 250 && behind < 20000 && this.writableLength < uploadLimit(job) * 0.75) {
+					// Allow a short burst, then drain at twice real time. Speed up
+					// for deeper queues so recovery doesn't take minutes.
+					const speed = Math.max(2, behind / 4000);
+					due = Math.max(now - 75, due + delta / speed);
+					if (due - now > 12) {
+						timer = setTimeout(send, due - now, tag, done);
+						return;
+					}
+				} else due = now - 75;
 			}
+			send(tag, done);
 		},
 		final(done) { stdin.end(done); },
+		destroy(error, done) { clearTimeout(timer); done(error); },
 	});
 }
 
@@ -138,9 +193,9 @@ class MediaRate {
 		this.last = null;
 	}
 
-	add(bytes) {
+	add(bytes, now = performance.now()) {
 		if (!(bytes > 0)) return;
-		this.last = performance.now();
+		this.last = now;
 		const second = Math.floor(this.last / 1000);
 		if (this.started === null) this.started = second;
 		if (this.samples.at(-1)?.second !== second) {
@@ -309,7 +364,7 @@ class VideoRestream {
 		const outputs = [];
 		for (const job of this.jobs.values()) {
 			if (job.key === key) outputs.push({ id: job.id, ...job.rate.read(now), seconds: job.seconds,
-				...(job.chunkcast && { chunkcast: job.chunkcast.stats }),
+				...(job.chunkcast && { chunkcast: job.chunkcast.reconnecting ? null : job.chunkcast.stats }),
 				...(job.youtubeUpload && { uploadLagMs: uploadLag(job), uploadLimit: uploadLimit(job), retryReason: job.retryReason,
 					retryIn: job.retryAt ? Math.max(0, Math.ceil((job.retryAt - now) / 1000)) : null }),
 				continuity: job.continuity?.stats(now), queuedBytes: job.pipe.writableLength });
@@ -371,14 +426,16 @@ class VideoRestream {
 	}
 
 	logSnapshot() {
-		const lines = [...this.logEntries];
+		const start = this.logEntries.findLastIndex(line => line.includes(SESSION_MARKER));
+		const lines = this.logEntries.slice(Math.max(0, start));
 		for (const job of this.jobs.values()) {
-			if (!job.youtubeUpload) continue;
+			if (!job.youtubeUpload && !job.chunkcast) continue;
 			const status = job.retryAt ? job.retryReason + '. Retry #' + job.retryStep : this.results.get(job.id)?.message;
-			const detail = job.waitingToReconnect ? 'Waiting to reconnect' : uploadDetails(job);
+			const detail = job.chunkcast ? '' : ' | ' + (job.waitingToReconnect ? 'Waiting to reconnect' : uploadDetails(job));
 			lines.push(new Date().toISOString() + ' ' + this.logLine(job,
-				'Current: ' + status + ' | ' + (job.auto ? 'Auto / ' : '') + qualityLabel(job.output) + ' | ' + detail));
+				'Current: ' + status + ' | ' + (job.auto ? 'Auto / ' : '') + qualityLabel(job.output) + detail + uploadSummary(job)));
 		}
+		if (start > 0) lines.push('', '--- Earlier sessions ---', ...this.logEntries.slice(0, start));
 		return lines;
 	}
 
@@ -614,6 +671,7 @@ class VideoRestream {
 		let parser;
 		if (youtube) {
 			input.readerStartedAt = performance.now();
+			input.mediaRate = new MediaRate();
 			const Flv = require('node-media-server/src/protocol/flv');
 			parser = new Flv();
 			const headers = {};
@@ -635,6 +693,11 @@ class VideoRestream {
 					return;
 				}
 				if (tag[12] !== 1) return;
+				// Compare wall-clock throughput with bytes per second of encoded
+				// media. Buffered HLS segments can arrive much faster than playback.
+				const rate = input.mediaRate;
+				if (rate.last != null && Math.abs(packet.dts - rate.last) > 2500) rate.reset();
+				rate.add(tag.length, Math.max(rate.last ?? 0, packet.dts));
 				const key = kind === 9 && tag[11] === 0x17 && headers[8] && headers[9];
 				if (key) input.firstMedia ??= input.rate.last;
 				if (key && input.recoveryTimer) {
@@ -690,6 +753,7 @@ class VideoRestream {
 				job.pipe.writableLength + ' queued upload bytes';
 			if (input.platform === 'youtube' && !input.gapCheck) this.inspectYoutubeGap(input);
 		} else {
+			if (job.summary) job.summary.resumes++;
 			clearTimeout(job.encoderDeadline);
 			job.encoderDeadline = null;
 		}
@@ -703,6 +767,7 @@ class VideoRestream {
 		const jobs = active();
 		if (!jobs?.length) {
 			input.gapCheck = null;
+			input.endSeen = null;
 			return;
 		}
 		input.gapCheck = setTimeout(() => this.inspectYoutubeGap(input), 2500);
@@ -716,7 +781,14 @@ class VideoRestream {
 			state = await input.feed.window?.webContents.executeJavaScript("window.ssappReadVideoFeed?.('status')");
 		} catch (_) {} finally { input.checkingGap = false; }
 		if (!state || !active()?.length || child !== input.child) return;
-		if (state.ended) return this.drainInput(input);
+		if (state.ended) {
+			// Give the reader time to pick up the final fragments and HLS end marker.
+			// Normally checkYoutubeReader drains the publishers on its clean exit.
+			input.endSeen ??= performance.now();
+			if (child.exitCode !== null || performance.now() - input.endSeen >= 5000) this.drainInput(input);
+			return;
+		}
+		input.endSeen = null;
 		const reason = state.ad ? 'YouTube ad' : input.userRecovery ? 'Check the YouTube player' : state.playerError ? 'YouTube playback error' :
 			state.buffering ? 'YouTube buffering' : 'Waiting for YouTube video';
 		for (const job of active()) {
@@ -804,6 +876,7 @@ class VideoRestream {
 			job.ended = true;
 			job.sourceError = sourceError;
 			job.continuity?.close(true);
+			if (job.youtubeUpload && !sourceError) this.checkUploadQueue(job);
 			job.pipe.end();
 		}
 		if (this.inputs.get(input.key) === input) this.releaseInput(input);
@@ -853,10 +926,13 @@ class VideoRestream {
 		if (job.youtubeUpload) {
 			if (job.rejected || (error && !transientUploadError(error))) return false;
 			if (job.seconds - job.startSeconds >= 60) job.retryStep = 0;
-			// An ingest server may disconnect before our queue fills. Use the
-			// recent input rate only on repeated drops, never to interrupt a stream.
-			const overRate = job.auto && job.retryStep && job.ingestKbps && job.output.mode === 'passthrough' &&
+			// An ingest server may disconnect before our queue fills. A burst of
+			// buffered input alone doesn't mean the encoded stream exceeds its limit.
+			const fastInput = job.auto && job.retryStep && job.ingestKbps && job.output.mode === 'passthrough' &&
 				reason === 'Connection lost' && job.input.rate.read(performance.now()).kbps > job.ingestKbps;
+			const encoded = fastInput ? encodedKbps(job.input) : null;
+			const overRate = fastInput && (encoded == null || encoded > job.ingestKbps);
+			if (fastInput && !overRate) action = 'Encoded rate within ' + job.ingestKbps + ' kbps | ';
 			// FFmpeg can send frames and fill the queue while out_time_us is still zero.
 			// rate.last requires new bytes on this attempt, even after a reconnect.
 			const queueFull = reason === 'Upload fell behind';
@@ -923,6 +999,11 @@ class VideoRestream {
 			job.firstVideoMs = job.continuity.video;
 		}
 		const queued = pipe.writableLength + chunk.length;
+		if (job.summary) {
+			job.summary.peakBytes = Math.max(job.summary.peakBytes, queued);
+			const lag = uploadLag(job);
+			if (lag != null) job.summary.peakLag = Math.max(job.summary.peakLag, lag);
+		}
 		if (queued > BASE_OUTPUT_QUEUE) {
 			// Give manual YouTube passthrough more room to drain while FFmpeg is
 			// making progress. Keep Auto's earlier bitrate reduction and the stall timeout.
@@ -1009,7 +1090,9 @@ class VideoRestream {
 			this.saved.some(other => other !== entry && other.quality?.mode === 'transcode' &&
 				other.quality.height === output.height && other.quality.kbps === output.kbps &&
 				videoEncoder(other.encoder) === preset);
-		const audioMode = (input.audio || 'aac') === (whip ? 'opus' : 'aac') ? 'copy' : whip ? 'opus' : 'aac';
+		const forceAac = chunkcast && previousJob?.forceAac;
+		const copyAudio = !forceAac && (input.audio || 'aac') === (whip ? 'opus' : 'aac');
+		const audioMode = copyAudio ? 'copy' : whip ? 'opus' : 'aac';
 		const audioArgs = audioMode === 'copy' ? ['-c:a', 'copy', ...(whip ? [] : ['-bsf:a', 'aac_adtstoasc'])] :
 			['-c:a', whip ? 'libopus' : 'aac', '-ar', '48000', '-ac', '2', '-b:a', '128k'];
 		const child = this.run([
@@ -1023,7 +1106,7 @@ class VideoRestream {
 				// Wait for it before emitting the initialization viewers decode.
 				'-f', 'mp4', '-movflags', '+frag_keyframe+delay_moov+default_base_moof+skip_trailer',
 				// Leave space for MP4 overhead under Fastcast's 2 MB packet limit.
-				'-frag_duration', '400000', '-frag_size', '1200000', '-flush_packets', '1', 'pipe:1',
+				'-frag_duration', String(CHUNKCAST_FRAGMENT_MS * 1000), '-frag_size', '1200000', '-flush_packets', '1', 'pipe:1',
 			] : [
 				'-flvflags', 'no_duration_filesize',
 				...(whip ? ['-flush_packets', '1'] : ['-rw_timeout', String(UPLOAD_TIMEOUT_SECONDS * 1000000)]),
@@ -1052,7 +1135,9 @@ class VideoRestream {
 		const previousSeconds = previousJob?.seconds || 0;
 		const job = {
 			id, key, urlId, input, child, audioMode, pinned: !!entry.sourceHeight, videoEncoder: selected,
-			youtubeUpload, pipe: youtubeUpload ? youtubeUploadPipe(child.stdin) : child.stdin,
+			// Audio and hardware encoder fallbacks can happen in either order.
+			...(chunkcast && { forceAac, useCpu: previousJob?.useCpu }),
+			youtubeUpload, pipe: child.stdin,
 			retryStep: previousJob?.retryStep || 0, retrySince: previousJob?.retrySince, retryReason: previousJob?.retryReason,
 			service: entry.service, ingestKbps: INGEST_KBPS.get(entry.service),
 			transport: chunkcast ? 'Chunkcast' : whip ? 'WHIP' : new URL(url).protocol.slice(0, -1).toUpperCase(),
@@ -1060,6 +1145,13 @@ class VideoRestream {
 			auto, output, step: previousJob?.step ?? (copyVideo ? 0 : 1), retriedConnection: previousJob?.retriedConnection,
 			backlog: previousJob?.backlog,
 		};
+		if (youtubeUpload) {
+			job.pipe = youtubeUploadPipe(job);
+			job.summary = previousJob?.summary || {
+				started: performance.now(), peakBytes: 0, peakLag: null, drains: 0, resumes: 0, retries: 0, reconnects: 0,
+			};
+			if (previousJob?.retrySince != null) job.summary.retries++;
+		}
 		// Keep lifetime totals but don't carry throughput or the last output time
 		// into a fresh FFmpeg process that hasn't sent anything yet.
 		if (youtubeUpload && previousJob) {
@@ -1073,6 +1165,7 @@ class VideoRestream {
 			previousJob.whip?.close();
 			previousJob.chunkcast?.close();
 		}
+		if (!this.jobs.size) this.writeLog(SESSION_MARKER + app.getVersion());
 		input.jobs.add(job);
 		this.jobs.set(id, job);
 		if (share) input.shareTranscode(job, encoder => videoArgs(output, false, encoder, input.format?.fps));
@@ -1095,7 +1188,21 @@ class VideoRestream {
 					job.rate.started ??= Math.floor(performance.now() / 1000);
 					job.rate.add(stats.meshBytesSent + stats.relayIngestBytesSent - job.rate.bytes);
 				} else this.checkProgress(job);
-			}, message => this.finish(job, message, true));
+			}, (message, canRetryAudio) => {
+				if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
+				// AAC Main and HE-AAC can arrive as "aac". Only retry a rejected
+				// initialization, once, before anyone has a viewer link.
+				if (canRetryAudio && audioMode === 'copy' && !job.ended && !job.stopping && !job.encoderDeadline) {
+					this.record(job, 'Chunkcast rejected the media format. Retrying with AAC-LC audio.', true);
+					job.forceAac = job.waitingToReconnect = true;
+					clearTimeout(job.pipeDeadline);
+					clearInterval(job.monitor);
+					job.transcode?.remove(job);
+					child.kill('SIGKILL');
+					return this.reconnectDestination(job);
+				}
+				this.finish(job, message, true);
+			});
 		} else if (whip) {
 			const [endpoint, token] = url.split('\n');
 			job.whip = new WhipOutput(child.stdout, endpoint, token, () => {
@@ -1142,7 +1249,8 @@ class VideoRestream {
 				'Upload failed. Check the server and stream key, then start again.';
 			if (child.mediaError?.includes('libx264')) message = 'Choose another FFmpeg build or use Passthrough.';
 			else if (child.mediaError === TLS_CERTIFICATE_ERROR) message = 'Upload failed. Check the RTMPS server address and its certificate, then start again.';
-			else if (job.seconds > 0) message = 'Upload interrupted. Check the connection and start this destination again.';
+			else if (chunkcast && job.chunkcast?.watchUrl) message = 'FFmpeg stopped preparing video for Chunkcast. Start this destination again.';
+			else if (!chunkcast && job.seconds > 0) message = 'Upload interrupted. Check the connection and start this destination again.';
 			this.finish(job, message, true, child, code);
 		};
 		child.once('error', error => failed(error.code));
@@ -1156,8 +1264,14 @@ class VideoRestream {
 		child.once('close', (code, signal) => {
 			if (job.stopping) this.finish(job, 'Stopped');
 			else if (job.sourceError) this.finish(job, job.sourceError, true);
-			else if (code === 0 && job.ended) this.finish(job, 'Source ended');
-			else failed(code ?? signal);
+			else if (code === 0 && job.ended) {
+				// Keep Chunkcast links up for two fragment intervals after a clean
+				// source EOF. Stop and failure paths still close them immediately.
+				if (job.chunkcast?.connected && this.jobs.get(id) === job) {
+					clearTimeout(job.deadline);
+					job.deadline = setTimeout(() => this.finish(job, 'Source ended'), 2 * CHUNKCAST_FRAGMENT_MS);
+				} else this.finish(job, 'Source ended');
+			} else failed(code ?? signal);
 		});
 		createInterface({ input: whip || chunkcast ? child.stderr : child.stdout }).on('line', line => {
 			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
@@ -1188,6 +1302,18 @@ class VideoRestream {
 		this.notify();
 	}
 
+	checkUploadQueue(job) {
+		const queued = job.pipe.writableLength;
+		if (queued > BASE_OUTPUT_QUEUE && !job.uploadBehind) {
+			job.uploadBehind = true;
+			this.record(job, 'Upload queue growing | ' + uploadDetails(job));
+		} else if (job.uploadBehind && queued < 1024 * 1024) {
+			job.uploadBehind = false;
+			job.summary.drains++;
+			this.record(job, 'Upload queue drained | ' + uploadDetails(job));
+		}
+	}
+
 	checkProgress(job, details) {
 		if (job.stopping || job.ended || job.waitingToReconnect || (job.whip && !job.whip.connected)) return;
 		const now = performance.now();
@@ -1199,15 +1325,9 @@ class VideoRestream {
 		else if (job.input.recoveryTimer || now - job.input.rate.last >= STALL_MS) message = 'Waiting for source';
 		else if (job.frames === 0 || (job.lastVideo != null && now - job.lastVideo >= STALL_MS)) message = 'Waiting for video';
 		if (job.youtubeUpload) {
-			const queued = job.pipe.writableLength;
-			if (queued > BASE_OUTPUT_QUEUE && !job.uploadBehind) {
-				job.uploadBehind = true;
-				this.record(job, 'Upload queue growing | ' + uploadDetails(job));
-			} else if (job.uploadBehind && queued < 1024 * 1024) {
-				job.uploadBehind = false;
-				this.record(job, 'Upload queue drained | ' + uploadDetails(job));
-			}
+			this.checkUploadQueue(job);
 			if (message === 'Streaming' && job.retrySince != null && job.frames > 0) {
+				job.summary.reconnects++;
 				job.recovery = 'Reconnected after ' + ((now - job.retrySince) / 1000).toFixed(1) + ' s';
 				details = [job.recovery + ' on retry #' + job.retryStep, qualityLabel(job.output), details].filter(Boolean).join(' | ');
 				job.retrySince = null;
@@ -1258,7 +1378,12 @@ class VideoRestream {
 		job.transcode?.remove(job);
 		clearTimeout(job.encoderDeadline);
 		job.continuity?.close();
-		if (job.youtubeUpload) job.pipe.destroy();
+		if (job.youtubeUpload) {
+			// Progress polling stops at source EOF. Count the last drain only
+			// after a clean publisher exit, never on a cancelled or failed upload.
+			if (job.ended && !failed && !job.stopping && job.pipe.writableFinished) this.checkUploadQueue(job);
+			job.pipe.destroy();
+		}
 		job.whip?.close();
 		job.chunkcast?.close();
 		job.input.jobs.delete(job);
@@ -1272,7 +1397,7 @@ class VideoRestream {
 		if (child?.mediaError && Date.now() - child.mediaErrorTime < 30000) message = child.mediaError + '. ' + message;
 		const transfer = { bytes: job.rate.bytes, seconds: job.seconds };
 		const summary = transfer.bytes ? ' | ' + transfer.bytes + ' output bytes, ' + transfer.seconds + ' s' : '';
-		this.record(job, message + (code == null ? '' : ' [FFmpeg: ' + code + ']') + summary, failed);
+		this.record(job, message + (code == null ? '' : ' [FFmpeg: ' + code + ']') + summary + uploadSummary(job), failed);
 		this.results.set(job.id, { key: job.key, message, failed, transfer, output: job.output, ...(job.backlog && { backlog: job.backlog }) });
 		this.notify();
 	}
