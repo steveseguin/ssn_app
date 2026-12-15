@@ -66,8 +66,15 @@ const privatePath = /(^|\/)(?:\.[^/]+|credentials\.json|secrets?\.json|token\.js
 const unwantedFile = /\.(?:env|p8|pem|pfx|p12|key|crt|cer|jks|keychain(?:-db)?|mobileprovision|log|sqlite3?|db|har|bak|patch|diff|tmp|zip|dmg|pkg|msi|exe|dll|so(?:\.\d+)*|bare|ps1|cmd|bat|sh|map)$/i;
 const development = /(?:^|\/)(?:__tests__|tests?|spec|fixtures|benchmarks?|examples|coverage|scripts)\/|(?:^|\/)(?:tests?|benchmark|[^/]+\.(?:test|spec))\.[cm]?js$/i;
 
+// The library ships its catalog and artwork. Downloaded and imported audio stays outside the app.
+const musicFiles = new Set([
+	'resources/music/library.js', 'resources/music/playback.js', 'resources/music/player.js',
+	'resources/music/player.css', 'resources/music/catalog.json',
+	'resources/music/catalog-art.webp', 'resources/music/catalog-effects.webp',
+]);
+
 function isAppFile(file, top) {
-	return top.has(file) || file === 'tiktok-signing/electron-signer.js' ||
+	return top.has(file) || musicFiles.has(file) || file === 'tiktok-signing/electron-signer.js' ||
 		/^node_modules\//.test(file) ||
 		/^resources\/(?:[^/]+\.(?:js|css|html)|edge-tts-LICENSE\.txt|chunkcast\/[^/]+\.(?:svg|js|html)|youtube\/proto\/stream_list\.proto)$/.test(file) ||
 		/^resources\/social_stream_fallback\/(?:main|beta)\//.test(file) ||
@@ -83,6 +90,7 @@ function checkMacPackage(resources, arch) {
 	const required = new Set([
 		'bootstrap.js', 'main.js', 'index.html', 'resources/desktop-updater.js', 'resources/mac-updater.js',
 		'resources/mac-update-release.js', 'resources/desktop-update-signature.js', 'resources/video-restream.js',
+		...musicFiles,
 		'tts-worker.js', 'resources/tts-inference.js', 'resources/tts-cpu-graph.js', 'stt-worker.js', 'Kokoro-82M-ONNX/onnx/model_quantized.onnx',
 		'node_modules/@huggingface/transformers/dist/transformers.node.mjs',
 		'node_modules/onnxruntime-node/bin/napi-v3/darwin/' + arch + '/onnxruntime_binding.node',
