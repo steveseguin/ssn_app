@@ -19575,13 +19575,15 @@ function handleTtsWorkerMessage(worker, result) {
     if (result.error) {
         request.reject(normalizeTtsError(result.error, 'TTS request failed'));
     } else {
-        request.resolve(request.inference ? result.inference : result.wavBuffer);
-        // Only share a completed WAV with adjacent callers. Preserve queue
-        // order, separate IPC replies, and independent retries after errors.
-        if (!request.inference && result.wavBuffer?.byteLength > 44) {
-            while (ttsQueue.length && !ttsQueue[0].inference && sameKokoroLine(request.data, ttsQueue[0].data)) {
+        const audio = request.inference ? result.inference : result.wavBuffer;
+        request.resolve(audio);
+        // Each IPC caller receives its own copy. Only serve adjacent requests
+        // from completed audio so uploads, queue order and retries stay independent.
+        if (ttsQueue.length && (request.inference ? audio?.samples?.length : audio?.byteLength > 44)) {
+            const matches = request.inference ? require('./resources/tts-inference').canShareInference : sameKokoroLine;
+            while (ttsQueue.length && ttsQueue[0].inference === request.inference && matches(request.data, ttsQueue[0].data)) {
                 ttsCompletedRequestCount += 1;
-                ttsQueue.shift().resolve(result.wavBuffer);
+                ttsQueue.shift().resolve(audio);
             }
         }
     }

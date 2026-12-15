@@ -3,13 +3,14 @@
 const { createHash } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { availableParallelism, freemem } = require('node:os');
+const { isDeepStrictEqual } = require('node:util');
 
 // Only accept the exact graphs used in the shared speech worker. Kitten 2
 // includes its existing float CumSum adjustment. Never accept paths or URLs.
 const models = new Map([
 	// Kokoro 1939ad2, Q8 and full precision
-	['fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', { size: 92361116, optimize: true }],
-	['8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb', { size: 325532232 }],
+	['fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', { size: 92361116, optimize: true, shareSamples: true }],
+	['8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb', { size: 325532232, shareSamples: true }],
 	// Kitten 0.8 Nano, Micro and Mini
 	['f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc', { size: 24369971, optimize: true }],
 	['95481626fee1ba70ce683e69c534fc7cb38433c46ce42d3abbeafb4b9f1a4123', { size: 41384970, optimize: true }],
@@ -61,6 +62,13 @@ const models = new Map([
 	['17f58be9ccfdb33330a7cee6ebb4729458779f62fe030f8d1147f6135ba65e27', { size: 63221984, engine: 'piper' }], // uz_UZ-cv30fd02-medium
 	['411b513cd35975b4248cbaa8e3e5a9d9a3b8db6b77680b821e37b75d984be329', { size: 77061326, engine: 'piper' }], // cy_GB-bu_tts-medium
 ]);
+
+// Only the pinned Kokoro graphs opt in. Other engines can generate fresh
+// noise per run. Compare the complete parsed feeds, including voice style.
+function canShareInference(first, next) {
+	return !!first.ids && first.model === next.model && models.get(first.model)?.shareSamples === true &&
+		isDeepStrictEqual(first, next);
+}
 
 function finiteVector(values, length, limit) {
 	return Array.isArray(values) && values.length === length &&
@@ -349,4 +357,4 @@ async function infer(request) {
 	}
 }
 
-module.exports = { parseRequest, infer };
+module.exports = { parseRequest, infer, canShareInference };
