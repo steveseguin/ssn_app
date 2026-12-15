@@ -318,6 +318,7 @@ class VideoRestream {
 		this.jobs = new Map();
 		this.inputs = new Map();
 		this.results = new Map();
+		this.appVersion = app.getVersion();
 		this.logEntries = this.store.get('activity', []);
 		this.notify = notify;
 		let selected;
@@ -1165,7 +1166,7 @@ class VideoRestream {
 			previousJob.whip?.close();
 			previousJob.chunkcast?.close();
 		}
-		if (!this.jobs.size) this.writeLog(SESSION_MARKER + app.getVersion());
+		if (!this.jobs.size) this.writeLog(SESSION_MARKER + this.appVersion);
 		input.jobs.add(job);
 		this.jobs.set(id, job);
 		if (share) input.shareTranscode(job, encoder => videoArgs(output, false, encoder, input.format?.fps));

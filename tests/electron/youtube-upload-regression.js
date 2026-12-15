@@ -16,6 +16,7 @@ function publisher(t, mode = 'auto', platform = 'youtube') {
 	const relay = Object.assign(Object.create(VideoRestream.prototype), {
 		inputs, jobs: new Map(), results: new Map(), saved: [{ id: 'out', quality: { mode } }],
 		service: { isRunning: () => true, videoFeeds: { feeds: inputs } },
+		appVersion: 'test', logEntries: [], store: { set() {} },
 		executable: 'ffmpeg', destinationUrl: () => 'rtmp://127.0.0.1/live/test',
 		notify() {}, record() {},
 		run() {
@@ -35,6 +36,9 @@ function publisher(t, mode = 'auto', platform = 'youtube') {
 			job.child.stdout.destroy();
 			job.child.stdin.destroy();
 		});
+		const starts = relay.logEntries.filter(line => line.includes('Multistream session started'));
+		assert.equal(starts.length, 1, 'retries must stay in the same log session');
+		assert.match(starts[0], /Multistream session started \| SSApp test$/);
 		job.child.stdout.write(`frame=${frames}\ntotal_size=${bytes}\nout_time_us=${time}\nprogress=continue\n`);
 		return { job, retry: (reason = 'Upload fell behind') => relay.retryUpload(job, reason) };
 	};
