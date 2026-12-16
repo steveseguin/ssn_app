@@ -73,6 +73,9 @@ function createSourceSetup(title, description, fields, save) {
                 <button type="button" data-type="cancel">${translate("setup.cancel")}</button></div>
         </form></div>`);
     modal.querySelector('[data-type="cancel"]').onclick = () => closeModal();
+    const urlInput = modal.querySelector('#source-setup-input[type="text"]');
+    // Browse sites and saved sources prefill the field just after creating the form.
+    if (urlInput) queueMicrotask(() => protectSourceUrlInput(urlInput));
     modal.querySelector('form').onsubmit = async event => {
         event.preventDefault();
         try { await save(modal); } catch (error) {
@@ -272,7 +275,6 @@ function newOtherSourcePrompt(target = '', initialUrl = '') {
             revealAddedSource(await addOtherSourceFromUrl(target, url.href));
         });
     if (initialUrl) dialog.querySelector('input').value = initialUrl;
-    protectSourceUrlInput(dialog.querySelector('input'));
     if (!target) {
         const browse = document.createElement('button');
         browse.type = 'button';

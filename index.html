@@ -3952,7 +3952,6 @@
                 let response;
                 if (target === "facebook") {
                     const messageParts = [];
-                    if (errorMessage) messageParts.push(errorMessage);
                     messageParts.push("Enter a Facebook username, paste a Facebook Live/video URL, or paste the Facebook Gaming page URL.");
                     messageParts.push("A direct Live/video URL opens that video. A username automatically looks for that account's current live video; the Gaming page still lets you choose one manually.");
                     const allowSpacesForChannel = (target === 'youtube' || target === 'youtubeshorts' || target === 'rumble') && isChannelName;
@@ -3972,7 +3971,6 @@
                     isChannelName = false;
                 } else if (target === "youtube" || target === "youtubeshorts") {
                     const messageParts = [];
-                    if (errorMessage) messageParts.push(errorMessage);
                     messageParts.push('Enter a YouTube @handle, channel URL, or display name.');
                     messageParts.push('The stream must be live or upcoming and public for chat discovery to work.');
                     messageParts.push('@handles and channel URLs are more reliable than display-name search.');
@@ -3988,7 +3986,6 @@
                     });
                 } else if (target === "rumble") {
                     const messageParts = [];
-                    if (errorMessage) messageParts.push(errorMessage);
                     const allowSpacesForChannel = target === 'rumble' && isChannelName;
                     if (allowSpacesForChannel) {
                         messageParts.push('Channel names can include spaces when the channel option is enabled.');
@@ -4006,7 +4003,6 @@
                     });
                 } else if (target === "parti") {
                     const messageParts = [];
-                    if (errorMessage) messageParts.push(errorMessage);
                     messageParts.push('Enter a Parti profile URL, handle, numeric user ID, or popout-chat URL.');
                     messageParts.push('Examples: Mad_Dog_Music, https://parti.com/Mad_Dog_Music, or 627664.');
                     const promptOptions = {
@@ -4020,7 +4016,6 @@
                     isChannelName = false;
                 } else {
                     const messageParts = [];
-                    if (errorMessage && !exampleUrl && errorType !== 'kick-invalid') messageParts.push(errorMessage);
                     if (target === "kick") {
                         messageParts.push('Paste the Kick channel URL, like https://kick.com/koos-kaap, or enter only the URL slug, like koos-kaap.');
                         messageParts.push('Do not use the display name if it differs from the URL. Kick display names can use underscores while the URL slug uses hyphens.');

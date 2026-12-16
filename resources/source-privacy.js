@@ -28,10 +28,52 @@ function sourceDisplayUrl(value, nested = false) {
         });
 }
 
-function protectSourceUrlInput(input) {
-    const update = () => {
-        input.style.webkitTextSecurity = sourceDisplayUrl(input.value) !== input.value ? 'disc' : '';
-    };
+function shouldMaskSourceUrl(value, hideLinks = false) {
+    return sourceDisplayUrl(value) !== value ||
+        (hideLinks && /^\s*(?:[a-z][\w+.-]*:\/\/|www\.|[\w.-]+\.[\w-]+(?::\d+)?[/?#])/i.test(value));
+}
+
+function protectSourceUrlInput(input, { revealButton, privateInput, hideLinks } = {}) {
+    const usePassword = privateInput && !CSS.supports('-webkit-text-security', 'disc');
+    let timer;
+    function update() {
+        const value = input.value;
+        const mask = privateInput || shouldMaskSourceUrl(value, hideLinks);
+        if (!mask || !value) {
+            clearTimeout(timer);
+            timer = null;
+        }
+        if (usePassword) input.type = timer ? 'text' : 'password';
+        else input.style.webkitTextSecurity = mask && !timer ? 'disc' : '';
+        if (revealButton) {
+            revealButton.hidden = !mask || !value;
+            revealButton.textContent = timer ? 'Hide' : 'Reveal';
+            revealButton.setAttribute('aria-pressed', String(!!timer));
+            revealButton.title = timer ? 'Hide now' : 'Reveal for 10 seconds';
+        }
+    }
+
+    function hide() {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+        update();
+    }
+
+    if (revealButton) {
+        revealButton.onclick = () => {
+            if (timer) hide();
+            else {
+                timer = setTimeout(hide, 10000);
+                update();
+            }
+            input.focus();
+        };
+        window.addEventListener('blur', hide);
+        document.addEventListener('visibilitychange', hide);
+        input.addEventListener('paste', hide);
+        input.addEventListener('drop', hide);
+    }
     input.addEventListener('input', update);
     update();
     preserveMaskedSelection(input);
@@ -58,4 +100,4 @@ function preserveMaskedSelection(input) {
     input.addEventListener('cut', transfer);
 }
 
-if (typeof window === 'undefined' && typeof module !== 'undefined') module.exports = { sourceDisplayUrl };
+if (typeof window === 'undefined' && typeof module !== 'undefined') module.exports = { sourceDisplayUrl, shouldMaskSourceUrl };

@@ -37,6 +37,31 @@
         .dialog > * {
             flex-shrink: 0;
         }
+        .url-editor .dialog {
+            background: none;
+            border: 0;
+            padding: 0;
+        }
+        .url-editor h2 {
+            font-size: 16px;
+        }
+        .url-editor .button-row {
+            justify-content: flex-end;
+        }
+        .input-row {
+            display: flex;
+            gap: 10px;
+        }
+        #input {
+            min-width: 0;
+        }
+        #reveal {
+            background: #314359;
+            min-width: 90px;
+        }
+        #reveal:hover {
+            background: #405978;
+        }
         h2 {
             margin: 0;
             font-size: 24px;
@@ -119,7 +144,10 @@
             <h2 id="title"></h2>
             <p id="message"></p>
             <p id="errorMessage" class="error-message" role="alert"></p>
-            <input type="text" id="input" aria-labelledby="title" aria-describedby="message errorMessage" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <div class="input-row">
+                <input type="text" id="input" aria-labelledby="title" aria-describedby="message errorMessage" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+                <button id="reveal" type="button" aria-controls="input" hidden>Reveal</button>
+            </div>
             <!-- Add checkbox containers -->
             <div class="checkbox-container" id="shortsCheckbox">
                 <input type="checkbox" id="isShorts">
@@ -156,11 +184,20 @@
 			const errorElement = document.getElementById('errorMessage');
 			const inputElement = document.getElementById('input');
 			if (inputElement) {
-				if (data.privateInput === true) {
-					inputElement.type = 'password';
-					protectPrivateInput(inputElement);
+				if (data.urlEditor) {
+					document.body.classList.add('url-editor');
+					const buttons = document.querySelector('.button-row');
+					buttons.prepend(buttons.querySelector('.secondary'));
+					messageElement.hidden = true;
+					if (data.allowSearch) inputElement.placeholder = 'Enter URL or search term';
+					else inputElement.type = 'url';
 				}
 				inputElement.value = (typeof data.value === 'string') ? data.value : '';
+				protectSourceUrlInput(inputElement, {
+					privateInput: data.privateInput === true,
+					hideLinks: data.hideLinks,
+					revealButton: document.getElementById('reveal')
+				});
 				setTimeout(() => {
 					inputElement.focus();
 					inputElement.select();
@@ -241,7 +278,8 @@
 		}
 
         function submit() {
-             const inputValue = document.getElementById('input').value;
+			if (!inputElement.reportValidity()) return;
+			const inputValue = inputElement.value;
     
 			// If classic mode, just return the string
 			if (classic) {
@@ -276,6 +314,11 @@
             if (event.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape') {
                 event.preventDefault();
+                const reveal = document.getElementById('reveal');
+                if (reveal.getAttribute('aria-pressed') === 'true') {
+                    reveal.click();
+                    return;
+                }
                 cancel();
             } else if (event.key === 'Enter' && event.target === inputElement) {
                 event.preventDefault();

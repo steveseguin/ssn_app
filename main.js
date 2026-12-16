@@ -10,7 +10,7 @@ const { pathToFileURL, fileURLToPath } = require("url");
 const { getSocialStreamSourceUrls } = require('./resources/social-stream-source-mirrors');
 const { normalizeMissingOriginRule, applyMissingOriginRule } = require('./resources/signin-origin-rule');
 const { attachSourceBasicAuth } = require('./resources/source-basic-auth');
-const { sourceDisplayUrl } = require('./resources/source-privacy');
+const { sourceDisplayUrl, shouldMaskSourceUrl } = require('./resources/source-privacy');
 const {
     cleanVisibleString,
     firstNonEmptyVisibleString,
@@ -7672,6 +7672,7 @@ async function formatURL(inputURL, browserWindow) {
     }
 
     // If it doesn't look like a URL, ask the user what to do
+    const subject = shouldMaskSourceUrl(inputURL, getCachedSettings().hideyourlinks?.setting) ? 'This' : `"${inputURL}"`;
     const {
         response
     } = await dialog.showMessageBox(browserWindow, {
@@ -7679,7 +7680,7 @@ async function formatURL(inputURL, browserWindow) {
         buttons: ['Search', 'Treat as URL', 'Cancel'],
         defaultId: 2,
         title: 'Confirm Action',
-        message: `"${inputURL}" doesn't look like a URL. What would you like to do?`,
+        message: `${subject} doesn't look like a URL. What would you like to do?`,
     });
 
     if (response === 0) { // Search
@@ -8833,10 +8834,10 @@ function createCustomDialog(htmlFile, width, height, options = {}) {
         let win = new BrowserWindow({
             width: width,
             height: height,
-            frame: false,
+            frame: !!options.frame,
             transparent: false,
             backgroundColor: "#11161c",
-            resizable: false,
+            resizable: !!options.resizable,
             minimizable: false,
             maximizable: false,
             fullscreenable: false,
@@ -8844,7 +8845,7 @@ function createCustomDialog(htmlFile, width, height, options = {}) {
             modal: !!parentWindow,
             parent: parentWindow || undefined,
             show: false,
-            skipTaskbar: !!parentWindow,
+            skipTaskbar: !!parentWindow || !!options.skipTaskbar,
             autoHideMenuBar: true,
             webPreferences: {
                 nodeIntegration: true,
@@ -8854,7 +8855,7 @@ function createCustomDialog(htmlFile, width, height, options = {}) {
         });
         try { win.removeMenu(); } catch (_) { }
         // Workaround for Electron 36 frameless window titlebar issue
-        if (APPLY_WIN_FRAMELESS_WORKAROUND) {
+        if (!options.frame && APPLY_WIN_FRAMELESS_WORKAROUND) {
             // Apply initial fix after window is created
             setTimeout(() => {
                 if (win && !win.isDestroyed()) {
@@ -8917,6 +8918,31 @@ function createCustomDialog(htmlFile, width, height, options = {}) {
         console.error('Error creating custom dialog:', e);
         return null;
     }
+}
+
+// Use the same masked input as source setup. Only this dialog can answer its prompt.
+function showUrlEditor(value, { title = 'Edit the URL', allowSearch = false, fromContextMenu = false } = {}) {
+    return new Promise(resolve => {
+        const win = createCustomDialog('prompt.html', 640, 220, {
+            frame: true, skipTaskbar: true, resizable: fromContextMenu, alwaysOnTop: fromContextMenu
+        });
+        if (!win) return resolve(null);
+        win.setMinimumSize(390, 220);
+        win.once('closed', () => resolve(null));
+        win.webContents.ipc.once('prompt-response', (_event, result) => {
+            resolve(result);
+            win.close();
+        });
+        win.webContents.once('did-finish-load', () => {
+            win.setTitle(title);
+            win.webContents.send('prompt-data', {
+                title: 'URL', value, urlEditor: true, allowSearch,
+                hideLinks: !!getCachedSettings().hideyourlinks?.setting
+            });
+            win.show();
+            win.focus();
+        });
+    });
 }
 
 function handleZoom(window) {
@@ -10650,7 +10676,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
             promptWindow.webContents.once('did-finish-load', () => {
                 if (!promptWindow || promptWindow.isDestroyed()) return;
-                promptWindow.webContents.send('prompt-data', arg || {});
+                promptWindow.webContents.send('prompt-data', {
+                    ...arg, hideLinks: !!getCachedSettings().hideyourlinks?.setting
+                });
                 if (!promptWindow.isVisible()) {
                     promptWindow.show();
                 }
@@ -17238,18 +17266,7 @@ contextMenu({
             if (onTop) {
                 browserWindow.setAlwaysOnTop(false);
             }
-            prompt({
-                title: "Edit the URL",
-                label: "URL:",
-                value: URI,
-                inputAttrs: {
-                    type: "text",
-                    placeholder: "Enter URL or search term"
-                },
-                resizable: true,
-                type: "input",
-                alwaysOnTop: true,
-            })
+            showUrlEditor(URI, { allowSearch: true, fromContextMenu: true })
                 .then(async (r) => {
                     if (r === null) {
                         log("user cancelled");
@@ -17257,7 +17274,6 @@ contextMenu({
                             browserWindow.setAlwaysOnTop(true);
                         }
                     } else {
-                        log("result", r);
                         if (onTop) {
                             browserWindow.setAlwaysOnTop(true);
                         }
@@ -17287,25 +17303,12 @@ contextMenu({
             // Only show it when right-clicking text
             visible: true,
             click: () => {
-                log(browserWindow.webContents);
-                log(params);
-
                 var URI = params.frameURL;
                 var onTop = browserWindow.isAlwaysOnTop();
                 if (onTop) {
                     browserWindow.setAlwaysOnTop(false);
                 }
-                prompt({
-                    title: "Edit the target IFrame URL",
-                    label: "URL:",
-                    value: URI,
-                    inputAttrs: {
-                        type: "url",
-                    },
-                    resizable: true,
-                    type: "input",
-                    alwaysOnTop: true,
-                })
+                showUrlEditor(URI, { title: 'Edit the target IFrame URL', fromContextMenu: true })
                     .then((r) => {
                         if (r === null) {
                             log("user cancelled");
@@ -17313,7 +17316,6 @@ contextMenu({
                                 browserWindow.setAlwaysOnTop(true);
                             }
                         } else {
-                            log("result", r);
                             if (onTop) {
                                 browserWindow.setAlwaysOnTop(true);
                             }
@@ -21269,15 +21271,7 @@ function createMenu() {
                         if (mainWindow && mainWindow.webContents) {
 
                             const currentURL = mainWindow.webContents.getURL();
-                            prompt({
-                                title: 'Edit the URL',
-                                label: 'URL:',
-                                value: currentURL,
-                                inputAttrs: {
-                                    type: 'url'
-                                },
-                                type: 'input'
-                            }).then(r => {
+                            showUrlEditor(currentURL).then(r => {
                                 if (r !== null) {
                                     mainWindow.loadURL(r);
                                 }
