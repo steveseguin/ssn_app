@@ -133,8 +133,28 @@ async function run() {
 		await page.waitForFunction(() => window.stateManager?.initialized && !!stateManager.getSource('restored'));
 		const rollback = JSON.parse(fs.readFileSync(path.join(profile, 'settings-before-import.data'), 'utf8'));
 		assert.ok(JSON.parse(rollback.localStorage.socialStreamState).sources.some(([id]) => id === originalId));
+		// Reproduce a startup callback persisting the old source list between
+		// the rollback write and reload, even on a fast machine.
+		await page.evaluate(() => {
+			const setItem = Storage.prototype.setItem;
+			Storage.prototype.setItem = function(key, value) {
+				setItem.call(this, key, value);
+				if (this !== localStorage || key !== 'socialStreamState' || !value.includes('local_import_fixture')) return;
+				Storage.prototype.setItem = setItem;
+				queueMicrotask(() => {
+					stateManager.persist();
+					sessionStorage.setItem('rollbackWriteChecked', 'yes');
+				});
+			};
+		});
 		assert.strictEqual(await importFile(rollback), 'Settings Imported');
 		await page.waitForFunction(id => window.stateManager?.initialized && !!stateManager.getSource(id), originalId);
+		assert.strictEqual(await page.evaluate(() => sessionStorage.getItem('rollbackWriteChecked')), 'yes');
+		const savedAfterReload = await page.evaluate(() => {
+			const id = stateManager.addSource({ target: 'youtube', username: 'after_reload', autoActivate: false });
+			return JSON.parse(localStorage.getItem('socialStreamState')).sources.some(([key]) => key === id);
+		});
+		assert.strictEqual(savedAfterReload, true, 'New window must resume saving after rollback');
 		console.log('[review-recovery-e2e] PASS: scoped cookies/storage, repeated crash/reload recovery, rejected invalid imports, valid import, reusable session/user-agent export/restore, malformed library rejection, and rollback backup.');
 	} finally {
 		await app.close();

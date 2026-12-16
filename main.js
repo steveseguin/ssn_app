@@ -1130,6 +1130,7 @@ async function applyImportedSettingsLocalStorage(localStorageData) {
         `Object.keys(entries).forEach((key) => {\n` +
         `  try {\n` +
         `    localStorage.setItem(key, String(entries[key]));\n` +
+        `    if (key === 'socialStreamState' && window.stateManager) window.stateManager.settingsImportPendingReload = true;\n` +
         `    restored++;\n` +
         `  } catch (e) {}\n` +
         `});\n` +

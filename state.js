@@ -24,6 +24,7 @@ class StateManager {
         this.initialized = false;
         this.persistenceKey = 'socialStreamState';
         this.persistenceBatchDepth = 0;
+        this.settingsImportPendingReload = false;
     }
 
     // Helper to check if platform supports WebSockets
@@ -870,7 +871,9 @@ class StateManager {
 
     // Persist state to localStorage
     persist() {
-        if (this.persistenceBatchDepth > 0) return;
+        // Startup callbacks can still change the page or source order after
+        // import. Only the new renderer owns the imported source list.
+        if (this.settingsImportPendingReload || this.persistenceBatchDepth > 0) return;
         try {
             const toSave = {
                 sources: Array.from(this.state.sources.entries()),
