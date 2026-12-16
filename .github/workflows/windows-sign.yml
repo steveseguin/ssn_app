@@ -113,9 +113,11 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          $exe = (Get-Item unpacked/socialstream.exe).FullName
-          & powershell.exe -NoProfile -NonInteractive -File $env:WINDOWS_SIGNER $exe
-          if ($LASTEXITCODE) { throw 'App signing failed' }
+          foreach ($file in 'socialstream.exe', 'resources/app.asar.unpacked/chunkcast/chunkcast-publish.exe') {
+            $exe = (Get-Item -LiteralPath "unpacked/$file").FullName
+            & powershell.exe -NoProfile -NonInteractive -File $env:WINDOWS_SIGNER $exe
+            if ($LASTEXITCODE) { throw "Signing failed for $file" }
+          }
           ./node_modules/.bin/electron-builder.cmd --win --x64 --config .github/windows/builder.cjs --prepackaged unpacked --publish=never
           if ($LASTEXITCODE) { throw 'Windows packaging failed' }
           if (@(Get-ChildItem dist/*.exe).Count -ne 2) { throw 'Expected installer and portable downloads' }
@@ -189,7 +191,7 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Verify the signed app inside the installer
+      - name: Verify the app and Chunkcast publisher inside the installer
         shell: pwsh
         run: |
           $setup = (Get-Item signed/socialstreamninja-setup-*.exe).FullName
@@ -199,9 +201,13 @@ jobs:
           if (!$payload) { throw 'Missing NSIS payload' }
           7z x $payload -oapp -y
           if ($LASTEXITCODE) { throw 'Could not unpack app' }
-          $sig = Get-AuthenticodeSignature app/socialstream.exe
-          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') {
-            throw 'Untrusted app in installer'
+          foreach ($file in 'socialstream.exe', 'resources/app.asar.unpacked/chunkcast/chunkcast-publish.exe') {
+            $path = (Get-Item -LiteralPath "app/$file").FullName
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') {
+              throw "Untrusted file in installer: $file"
+            }
+            "$file SHA-256 $((Get-FileHash -LiteralPath $path).Hash)" >> $env:GITHUB_STEP_SUMMARY
           }
       - name: Validate update metadata and exercise offline recovery
         shell: pwsh
