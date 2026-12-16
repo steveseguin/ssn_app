@@ -1,0 +1,44 @@
+name: Prepare signed Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      signing_run:
+        description: 'Original Windows signing run ID'
+        required: true
+        type: string
+      verify_run:
+        description: 'Optional successful verification-only retry ID for those exact files'
+        type: string
+        default: ''
+      release_tag:
+        description: 'Optional expected release tag'
+        type: string
+        default: ''
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  preview:
+    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main' && github.actor == 'steveseguin' && github.triggering_actor == 'steveseguin'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Verify the original signed downloads and prepare release files
+        id: plan
+        uses: steveseguin/desktop-studio-mixer/.github/actions/windows-release@c76a5e7fd4e8d5f87a4f994eeb55d89e7eb4a09c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_RUN: ${{ inputs.signing_run }}
+          VERIFY_RUN: ${{ inputs.verify_run }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_MODE: preview
+      - name: Save release file hashes and provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release-plan
+          path: windows-release-plan.json
+          if-no-files-found: error
+          retention-days: 30

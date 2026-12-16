@@ -2,6 +2,11 @@ name: Build and sign Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      social_stream_sha:
+        description: 'Full tested Social Stream beta commit for a numbered release. Blank uses main for evaluation.'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -30,10 +35,18 @@ jobs:
       - name: Create unpacked x64 application
         shell: pwsh
         env:
-          SSN_SOCIALSTREAM_BRANCH: main
+          SSN_SOCIALSTREAM_BRANCH: ${{ inputs.social_stream_sha != '' && 'beta' || 'main' }}
           SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
+          SSN_SOCIALSTREAM_REVISION: ${{ inputs.social_stream_sha }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
+          if ($env:SSN_SOCIALSTREAM_REVISION) {
+            if ($env:SSN_SOCIALSTREAM_REVISION -cnotmatch '^[0-9a-f]{40}$' -or
+                (Get-Content package.json -Raw | ConvertFrom-Json).version -eq '0.0.0') {
+              throw 'Use a numbered desktop version and the full lowercase SHA of a tested beta commit'
+            }
+            "Review Social Stream beta commit $env:SSN_SOCIALSTREAM_REVISION for the numbered release." >> $env:GITHUB_STEP_SUMMARY
+          }
           npm.cmd install --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'Install failed' }
           npm.cmd run prebuild:win32
@@ -127,6 +140,12 @@ jobs:
           } finally {
             if (Test-Path -LiteralPath $cert) { Remove-Item -LiteralPath $cert }
           }
+      - name: Preserve the source revision alongside the signed release files
+        if: inputs.social_stream_sha != ''
+        shell: pwsh
+        env:
+          SOURCE_REVISION: ${{ inputs.social_stream_sha }}
+        run: Set-Content dist/social-stream-revision.txt $env:SOURCE_REVISION -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-windows
@@ -137,6 +156,7 @@ jobs:
             dist/socialstreamninja_win_*.zip
             dist/latest.yml
             dist/windows-rollout.txt
+            dist/social-stream-revision.txt
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
