@@ -129,7 +129,9 @@ const BASE_PATTERNS = [
     '/overlays/photos/thumbs/heartland-sunset.webp',
     '/overlays/photos/thumbs/basement-arcade.webp',
     '/themes/previews/chat/*.webp',
+    '/themes/previews/featured/*.webp',
     '/themes/previews/reactions/*.webp',
+    '/themes/previews/viewers/*.webp',
     '/themes/reaction-styles.css',
     '/themes/collections.css',
     '/themes/illustrated-packs/**',
@@ -176,6 +178,7 @@ const BASE_PATTERNS = [
     // The dock imports the worker runtime even for native CPU inference.
     // Keep its local backends, voice tables and license notices together.
     '/thirdparty/neural-tts/**',
+    '/thirdparty/kitten-tts/**',
     // Multilingual Kokoro and on-demand Piper both use the phonemizer.
     // Classic Piper downloads its selected voice separately.
     '/thirdparty/piper/piper-o91UDS6e.js',
@@ -194,7 +197,6 @@ const BASE_PATTERNS = [
 
 const TTS_PATTERNS = [
     '/thirdparty/group*',
-    '/thirdparty/kitten-tts/**',
     '/thirdparty/kitten_tts_nano_v0_1.onnx',
     '/thirdparty/kokoro-bundle.es.js',
     '/thirdparty/kokoro-bundle.es.ext.js',

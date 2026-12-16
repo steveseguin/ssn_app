@@ -24,9 +24,9 @@ const cases = [
  { name: 'kokoro-worker', provider: 'kokoro', settings: { background: true, voiceName: 'af_heart', device: 'wasm' } },
  { name: 'kokoro-full', provider: 'kokoro', settings: { background: true, voiceName: 'af_heart', device: 'wasm', dtype: 'fp32' } },
  { name: 'kokoro-stream', provider: 'kokoro', settings: { stream: true, voiceName: 'af_heart', device: 'wasm' } },
+ { name: 'kokoro-auto', provider: 'kokoro', settings: { background: true, voiceName: 'af_heart', device: 'auto', dtype: 'auto' } },
  ...(process.env.SSAPP_TTS_GPU === '1' ? [
   { name: 'kokoro-gpu', provider: 'kokoro', settings: { background: true, voiceName: 'af_heart', device: 'webgpu', dtype: 'fp16' } },
-  { name: 'kokoro-auto', provider: 'kokoro', settings: { background: true, voiceName: 'af_heart', device: 'auto', dtype: 'auto' } }
  ] : []),
 ];
 (async () => {
@@ -54,7 +54,7 @@ const cases = [
     await main.evaluate(url => ipcRenderer.sendSync('createWindow', {url, visible:true, muted:false}), url);
     page = await pending;
     page.on('console', message => { if(message.type()==='error') result.errors.push(message.text().slice(0,500)); });
-    await page.waitForLoadState('load');
+    await page.waitForLoadState('domcontentloaded');
     const cdp = await app.context().newCDPSession(page);
     const evaluate = async (fn, arg) => {
      const r = await cdp.send('Runtime.evaluate', {expression:`(${fn.toString()})(${JSON.stringify(arg)})`,awaitPromise:true,returnByValue:true});

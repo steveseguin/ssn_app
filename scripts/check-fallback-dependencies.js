@@ -9,6 +9,8 @@ const requiredSpeechFiles = [
     'neural-tts/ort-wasm-simd-threaded.mjs', 'neural-tts/ort-wasm-simd-threaded.wasm',
     'neural-tts/ort-wasm-simd-threaded.asyncify.mjs',
     'neural-tts/ort-wasm-simd-threaded.asyncify.part1.bin', 'neural-tts/ort-wasm-simd-threaded.asyncify.part2.bin',
+    'kitten-tts/kitten-tts-lib.js', 'kitten-tts/kitten_tts_nano_v0_1.onnx', 'kitten-tts/voices.json',
+    'kitten-tts/ort-wasm-simd-threaded.jsep.wasm', 'kitten-tts/LICENSE', 'kitten-tts/NOTICE',
     'piper/piper-o91UDS6e.js', 'piper/piper_phonemize.data', 'piper/piper_phonemize.wasm', 'piper/piper-tts-proper.js',
     'ort.min.js', 'ort-wasm.wasm', 'ort-wasm-simd.wasm'
 ].map(file => 'thirdparty/' + file);

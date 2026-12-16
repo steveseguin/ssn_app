@@ -98,7 +98,7 @@ function ffmpeg(args) {
 // Preserve millisecond presentation timestamps instead of rounding to the nearest nominal frame.
 function receiver(url) {
 	const child = ffmpeg([
-		'-listen', '1', '-threads', '2', '-i', url, '-map', '0:v:0', '-map', '0:a:0',
+		'-listen', '1', '-timeout', '20', '-threads', '2', '-i', url, '-map', '0:v:0', '-map', '0:a:0',
 		'-vf', 'scale=32:18:flags=fast_bilinear,format=gray', '-filter_threads', '1', '-threads:v', '1',
 		'-enc_time_base:v', '1/1000', '-fps_mode', 'passthrough', '-ac', '1', '-f', 'framecrc', '-',
 	]);
