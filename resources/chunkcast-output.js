@@ -10,6 +10,8 @@ const { app, MessageChannelMain, WebContentsView } = require('electron');
 const MAX_FRAGMENT = 8 * 1024 * 1024;
 // Only surface known SDK failures. Never put raw helper output or a signed link in the log.
 const NATIVE_ERRORS = new Map([
+	['expected fragmented MP4 with H.264 video, AAC-LC audio or both', 'format-error'],
+	['no complete startup fragment (video requires an H.264 keyframe)', 'fragment-error'],
 	['expected fragmented MP4 with H.264 video and optional AAC-LC audio', 'format-error'],
 	['no complete H.264 keyframe fragment', 'fragment-error'],
 	['Chunkcast connection failed after retries', 'connect-error'],

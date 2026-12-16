@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const sdk = 'github.com/steveseguin/chunkcast-sdk/go@v0.1.0-beta.2';
+const sdk = 'github.com/steveseguin/chunkcast-sdk/go@v0.1.0-beta.4';
 
 // Collect notices from the same target-specific dependency graph as the binary.
 function writeNotices(directory, options) {

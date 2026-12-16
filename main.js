@@ -8920,6 +8920,20 @@ function createCustomDialog(htmlFile, width, height, options = {}) {
     }
 }
 
+// Reload recreates the form and its masking controls. Only populate the local prompt page.
+function setupPromptWindow(win, data, windowTitle) {
+    const promptUrl = pathToFileURL(path.join(__dirname, 'prompt.html')).href;
+    win.webContents.on('did-finish-load', () => {
+        if (win.isDestroyed() || win.webContents.getURL() !== promptUrl) return;
+        if (windowTitle) win.setTitle(windowTitle);
+        win.webContents.send('prompt-data', {
+            ...data, hideLinks: !!getCachedSettings().hideyourlinks?.setting
+        });
+        if (!win.isVisible()) win.show();
+        win.focus();
+    });
+}
+
 // Use the same masked input as source setup. Only this dialog can answer its prompt.
 function showUrlEditor(value, { title = 'Edit the URL', allowSearch = false, fromContextMenu = false } = {}) {
     return new Promise(resolve => {
@@ -8933,15 +8947,7 @@ function showUrlEditor(value, { title = 'Edit the URL', allowSearch = false, fro
             resolve(result);
             win.close();
         });
-        win.webContents.once('did-finish-load', () => {
-            win.setTitle(title);
-            win.webContents.send('prompt-data', {
-                title: 'URL', value, urlEditor: true, allowSearch,
-                hideLinks: !!getCachedSettings().hideyourlinks?.setting
-            });
-            win.show();
-            win.focus();
-        });
+        setupPromptWindow(win, { title: 'URL', value, urlEditor: true, allowSearch }, title);
     });
 }
 
@@ -10674,16 +10680,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 promptWindow.focus();
             });
 
-            promptWindow.webContents.once('did-finish-load', () => {
-                if (!promptWindow || promptWindow.isDestroyed()) return;
-                promptWindow.webContents.send('prompt-data', {
-                    ...arg, hideLinks: !!getCachedSettings().hideyourlinks?.setting
-                });
-                if (!promptWindow.isVisible()) {
-                    promptWindow.show();
-                }
-                promptWindow.focus();
-            });
+            setupPromptWindow(promptWindow, arg);
 
             ipcMain.on('prompt-response', onPromptResponse);
 

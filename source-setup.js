@@ -74,8 +74,11 @@ function createSourceSetup(title, description, fields, save) {
         </form></div>`);
     modal.querySelector('[data-type="cancel"]').onclick = () => closeModal();
     const urlInput = modal.querySelector('#source-setup-input[type="text"]');
-    // Browse sites and saved sources prefill the field just after creating the form.
-    if (urlInput) queueMicrotask(() => protectSourceUrlInput(urlInput));
+    if (urlInput) {
+        const hideLinks = !!ipcRenderer.sendSync('fromPopup', { cmd: 'getSettings' })?.settings?.hideyourlinks?.setting;
+        // Browse sites and saved sources prefill the field just after creating the form.
+        queueMicrotask(() => protectSourceUrlInput(urlInput, { hideLinks }));
+    }
     modal.querySelector('form').onsubmit = async event => {
         event.preventDefault();
         try { await save(modal); } catch (error) {
