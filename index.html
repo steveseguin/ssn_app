@@ -1014,6 +1014,7 @@
     <script type="text/javascript" src="ebay.js"></script>
     <script type="text/javascript" src="seller-streams.js"></script>
     <script type="text/javascript" src="resources/meshcast-playback.js"></script>
+    <script type="text/javascript" src="resources/source-privacy.js"></script>
     <script type="text/javascript" src="source-setup.js"></script>
     <script type="text/javascript" src="resources/source-picker.js"></script>
     <script type="text/javascript" src="resources/video-restream-ui.js"></script>
@@ -2389,11 +2390,18 @@
 
             element.querySelector("[data-sourceicon]").src = getSourceIconUrl(source.target);
             element.querySelector("[data-sourceicon]").title = source.siteName || source.target || "unknown";
-            element.querySelector("[data-channelname]").textContent = sourceRowName(source);
-            element.querySelector("[data-sourcename]").textContent = source.videoId || "";
+            element.querySelector("[data-channelname]").textContent = sourceDisplayUrl(sourceRowName(source));
+            element.querySelector("[data-sourcename]").textContent = sourceDisplayUrl(source.videoId || "");
             const sourceUrlInput = element.querySelector("[data-sourceurl]");
             if (sourceUrlInput) {
-                sourceUrlInput.value = applyYouTubeChatTheme(source, source.url || "");
+                const url = applyYouTubeChatTheme(source, source.url || "");
+                sourceUrlInput.value = sourceDisplayUrl(url);
+                sourceUrlInput.oncopy = sourceUrlInput.value === url ? null : event => {
+                    if (!event.clipboardData || sourceUrlInput.selectionStart !== 0 ||
+                        sourceUrlInput.selectionEnd !== sourceUrlInput.value.length) return;
+                    event.clipboardData.setData("text/plain", url);
+                    event.preventDefault();
+                };
                 sourceUrlInput.disabled = !isYouTubeTarget(source.target);
                 sourceUrlInput.classList.toggle("hidden", !source.url);
             }
@@ -4280,6 +4288,7 @@
         async function newRumbleApiTrackerPrompt(initialUrl = '') {
             const input = window.prompt({
                 title: "Paste the Rumble Live Stream API URL",
+                privateInput: true,
                 message: "You can get it from https://rumble.com/account/livestream-api\n\nThis URL includes a private key. Keep it private.",
                 value: initialUrl
             });
@@ -8320,7 +8329,7 @@
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.dataset.findId = source.id;
-                    button.textContent = label;
+                    button.textContent = sourceDisplayUrl(label);
                     const exact = [name, source.siteName, site?.name, platform, source.target]
                         .some(value => typeof value === 'string' && value.toLowerCase() === query);
                     (exact ? exactMatches : matches).appendChild(button);
@@ -12013,6 +12022,8 @@
             `;
 
             showModal(cleanTikTokSigningMenuContent(menuContent));
+            const serviceUrlInput = document.getElementById(serviceUrlInputId);
+            if (serviceUrlInput) protectSourceUrlInput(serviceUrlInput);
             renderTikTokSigningResults(sourceId);
             startTikTokStatusPolling(sourceId);
             if (providerValue === 'local') {

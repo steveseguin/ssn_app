@@ -4202,7 +4202,7 @@ input:checked + .slider:before {
 .tiktok-signing-dialog button { margin: 4px 0; white-space: normal; }
 .source-setup input::placeholder,
 .tiktok-signing-dialog input::placeholder { color: #a5b4c7; opacity: 1; }
-.source-setup input[type="text"],
+.source-setup input[type="text"], .source-setup input[type="password"],
 .tiktok-signing-dialog input { direction: ltr; text-align: start; }
 .entry[data-target="tiktok"] .mode-selector {
   display: grid !important;

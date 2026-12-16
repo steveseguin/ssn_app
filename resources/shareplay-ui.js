@@ -124,7 +124,7 @@
 			<details id="shareplayDeveloperSetup" class="source-setup-help">
 				<summary>Developer setup</summary>
 				<label for="shareplayClientId">OAuth client ID</label>
-				<input id="shareplayClientId" type="text" autocomplete="off" spellcheck="false" aria-describedby="shareplayClientHelp">
+				<input id="shareplayClientId" type="password" autocomplete="off" spellcheck="false" aria-describedby="shareplayClientHelp">
 				<p id="shareplayClientHelp">SSN's public client is ready to use. Change this only to test another client issued by SharePlay.</p>
 				<div id="shareplayTestCredentials" hidden>
 					<label for="shareplayClientSecret">Test client secret</label>
@@ -145,6 +145,7 @@
 		element('shareplayForget').addEventListener('click', forget);
 		element('shareplayAdd').addEventListener('click', addSource);
 		element('shareplayAccount').addEventListener('change', () => setBusy(busy));
+		protectPrivateInput(element('shareplayClientId'));
 		element('shareplayClientId').addEventListener('input', updateClientFields);
 		modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
 		modal.addEventListener('keydown', (event) => {

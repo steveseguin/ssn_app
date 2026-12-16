@@ -135,6 +135,7 @@
             </div>
         </div>
     </div>
+    <script src="resources/source-privacy.js"></script>
     <script>
 		const { ipcRenderer } = require('electron');
 		var classic = true;
@@ -155,6 +156,10 @@
 			const errorElement = document.getElementById('errorMessage');
 			const inputElement = document.getElementById('input');
 			if (inputElement) {
+				if (data.privateInput === true) {
+					inputElement.type = 'password';
+					protectPrivateInput(inputElement);
+				}
 				inputElement.value = (typeof data.value === 'string') ? data.value : '';
 				setTimeout(() => {
 					inputElement.focus();

@@ -301,6 +301,7 @@
 		find("[data-close]").onclick = () => closeModal();
 		search.focus();
 		search.value = initialValue;
+		protectSourceUrlInput(search);
 		custom.disabled = true;
 		const data = await loadDirectory(current);
 		if (!modal.isConnected) return;
@@ -462,6 +463,7 @@
 			fieldLabel.textContent = label;
 			if (connection) fieldLabel.hidden = input.hidden = true;
 			input.value = fixed ? item.url : value;
+			protectSourceUrlInput(input);
 			input.readOnly = fixed;
 			find("[data-edit]").hidden = !fixed;
 			find("[data-edit]").onclick = () => { setup(site, input.value); find("#site-input").select(); };

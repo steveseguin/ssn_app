@@ -440,7 +440,7 @@ class TikTokAuth {
         label: 'Session ID:',
         value: '',
         inputAttrs: {
-          type: 'text'
+          type: 'password', autocomplete: 'off'
         },
         type: 'input'
       }, this.mainWindow);
@@ -453,7 +453,7 @@ class TikTokAuth {
         label: 'tt-target-idc (needed for an authenticated connection):',
         value: '',
         inputAttrs: {
-          type: 'text'
+          type: 'password', autocomplete: 'off'
         },
         type: 'input'
       }, this.mainWindow);

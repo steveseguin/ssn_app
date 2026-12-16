@@ -166,7 +166,7 @@ function showTikfinityDockSetup(sourceId = null) {
         <p><a href="https://app.tikfinity.com/overlays/obs-docks" target="_blank" rel="noopener">Open TikFinity OBS Docks</a>
             · <a href="https://socialstream.ninja/docs/tikfinity-setup.html#dock" target="_blank" rel="noopener">Setup guide</a></p>`,
         `<label for="source-setup-input">OBS Dock URL</label>
-        <input id="source-setup-input" type="text" required aria-label="OBS Dock URL" autocomplete="off" spellcheck="false" placeholder="https://widgets.tikfinity.com/…">
+        <input id="source-setup-input" type="password" required aria-label="OBS Dock URL" autocomplete="off" spellcheck="false" placeholder="https://widgets.tikfinity.com/…">
         <p>Keep this link private. To change a running source, stop it first.</p>`,
         async dialog => {
             const url = normalizeTikfinityDockUrl(dialog.querySelector('input').value);
@@ -187,6 +187,7 @@ function showTikfinityDockSetup(sourceId = null) {
                 revealAddedSource(await addOtherSourceFromUrl('tikfinity', url, 'TikFinity Activity Feed'));
             }
         });
+    protectPrivateInput(modal.querySelector('input'));
     if (source) {
         modal.querySelector('input').value = source.url || '';
         modal.querySelector('[type="submit"]').textContent = 'Save OBS Dock URL';
@@ -271,6 +272,7 @@ function newOtherSourcePrompt(target = '', initialUrl = '') {
             revealAddedSource(await addOtherSourceFromUrl(target, url.href));
         });
     if (initialUrl) dialog.querySelector('input').value = initialUrl;
+    protectSourceUrlInput(dialog.querySelector('input'));
     if (!target) {
         const browse = document.createElement('button');
         browse.type = 'button';

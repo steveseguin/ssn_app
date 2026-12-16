@@ -10,6 +10,7 @@ const { pathToFileURL, fileURLToPath } = require("url");
 const { getSocialStreamSourceUrls } = require('./resources/social-stream-source-mirrors');
 const { normalizeMissingOriginRule, applyMissingOriginRule } = require('./resources/signin-origin-rule');
 const { attachSourceBasicAuth } = require('./resources/source-basic-auth');
+const { sourceDisplayUrl } = require('./resources/source-privacy');
 const {
     cleanVisibleString,
     firstNonEmptyVisibleString,
@@ -11104,7 +11105,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     resizable: !forceWin10Compatibility,
                     frame: frame,
                     autoHideMenuBar: false,
-                    title: url.replace("https://", "").split("#")[0].slice(0, 50),
+                    title: sourceDisplayUrl(url).replace("https://", "").split("#")[0].slice(0, 50),
                 };
             } else {
                 var config = {
@@ -11125,7 +11126,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     resizable: !forceWin10Compatibility,
                     frame: frame,
                     autoHideMenuBar: false,
-                    title: url.replace("https://", "").split("#")[0].slice(0, 50),
+                    title: sourceDisplayUrl(url).replace("https://", "").split("#")[0].slice(0, 50),
                 };
             }
             applyPlatformWindowCompatibility(config);
@@ -14542,7 +14543,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 transparent: false,
                 frame: true,
                 autoHideMenuBar: false,
-                title: args.url.replace("https://", "").slice(0, 50),
+                title: sourceDisplayUrl(args.url).replace("https://", "").slice(0, 50),
             });
             //log(args);
             view.args = args;
