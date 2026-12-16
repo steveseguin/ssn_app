@@ -64,6 +64,11 @@ function parseNamedSourceInput(target, value) {
     return { username, url: definition.base + encodeURIComponent(username) + definition.suffix };
 }
 
+function getSourceSetupPrivacy() {
+    const settings = ipcRenderer?.sendSync('fromPopup', { cmd: 'getSettings' })?.settings;
+    return { hideLinks: !!settings?.hideyourlinks?.setting };
+}
+
 function createSourceSetup(title, description, fields, save) {
     const modal = showModal(`<div class="modal-content source-setup" role="dialog" aria-labelledby="source-setup-title">
         <h2 id="source-setup-title">${title}</h2>${description}
@@ -74,11 +79,8 @@ function createSourceSetup(title, description, fields, save) {
         </form></div>`);
     modal.querySelector('[data-type="cancel"]').onclick = () => closeModal();
     const urlInput = modal.querySelector('#source-setup-input[type="text"]');
-    if (urlInput) {
-        const hideLinks = !!ipcRenderer.sendSync('fromPopup', { cmd: 'getSettings' })?.settings?.hideyourlinks?.setting;
-        // Browse sites and saved sources prefill the field just after creating the form.
-        queueMicrotask(() => protectSourceUrlInput(urlInput, { hideLinks }));
-    }
+    // Browse sites and saved sources prefill the field just after creating the form.
+    if (urlInput) queueMicrotask(() => protectSourceUrlInput(urlInput, getSourceSetupPrivacy()));
     modal.querySelector('form').onsubmit = async event => {
         event.preventDefault();
         try { await save(modal); } catch (error) {

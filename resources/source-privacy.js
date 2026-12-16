@@ -29,8 +29,11 @@ function sourceDisplayUrl(value, nested = false) {
 }
 
 function shouldMaskSourceUrl(value, hideLinks = false) {
-    return sourceDisplayUrl(value) !== value ||
-        (hideLinks && /^\s*(?:[a-z][\w+.-]*:\/\/|www\.|[\w.-]+\.[\w-]+(?::\d+)?[/?#])/i.test(value));
+    if (sourceDisplayUrl(value) !== value) return true;
+    if (!hideLinks) return false;
+    // Keep the host and path hidden while the user edits or cuts the URL scheme.
+    return /^\s*(?:[a-z][\w+.-]*:\/\/|www\.)/i.test(value) ||
+        /(?:^\s*|\/)[\w.-]+\.[\w-]+(?::\d+)?[/?#]/.test(value);
 }
 
 function protectSourceUrlInput(input, { revealButton, privateInput, hideLinks } = {}) {
