@@ -1,0 +1,11 @@
+{
+  "name": "ssapp-windows-packager",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "archiver": "8.0.0",
+    "electron-builder": "26.16.1",
+    "js-yaml": "4.3.2"
+  }
+}

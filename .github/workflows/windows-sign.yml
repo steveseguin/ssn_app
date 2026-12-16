@@ -1,0 +1,200 @@
+name: Build and sign Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-signing
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main' && github.actor == 'steveseguin'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.review.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+          ssh-key: ${{ secrets.SUBMODULE_SSH_KEY }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Create unpacked x64 application
+        shell: pwsh
+        env:
+          SSN_SOCIALSTREAM_BRANCH: main
+          SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm.cmd install --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          npm.cmd run prebuild:win32
+          if ($LASTEXITCODE) { throw 'Resource preparation failed' }
+          ./node_modules/.bin/electron-builder.cmd --win --x64 --dir --config .github/windows/builder.cjs --publish=never
+          if ($LASTEXITCODE) { throw 'App build failed' }
+          if (!(Test-Path dist/win-unpacked/socialstream.exe)) { throw 'Missing app' }
+          7z a -tzip -mx=1 "$env:RUNNER_TEMP/input.zip" './dist/win-unpacked/*'
+      - name: Record exact signing input
+        id: review
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "$env:RUNNER_TEMP/input.zip").Hash
+          "digest=$hash" >> $env:GITHUB_OUTPUT
+          "Review commit $env:GITHUB_SHA and input.zip SHA-256 $hash before approving signing." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signing-input
+          path: ${{ runner.temp }}/input.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  sign:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 40
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signing-input
+          path: ${{ runner.temp }}
+      - name: Verify approved input
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.build.outputs.digest }}
+        run: |
+          if ((Get-FileHash "$env:RUNNER_TEMP/input.zip").Hash -cne $env:EXPECTED) { throw 'Signing input changed' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install only locked packaging tools without lifecycle scripts
+        shell: pwsh
+        run: |
+          npm.cmd ci --prefix .github/windows --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Packaging tools unavailable' }
+          New-Item -ItemType Junction -Path node_modules -Target (Resolve-Path .github/windows/node_modules).Path | Out-Null
+          7z x "$env:RUNNER_TEMP/input.zip" -ounpacked -y
+      - uses: steveseguin/desktop-studio-mixer/.github/actions/windows-signing@9f304098f597259ba51179558791bec1111a2bed
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the app, package NSIS targets and sign the downloads
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          $exe = (Get-Item unpacked/socialstream.exe).FullName
+          & powershell.exe -NoProfile -NonInteractive -File $env:WINDOWS_SIGNER $exe
+          if ($LASTEXITCODE) { throw 'App signing failed' }
+          ./node_modules/.bin/electron-builder.cmd --win --x64 --config .github/windows/builder.cjs --prepackaged unpacked --publish=never
+          if ($LASTEXITCODE) { throw 'Windows packaging failed' }
+          if (@(Get-ChildItem dist/*.exe).Count -ne 2) { throw 'Expected installer and portable downloads' }
+      - name: Preserve pinned update signatures on the final installer
+        shell: pwsh
+        env:
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_PFX_BASE64: ${{ secrets.WIN_CSC_PFX_BASE64 }}
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP "ssapp-$([guid]::NewGuid()).pfx"
+          try {
+            [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WIN_CSC_PFX_BASE64))
+            Remove-Item Env:WIN_CSC_PFX_BASE64
+            $env:SSAPP_SIGNING_CERT = $cert
+            node .github/windows/update.cjs
+            if ($LASTEXITCODE) { throw 'Installer update signing failed' }
+            if ((node -p "require('./package.json').version") -ne '0.0.0') {
+              $policy = node scripts/windows-update-release.js sign dist prerelease 100
+              if ($LASTEXITCODE) { throw 'Rollout signing failed' }
+              $policy | Set-Content dist/windows-rollout.txt -Encoding utf8NoBOM
+            }
+          } finally {
+            if (Test-Path -LiteralPath $cert) { Remove-Item -LiteralPath $cert }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: |
+            dist/socialstreamninja-*.exe
+            dist/socialstreamninja-*.exe.sig
+            dist/socialstreamninja-*.exe.blockmap
+            dist/socialstreamninja_win_*.zip
+            dist/latest.yml
+            dist/windows-rollout.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: sign
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows
+          path: signed
+      - name: Check final downloads
+        shell: pwsh
+        run: |
+          $exes = @(Get-ChildItem signed -Recurse -Filter *.exe -File)
+          if (!$exes.Count) { throw 'No signed executables' }
+          foreach ($file in $exes) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') {
+              throw "Missing trusted signature on $file"
+            }
+            "$($file.Name) SHA-256 $((Get-FileHash $file.FullName).Hash)" >> $env:GITHUB_STEP_SUMMARY
+          }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify the signed app inside the installer
+        shell: pwsh
+        run: |
+          $setup = (Get-Item signed/socialstreamninja-setup-*.exe).FullName
+          7z x $setup -oouter -r 'app-64.7z' -y
+          if ($LASTEXITCODE) { throw 'Could not unpack installer' }
+          $payload = (Get-ChildItem outer -Recurse -Filter app-64.7z).FullName
+          if (!$payload) { throw 'Missing NSIS payload' }
+          7z x $payload -oapp -y
+          if ($LASTEXITCODE) { throw 'Could not unpack app' }
+          $sig = Get-AuthenticodeSignature app/socialstream.exe
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') {
+            throw 'Untrusted app in installer'
+          }
+      - name: Validate update metadata and exercise offline recovery
+        shell: pwsh
+        run: |
+          npm.cmd install --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          if ((node -p "require('./package.json').version") -ne '0.0.0') {
+            node scripts/check-windows-update.js signed
+            if ($LASTEXITCODE) { throw 'Update validation failed' }
+          }
+          $env:SSAPP_TEST_APP = (Resolve-Path app/socialstream.exe).Path
+          $env:SSAPP_TEST_EXECUTABLE = $env:SSAPP_TEST_APP
+          $env:SSAPP_TEST_BUNDLED = '1'
+          npm.cmd run test:offline-assets:e2e
+          if ($LASTEXITCODE) { throw 'Offline assets failed' }
+          npm.cmd run test:source-mirrors:e2e
