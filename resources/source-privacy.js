@@ -1,15 +1,17 @@
 'use strict';
 
 // Only mask URL labels and window titles. Keep the original URL for navigation and copying.
-function sourceDisplayUrl(value, nested = false) {
+function sourceDisplayUrl(value, nested = false, markPositions = false) {
     // Keep query values masked even while the user edits the start of the URL.
     if (typeof value !== "string" || !/[?&#/]/.test(value)) return value;
     const ssn = /(?:^|\/\/)(?:beta\.)?socialstream\.ninja\//i.test(value);
+    // Mark positions only while building a copyable field. Titles keep their fixed redactions.
+    const hide = (part, prefix) => prefix + (markPositions ? "\0".repeat(part.length - prefix.length) : "********");
     return value
-        .replace(/(\/\/)[^/?#\s@]+@/g, "$1********@")
-        .replace(/((?:^|\/\/)(?:widgets\.tikfinity\.com|tikfinity\.zerody\.one|[\w.-]+\.tikfinity-browser-source\.com)\/)[^\s]+/i, "$1********")
-        .replace(/(\/webhooks?\/)[^?#&\s]+/gi, "$1********")
-        .replace(/((?:^|\/\/)io\.socialstream\.ninja\/)[^/?#&\s]+/gi, "$1********")
+        .replace(/(\/\/)[^/?#\s@]+(?=@)/g, hide)
+        .replace(/((?:^|\/\/)(?:widgets\.tikfinity\.com|tikfinity\.zerody\.one|[\w.-]+\.tikfinity-browser-source\.com)\/)[^\s]+/i, hide)
+        .replace(/(\/webhooks?\/)[^?#&\s]+/gi, hide)
+        .replace(/((?:^|\/\/)io\.socialstream\.ninja\/)[^/?#&\s]+/gi, hide)
         .replace(/([?&#][^?&#=]+=)([^&#\s]+)/g, (part, prefix, raw) => {
             let name = prefix;
             try { name = decodeURIComponent(name); } catch (_) {}
@@ -17,15 +19,43 @@ function sourceDisplayUrl(value, nested = false) {
             if (/^(?:pubkey|publickey|hotkey|autoauth|autostartauth|twitchhostedoauth)$/.test(name)) return part;
             const privateValue = /(?:key|clientid|token|secret|auth|authresult|authorization|signature|session|sessionid|password|obspw|jwt|cookie|webhook(?:relay)?(?:url)?|credential|codeverifier|bearer|capability)(?:value)?\d*$|^(?:sig|code|pwd|pass|pw|authcode|hmac|accessid|accesskeyid|privateid|ssn\d*)$/.test(name);
             if (privateValue || (ssn && /^(?:s|id|room|roomid|streamid|singular)\d*$/.test(name))) {
-                return prefix + "********";
+                return hide(part, prefix);
             }
             if (!nested && /[%?/:]/.test(raw)) {
                 let endpoint = raw;
                 try { endpoint = decodeURIComponent(raw); } catch (_) {}
-                if (sourceDisplayUrl(endpoint, true) !== endpoint) return prefix + "********";
+                if (sourceDisplayUrl(endpoint, true) !== endpoint) return hide(part, prefix);
             }
             return part;
         });
+}
+
+function setSourceUrlField(input, url) {
+    url = String(url || "");
+    const mask = "••••••••";
+    const ranges = [];
+    let delta = 0;
+    input.value = sourceDisplayUrl(url, false, true).replace(/\0+/g, (hidden, start) => {
+        ranges.push({ at: start - delta, start, end: start + hidden.length });
+        delta += hidden.length - mask.length;
+        return mask;
+    });
+    function originalOffset(position, end) {
+        let shift = 0;
+        for (const range of ranges) {
+            if (position <= range.at) break;
+            if (position < range.at + mask.length) return end ? range.end : range.start;
+            shift = range.end - range.at - mask.length;
+        }
+        return position + shift;
+    }
+    input.oncopy = !ranges.length ? null : event => {
+        if (event.defaultPrevented || !event.clipboardData || input.selectionStart === input.selectionEnd) return;
+        const from = originalOffset(input.selectionStart, false);
+        const to = originalOffset(input.selectionEnd, true);
+        event.clipboardData.setData("text/plain", url.slice(from, to));
+        event.preventDefault();
+    };
 }
 
 function shouldMaskSourceUrl(value, hideLinks = false) {

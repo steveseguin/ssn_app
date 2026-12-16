@@ -2395,13 +2395,7 @@
             const sourceUrlInput = element.querySelector("[data-sourceurl]");
             if (sourceUrlInput) {
                 const url = applyYouTubeChatTheme(source, source.url || "");
-                sourceUrlInput.value = sourceDisplayUrl(url);
-                sourceUrlInput.oncopy = sourceUrlInput.value === url ? null : event => {
-                    if (!event.clipboardData || sourceUrlInput.selectionStart !== 0 ||
-                        sourceUrlInput.selectionEnd !== sourceUrlInput.value.length) return;
-                    event.clipboardData.setData("text/plain", url);
-                    event.preventDefault();
-                };
+                setSourceUrlField(sourceUrlInput, url);
                 sourceUrlInput.disabled = !isYouTubeTarget(source.target);
                 sourceUrlInput.classList.toggle("hidden", !source.url);
             }
