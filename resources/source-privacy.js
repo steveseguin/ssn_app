@@ -71,12 +71,12 @@ function shouldMaskSourceUrl(value, hideLinks = false) {
         /(?:^\s*|\/)[\w.-]+\.[\w-]+(?::\d+)?[/?#]/.test(value);
 }
 
-function protectSourceUrlInput(input, { revealButton, privateInput, hideLinks } = {}) {
+function protectSourceUrlInput(input, { revealButton, privateInput, hideLinks, isPageUrl } = {}) {
     const usePassword = privateInput && !CSS.supports('-webkit-text-security', 'disc');
     let timer;
     function update() {
         const value = input.value;
-        const mask = privateInput || shouldMaskSourceUrl(value, hideLinks);
+        const mask = privateInput || shouldMaskSourceUrl(value, hideLinks) || (hideLinks && isPageUrl?.(value));
         if (!mask || !value) {
             clearTimeout(timer);
             timer = null;

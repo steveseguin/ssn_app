@@ -29,14 +29,40 @@ async function run() {
 		const page = await app.firstWindow();
 		page.setDefaultTimeout(90000);
 		await page.waitForFunction(() => window.stateManager?.initialized && typeof configReady !== 'undefined' && configReady);
-		await page.locator('button[onclick="showSourcePicker()"]').click();
 		const picker = page.locator('.site-picker');
-		await picker.locator('[data-custom]').click();
-		await picker.locator('#site-input').fill(url);
-		await picker.locator('#site-manual').selectOption('twitch');
-		assert.equal(await picker.locator('#site-input').evaluate(el => getComputedStyle(el).webkitTextSecurity), 'disc');
-		assert.doesNotMatch(await picker.innerText(), /example\.invalid/);
-		await picker.locator('[data-close]').click();
+		async function checkPicker(hidden) {
+			await page.locator('button[onclick="showSourcePicker()"]').click();
+			const search = picker.locator('input[type="search"]');
+			const input = picker.locator('#site-input');
+			const addresses = [url, 'private.example.invalid', 'localhost/room', '[::1]/room', '例子.test/room'];
+			async function checkMask(field, value, masked) {
+				await field.fill(value);
+				assert.equal(await field.inputValue(), value);
+				const style = await field.evaluate(el => getComputedStyle(el).webkitTextSecurity);
+				assert.equal(style, masked ? 'disc' : 'none', value);
+				if (masked) {
+					const copied = await field.evaluate(el => {
+						el.select();
+						const clipboardData = new DataTransfer();
+						el.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
+						return clipboardData.getData('text/plain');
+					});
+					assert.equal(copied, value);
+				}
+			}
+			for (const address of addresses) await checkMask(search, address, hidden);
+			await checkMask(search, 'Twitch', false);
+			await picker.locator('[data-custom]').click();
+			await picker.locator('#site-manual').selectOption('twitch');
+			for (const address of addresses) {
+				await checkMask(input, address, hidden);
+				assert(await picker.locator('button[type="submit"]').isEnabled());
+				if (hidden) assert.doesNotMatch(await picker.innerText(), /example\.invalid|localhost|::1|xn--/);
+			}
+			await checkMask(input, 'https://example.invalid/?session=private', true);
+			await picker.locator('[data-close]').click();
+		}
+		await checkPicker(true);
 
 		const id = await page.evaluate(url => stateManager.addSource({
 			target: 'youtube', username: 'privacy_test', url, autoActivate: false,
@@ -62,10 +88,11 @@ async function run() {
 			await toggle.evaluate(el => el.click());
 			assert.equal(await toggle.isChecked(), hidden);
 			await checkRow(hidden);
+			await checkPicker(hidden);
 		}
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await checkRow(true);
-		console.log('PASS', runtime.version, 'Custom URL, saved source privacy, live popup toggles and reload');
+		console.log('PASS', runtime.version, 'Browse sites, Custom URL masking and copying, saved source privacy, live popup toggles and reload');
 	} finally {
 		if (app) await app.close();
 		fs.rmSync(profile, { recursive: true, force: true });

@@ -301,7 +301,8 @@
 		find("[data-close]").onclick = () => closeModal();
 		search.focus();
 		search.value = initialValue;
-		const privacy = getSourceSetupPrivacy();
+		// Include addresses the picker accepts without a scheme, such as localhost/chat.
+		const privacy = { ...getSourceSetupPrivacy(), isPageUrl: value => !!parseSourcePageUrl(value.trim()) };
 		protectSourceUrlInput(search, privacy);
 		custom.disabled = true;
 		const data = await loadDirectory(current);
