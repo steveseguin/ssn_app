@@ -432,7 +432,7 @@ Add an inactive Twitch source:
 }
 ```
 
-Start and stop a source:
+To start or stop a source, replace `SOURCE_ID` with its ID. In **Sources and Settings**, open the source's gear menu and choose **Copy source ID**. Scripts can read the same `id` from the `sources` list in `GET /api/v1/status`.
 
 ```json
 {"action":"startSource","value":{"sourceId":"SOURCE_ID"}}

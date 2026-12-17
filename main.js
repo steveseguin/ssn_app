@@ -9850,10 +9850,15 @@ function isSourceListUrl(url) {
     catch (_) { return false; }
 }
 
+function isSourceListFrame(event) {
+    return mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+        && event.senderFrame === event.sender.mainFrame && isSourceListUrl(event.senderFrame?.url);
+}
+
+ipcMain.handle('ssapp:local-control-enabled', event => controlApiEnabled && isSourceListFrame(event));
+
 function requireSourceListFrame(event) {
-    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
-        || event.senderFrame !== event.sender.mainFrame
-        || !isSourceListUrl(event.senderFrame.url)) {
+    if (!isSourceListFrame(event)) {
         throw new Error('Open the source settings in SSApp.');
     }
 }

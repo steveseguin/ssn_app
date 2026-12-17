@@ -538,6 +538,7 @@
             <div class="settings-menu-item" onclick="openSessionSettings(this)">
                 🔐 <span data-i18n="session.title">Browser Session Settings</span>
             </div>
+            <div class="settings-menu-item" data-copy-source-id onclick="copySourceId(this)" title="Copy this source's ID for the Local Control API">Copy source ID</div>
             <div class="settings-menu-item hidden" onclick="signinViaChrome(this)" data-signin-chrome>
                 🌐 Sign in via Chrome (experimental)
             </div>
@@ -7391,9 +7392,12 @@
             });
         }
 
+        let localControlEnabled = false;
+
         function populateSourceSettingsMenu(menu, source) {
             const contents = document.getElementById('sourceSettingsMenuContents');
             for (const section of contents.children) menu.appendChild(section.cloneNode(true));
+            if (!localControlEnabled) menu.querySelector('[data-copy-source-id]').remove();
             const target = source.target;
             const mode = source.connectionMode || 'classic';
             for (const item of menu.querySelectorAll('.connection-modes .settings-menu-item')) {
@@ -7402,6 +7406,19 @@
             menu.querySelector('[data-action="classic-mode"]').classList.toggle('hidden', target === 'tiktok');
             menu.querySelector('[data-wss]').classList.toggle('hidden', target === 'tiktok' ||
                 !(target && (target.startsWith('youtube') || platformSupportsWebSocket(target))));
+        }
+
+        async function copySourceId(item) {
+            const source = stateManager.getSource(item.closest('.entry').dataset.sourceId);
+            if (!source || !localControlEnabled) return;
+            const menu = item.closest('.settings-menu');
+            setSettingsMenuOpen(menu._ssappSettingsTrigger, menu, false, { restoreFocus: true });
+            try {
+                await navigator.clipboard.writeText(source.id);
+                Toast.success('Local Control API', 'Source ID copied.');
+            } catch (_) {
+                Toast.error('Local Control API', 'Could not copy the source ID.');
+            }
         }
 
         function updateTikTokAutoFallbackMenuItem(settingsMenu, source) {
@@ -13775,6 +13792,8 @@
 
         // DOMContentLoaded Listener
         document.addEventListener('DOMContentLoaded', async function () {
+            // The source list URL is available for the main process frame check after navigation.
+            const localControls = ipcRenderer?.invoke('ssapp:local-control-enabled').catch(() => false);
             let pendingUserSessionImport = null;
             try {
                 const result = await ipcRenderer.invoke('getPendingUserSessionImport');
@@ -13800,6 +13819,7 @@
             }
 
             document.documentElement.classList.toggle('hide-source-links', getSourceSetupPrivacy().hideLinks);
+            localControlEnabled = (await localControls) === true;
             await stateManager.init();
             syncLocalVideoFeeds();
             stateManager.on('stateImported', () => syncLocalVideoFeeds());
