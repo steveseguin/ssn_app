@@ -17,6 +17,9 @@ const mac = process.platform === 'darwin' ? require('./mac-updater') : null;
 const SETTINGS = mac ? 'desktopUpdates.mac' : 'desktopUpdates';
 const STATUS = mac ? 'desktopUpdateState.mac.' + process.arch + '.' : 'desktopUpdateState.';
 const CURRENT_TTL = 15 * 60000;
+// A cold start under Rosetta can take over 10 seconds to read the 100-release
+// response even after GitHub sends its headers. Keep the install check separate.
+const RELEASE_LIST_TIMEOUT_MS = mac && app.runningUnderARM64Translation ? 30000 : 10000;
 const DOWNLOAD_IDLE_MS = 45000;
 const PARTIAL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 
@@ -95,7 +98,7 @@ async function fetchReleases(suffix, store, timeout = 10000) {
 }
 
 async function findRelease(prereleases, store) {
-	const releases = await fetchReleases('?per_page=100', store);
+	const releases = await fetchReleases('?per_page=100', store, RELEASE_LIST_TIMEOUT_MS);
 	const selected = selectRelease(releases, app.getVersion(), prereleases);
 	// A long run of prereleases can push the last stable release off page one.
 	if (!prereleases && !selected && releases.length === 100 && !selectRelease(releases, '0.0.0', false)) {
