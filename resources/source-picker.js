@@ -541,8 +541,8 @@
 							if (!typing && !help.hidden) help.open = true;
 						} else {
 							target = chosen.id === "meshcast" ? "" : routes[0]?.file || chosen.id;
-							if (generated) message = url.href;
-							else if (!routes.length && target) message = "Use " + chosen.name + " on " + url.hostname;
+							if (generated) message = privacy.hideLinks ? chosen.name + " channel recognized" : url.href;
+							else if (!routes.length && target) message = "Use " + chosen.name + (privacy.hideLinks ? " on this site" : " on " + url.hostname);
 							else if (url.pathname === "/" && !url.search && !url.hash && ["stream", "event"].includes(chosen.kind)
 								&& !["megaphonetv", "onlinechurch"].includes(chosen.id)) {
 								homepage = true;

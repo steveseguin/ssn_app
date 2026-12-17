@@ -3473,6 +3473,13 @@ function getCachedSettings() {
     return {};
 }
 
+function syncSourceLinkPrivacy(previous, next) {
+    const hideLinks = !!next?.hideyourlinks?.setting;
+    if (hideLinks === !!previous?.hideyourlinks?.setting || !mainWindow || mainWindow.isDestroyed()) return;
+    // A background reply can arrive while the main renderer is closing.
+    try { mainWindow.webContents.send('source-link-privacy', hideLinks); } catch (_) { }
+}
+
 function getEffectiveSettingsForSources() {
     const settings = getCachedSettings();
     if (Date.now() < temporarySourceViewerCountUntil && !settings.showviewercount) {
@@ -11493,6 +11500,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 	                    delete normalizedValue.settings;
 	                }
 	            }
+	            if (normalizedValue.settings) syncSourceLinkPrivacy(cachedState.settings, normalizedValue.settings);
 	            cachedState = { ...cachedState, ...normalizedValue };
 	            if (shouldClearPassword) {
 	                delete cachedState.password;
@@ -11634,6 +11642,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 	            sanitized[key] = val;
 	        });
 	        const captureChanged = typeof sanitized.state === 'boolean' && sanitized.state !== cachedState.state;
+	        if (sanitized.settings) syncSourceLinkPrivacy(cachedState.settings, sanitized.settings);
 	        cachedState = { ...cachedState, ...sanitized };
 	        if (captureChanged) chromeChat.syncState();
 	        if (shouldClearPassword) {
@@ -18698,6 +18707,7 @@ function applyPersistedStateFieldsFromResponse(value, sourceTag = "fromBackgroun
 		} else if (incomingCount === 0 && existingCount > 0) {
 			log(`[${sourceTag}] Blocking empty settings overwrite (existing: ${existingCount})`);
 		} else if (!areSettingsSnapshotsEqual(cachedState.settings, value.settings)) {
+			syncSourceLinkPrivacy(existingSettings, value.settings);
 			cachedState.settings = value.settings;
 			changed = true;
 		}

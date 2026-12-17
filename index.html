@@ -1635,6 +1635,9 @@
             if (!ipcRenderer || ipcRendererListenersBound) {
                 return;
             }
+            ipcRenderer.on('source-link-privacy', (_event, hideLinks) => {
+                document.documentElement.classList.toggle('hide-source-links', hideLinks);
+            });
             ipcRenderer.on('app:clear-all-sources', () => {
                 try {
                     clearAllSources();
@@ -2390,8 +2393,8 @@
 
             element.querySelector("[data-sourceicon]").src = getSourceIconUrl(source.target);
             element.querySelector("[data-sourceicon]").title = source.siteName || source.target || "unknown";
-            element.querySelector("[data-channelname]").textContent = sourceDisplayUrl(sourceRowName(source));
-            element.querySelector("[data-sourcename]").textContent = sourceDisplayUrl(source.videoId || "");
+            setSourceLabel(element.querySelector("[data-channelname]"), sourceRowName(source));
+            setSourceLabel(element.querySelector("[data-sourcename]"), source.videoId || "");
             const sourceUrlInput = element.querySelector("[data-sourceurl]");
             if (sourceUrlInput) {
                 const url = applyYouTubeChatTheme(source, source.url || "");
@@ -8318,7 +8321,7 @@
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.dataset.findId = source.id;
-                    button.textContent = sourceDisplayUrl(label);
+                    setSourceLabel(button, label);
                     const exact = [name, source.siteName, site?.name, platform, source.target]
                         .some(value => typeof value === 'string' && value.toLowerCase() === query);
                     (exact ? exactMatches : matches).appendChild(button);
@@ -13776,6 +13779,7 @@
                 Toast.error('Import Error', 'Failed to apply imported session settings and sources');
             }
 
+            document.documentElement.classList.toggle('hide-source-links', getSourceSetupPrivacy().hideLinks);
             await stateManager.init();
             syncLocalVideoFeeds();
             stateManager.on('stateImported', () => syncLocalVideoFeeds());

@@ -248,6 +248,7 @@ function testLinuxWindowVisibility() {
 		installFramePump: () => { pumpInstalls += 1; }
 	});
 	new vm.Script([
+		extractFunctionSource(mainSource, 'updateHiddenTwitchDecorations'),
 		extractFunctionSource(mainSource, 'stealthHideView'),
 		extractFunctionSource(mainSource, 'stealthShowView'),
 		'this.visibility = { stealthHideView, stealthShowView };'
@@ -313,7 +314,10 @@ function testLinuxWindowVisibility() {
 	parkResult = true;
 	assert.strictEqual(context.visibility.stealthHideView(windowsView.view), true);
 	assert.strictEqual(windowsView.view.__ss_visible, false);
-	assert.strictEqual(parkCalls, 1, 'non-Linux hide should continue using verified off-screen parking');
+	assert.strictEqual(parkCalls, 1, 'Windows hide should continue using verified off-screen parking');
+	assert.strictEqual(context.visibility.stealthShowView(windowsView.view), true);
+	assert.strictEqual(windowsView.view.__ss_visible, true);
+	assert.strictEqual(windowsView.state.skipTaskbar, false);
 }
 
 // The frame pump replaces requestAnimationFrame on third-party chat pages, so its

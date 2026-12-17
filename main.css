@@ -2301,6 +2301,11 @@ button.group-control[data-group-visible="false"] {
   display: block !important;
 }
 
+.hide-source-links .entry input[data-sourceurl],
+.hide-source-links .source-link-label {
+  filter: blur(6px);
+}
+
 .entry input[data-sourceurl] {
   background: rgba(0, 0, 0, 0.4) !important;
   color: #ffffff !important;

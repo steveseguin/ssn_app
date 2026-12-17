@@ -1,6 +1,6 @@
 {
   "name": "SocialStream",
-  "version": "0.4.72",
+  "version": "0.4.73",
   "description": "Standalone version of Social Stream Ninja",
   "author": "Steve Seguin <steve@seguin.email>",
   "desktopName": "socialstreamninja.desktop",
@@ -31,6 +31,7 @@
     "test:mac-window:e2e": "node tests/electron/mac-window-restore-e2e.js",
     "test:mac-source-crash:e2e": "node tests/electron/source-storage-crash-e2e.js",
     "test:source-dialog-accessibility:e2e": "node tests/electron/source-dialog-accessibility-e2e.js",
+    "test:source-privacy:e2e": "node tests/electron/source-privacy-e2e.js",
     "test:navigation-accessibility:e2e": "node tests/electron/navigation-accessibility-e2e.js",
     "test:linux-practical:e2e": "node tests/electron/linux-practical-e2e.js",
     "test:review-lifecycle:e2e": "node tests/electron/review-lifecycle-e2e.js",

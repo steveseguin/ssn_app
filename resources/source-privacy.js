@@ -30,6 +30,11 @@ function sourceDisplayUrl(value, nested = false, markPositions = false) {
         });
 }
 
+function setSourceLabel(element, value) {
+    element.textContent = sourceDisplayUrl(value);
+    element.classList.toggle("source-link-label", /(?:^|\s)(?:[a-z][\w+.-]*:\/\/|www\.|[\w.-]+\.[\w-]+[/?#])/i.test(value));
+}
+
 function setSourceUrlField(input, url) {
     url = String(url || "");
     const mask = "••••••••";
