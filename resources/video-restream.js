@@ -312,7 +312,7 @@ function persistentDestination(entry) {
 }
 
 class VideoRestream {
-	constructor(service, sessionDirectory, notify) {
+	constructor(service, sessionDirectory, notify, publish) {
 		this.service = service;
 		this.store = new Store({ cwd: sessionDirectory, name: 'video-restream' });
 		this.saved = this.store.get('destinations', []);
@@ -321,6 +321,9 @@ class VideoRestream {
 		this.jobs = new Map();
 		this.inputs = new Map();
 		this.results = new Map();
+		this.lastRuns = new Map();
+		this.inputIds = new WeakMap();
+		this.publish = publish;
 		this.appVersion = app.getVersion();
 		this.logEntries = this.store.get('activity', []);
 		this.notify = notify;
@@ -330,6 +333,69 @@ class VideoRestream {
 			if (savedPath) selected = safeStorage.decryptString(Buffer.from(savedPath, 'base64'));
 		} catch (_) {}
 		this.executable = findFFmpeg(selected);
+	}
+
+	// The underlying feed key can be part of a private playback URL.
+	inputId(key) {
+		const feed = key === 'rtmp-input' ? this.rtmp : key === 'encoder-input' ? this.encoder : this.service.videoFeeds.feeds.get(key);
+		if (!feed) return null;
+		if (!this.inputIds.has(feed)) this.inputIds.set(feed, randomUUID());
+		return this.inputIds.get(feed);
+	}
+
+	health(job, now = performance.now()) {
+		const stats = job.summary;
+		return {
+			inputId: job.inputId, runId: job.runId, state: job.state, attempt: job.attempt,
+			firstOutputAt: job.firstOutputAt ?? null,
+			activeEncoder: job.output.mode === 'transcode' ? job.videoEncoder : null,
+			encoderFallback: job.encoderFallback, mode: job.output.mode,
+			receivedKbps: job.input.rate.read(now).kbps, encodedKbps: encodedKbps(job.input) ?? null,
+			outgoingKbps: job.rate.read(now).kbps, queuedBytes: job.pipe.writableLength,
+			queueLimitBytes: uploadLimit(job), uploadLagMs: job.youtubeUpload ? uploadLag(job) : null,
+			delay: job.delay ?? null, incidentId: job.incidentId ?? null,
+			retryReason: job.waitingToReconnect ? job.retryReason || null : null,
+			retryIn: job.retryAt ? Math.max(0, Math.ceil((job.retryAt - now) / 1000)) : null,
+			...(stats && { peakQueuedBytes: stats.peakBytes, peakUploadLagMs: stats.peakLag, drains: stats.drains,
+				resumes: stats.resumes, retries: stats.retries, reconnects: stats.reconnects }),
+		};
+	}
+
+	emitChange(job, type, extra) {
+		if (!this.publish) return;
+		this.publish('restream.' + type, { eventId: randomUUID(), destinationId: job.id, ...this.health(job), ...extra });
+	}
+
+	setState(job, state, extra) {
+		if (job.state === state) return;
+		job.state = state;
+		this.emitChange(job, state, extra);
+	}
+
+	// Reuse the existing progress check. Keep a warning open through spikes and missing samples.
+	checkDelay(job, now, streaming) {
+		const lag = streaming ? uploadLag(job) : null;
+		if (lag == null || now - job.lastDelayCheck > 6000) {
+			job.warningSince = job.criticalSince = job.clearSince = null;
+		}
+		job.lastDelayCheck = now;
+		if (lag == null) return;
+		job.warningSince = lag >= 15000 ? job.warningSince ?? now : null;
+		job.criticalSince = lag >= 45000 ? job.criticalSince ?? now : null;
+		job.clearSince = lag < 5000 ? job.clearSince ?? now : null;
+		if (job.delay && job.clearSince != null && now - job.clearSince >= 15000) {
+			job.delay = null;
+			this.emitChange(job, 'delayRecovered');
+			job.incidentId = null;
+		} else if (job.delay !== 'critical' && job.criticalSince != null && now - job.criticalSince >= 10000) {
+			job.incidentId ??= randomUUID();
+			job.delay = 'critical';
+			this.emitChange(job, 'delayCritical');
+		} else if (!job.delay && job.warningSince != null && now - job.warningSince >= 10000) {
+			job.incidentId = randomUUID();
+			job.delay = 'warning';
+			this.emitChange(job, 'delayWarning');
+		}
 	}
 
 	canSaveKeys() {
@@ -626,6 +692,7 @@ class VideoRestream {
 		this.saved = next;
 		this.temporary.delete(id);
 		this.results.delete(id);
+		this.lastRuns.delete(id);
 	}
 
 	// Share one HLS reader. YouTube uses complete FLV tags so a stalled reader
@@ -839,7 +906,10 @@ class VideoRestream {
 			feed.playbackError = null;
 			for (const job of input.jobs) {
 				this.record(job, 'YouTube stopped playback. Retrying (' + input.playbackRetries + '/2)');
-				if (!job.continuity?.gap) this.results.set(job.id, { key: job.key, message: 'Waiting for source' });
+				if (!job.continuity?.gap) {
+					this.results.set(job.id, { key: job.key, message: 'Waiting for source' });
+					this.setState(job, 'waiting');
+				}
 			}
 			this.notify();
 			wc.reload();
@@ -961,6 +1031,7 @@ class VideoRestream {
 		this.record(job, (delay ? retry + ' (#' + job.retryStep + ') | ' : reason + '. Auto retry: ') +
 			action + layer + qualityLabel(job.output) + extra, true);
 		job.waitingToReconnect = job.restarting = true;
+		this.setState(job, 'retrying', { retryReason: reason, retryIn: delay });
 		if (job.youtubeUpload) {
 			job.continuity.close();
 			job.pipe.destroy();
@@ -978,6 +1049,7 @@ class VideoRestream {
 				if (!job.input.recoveryTimer) return this.reconnectDestination(job);
 				job.retryAt = null;
 				this.record(job, 'Retry waiting for YouTube playback');
+				this.setState(job, 'waiting');
 				this.results.set(job.id, { key: job.key, message: 'Waiting for source' });
 				this.notify();
 			}, delay * 1000);
@@ -1138,6 +1210,10 @@ class VideoRestream {
 		const previousBytes = previousJob?.rate.bytes || 0;
 		const previousSeconds = previousJob?.seconds || 0;
 		const job = {
+			inputId: this.inputId(key), runId: previousJob?.runId || randomUUID(),
+			attempt: (previousJob?.attempt || 0) + 1, startedAt: previousJob?.startedAt ?? performance.now(),
+			firstOutputAt: previousJob?.firstOutputAt, encoderFallback: selected !== preset,
+			incidentId: previousJob?.incidentId, delay: previousJob?.delay,
 			id, key, urlId, input, child, audioMode, pinned: !!entry.sourceHeight, videoEncoder: selected,
 			// Audio and hardware encoder fallbacks can happen in either order.
 			...(chunkcast && { forceAac, useCpu: previousJob?.useCpu }),
@@ -1176,6 +1252,7 @@ class VideoRestream {
 		if (feed.session || feed.platform === 'youtube') feed.publishing = true;
 		const connecting = previousJob ? 'Reconnecting' : 'Connecting';
 		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : connecting });
+		this.setState(job, direct && !input.publisher ? 'waiting' : 'connecting');
 		const layer = input.platform === 'whip' ? input.format.height + 'p / ' : '';
 		this.record(job, connecting + ' | ' + layer + (auto ? 'Auto / ' : '') + qualityLabel(output) +
 			(output.mode === 'transcode' ? ' / ' + job.videoEncoder.toUpperCase() + (share ? ' shared' : '') : '') +
@@ -1199,6 +1276,7 @@ class VideoRestream {
 				if (canRetryAudio && audioMode === 'copy' && !job.ended && !job.stopping && !job.encoderDeadline) {
 					this.record(job, 'Chunkcast rejected the media format. Retrying with AAC-LC audio.', true);
 					job.forceAac = job.waitingToReconnect = true;
+					this.setState(job, 'retrying', { retryReason: 'Audio fallback' });
 					clearTimeout(job.pipeDeadline);
 					clearInterval(job.monitor);
 					job.transcode?.remove(job);
@@ -1225,6 +1303,7 @@ class VideoRestream {
 			if (child.encoderFailed && !job.chunkcast?.watchUrl && !job.ended && !job.frames && !job.rate.bytes && !child.mediaError) {
 				this.record(job, selected.toUpperCase() + ' unavailable. Retrying on CPU.', true);
 				job.useCpu = job.waitingToReconnect = true;
+				this.setState(job, 'retrying', { retryReason: 'Encoder fallback' });
 				clearTimeout(job.pipeDeadline);
 				clearInterval(job.monitor);
 				job.whip?.close();
@@ -1242,6 +1321,7 @@ class VideoRestream {
 			if (!youtubeUpload && !chunkcast && !job.ended && job.reconnectUntil > performance.now() &&
 				(!child.mediaError || ['Connection lost', 'Connection timed out'].includes(child.mediaError))) {
 				job.waitingToReconnect = true;
+				this.setState(job, 'retrying', { retryReason: 'Connection lost' });
 				clearTimeout(job.pipeDeadline);
 				clearInterval(job.monitor);
 				child.kill('SIGKILL');
@@ -1290,6 +1370,7 @@ class VideoRestream {
 			const time = /^out_time_us=([1-9]\d*)$/.exec(line);
 			if (!time) return;
 			if (youtubeUpload) job.outputMs = Math.round(Number(time[1]) / 1000);
+			job.firstOutputAt ??= new Date().toISOString();
 			const seconds = previousSeconds + Math.floor(Number(time[1]) / 1e6);
 			if (!job.monitor || job.seconds !== seconds) job.lastProgress = performance.now();
 			job.seconds = seconds;
@@ -1310,10 +1391,12 @@ class VideoRestream {
 		const queued = job.pipe.writableLength;
 		if (queued > BASE_OUTPUT_QUEUE && !job.uploadBehind) {
 			job.uploadBehind = true;
+			this.emitChange(job, 'queueGrowing');
 			this.record(job, 'Upload queue growing | ' + uploadDetails(job));
 		} else if (job.uploadBehind && queued < 1024 * 1024) {
 			job.uploadBehind = false;
 			job.summary.drains++;
+			this.emitChange(job, 'queueDrained');
 			this.record(job, 'Upload queue drained | ' + uploadDetails(job));
 		}
 	}
@@ -1321,13 +1404,13 @@ class VideoRestream {
 	checkProgress(job, details) {
 		if (job.stopping || job.ended || job.waitingToReconnect || (job.whip && !job.whip.connected)) return;
 		const now = performance.now();
-		let message = 'Streaming';
-		if (job.chunkcast?.reconnecting) message = 'Reconnecting to Chunkcast';
-		else if (now - job.lastProgress >= STALL_MS) message = 'No upload progress';
-		else if (job.chunkcast && !job.chunkcast.connected) message = 'Connecting';
-		else if (job.continuity?.gap) message = 'Standby: ' + job.continuity.gap.reason;
-		else if (job.input.recoveryTimer || now - job.input.rate.last >= STALL_MS) message = 'Waiting for source';
-		else if (job.frames === 0 || (job.lastVideo != null && now - job.lastVideo >= STALL_MS)) message = 'Waiting for video';
+		let state = 'streaming', message = 'Streaming';
+		if (job.chunkcast?.reconnecting) { state = 'retrying'; message = 'Reconnecting to Chunkcast'; }
+		else if (now - job.lastProgress >= STALL_MS) { state = 'stalled'; message = 'No upload progress'; }
+		else if (job.chunkcast && !job.chunkcast.connected) { state = 'connecting'; message = 'Connecting'; }
+		else if (job.continuity?.gap) { state = 'standby'; message = 'Standby: ' + job.continuity.gap.reason; }
+		else if (job.input.recoveryTimer || now - job.input.rate.last >= STALL_MS) { state = 'waiting'; message = 'Waiting for source'; }
+		else if (job.frames === 0 || (job.lastVideo != null && now - job.lastVideo >= STALL_MS)) { state = 'waiting'; message = 'Waiting for video'; }
 		if (job.youtubeUpload) {
 			this.checkUploadQueue(job);
 			if (message === 'Streaming' && job.retrySince != null && job.frames > 0) {
@@ -1337,6 +1420,8 @@ class VideoRestream {
 				job.retrySince = null;
 			}
 		}
+		this.setState(job, state);
+		if (job.youtubeUpload) this.checkDelay(job, now, state === 'streaming');
 		if (!details && this.results.get(job.id)?.message === message) return;
 		this.results.set(job.id, { key: job.key, message, recovery: job.recovery });
 		if (message === 'No upload progress') details ||= job.pipe.writableLength + ' queued bytes';
@@ -1368,6 +1453,7 @@ class VideoRestream {
 		job.input.jobs.delete(job);
 		if (!job.input.jobs.size && this.inputs.get(key) === job.input) this.releaseInput(job.input);
 		this.results.set(id, { key, message: 'Stopping' });
+		this.setState(job, 'stopping');
 		job.deadline = setTimeout(() => this.finish(job, 'Stopped'), 5000);
 		job.pipe.end();
 		this.notify();
@@ -1403,6 +1489,10 @@ class VideoRestream {
 		const summary = transfer.bytes ? ' | ' + transfer.bytes + ' output bytes, ' + transfer.seconds + ' s' : '';
 		this.record(job, message + (code == null ? '' : ' [FFmpeg: ' + code + ']') + summary + uploadSummary(job), failed);
 		this.results.set(job.id, { key: job.key, message, failed, transfer, output: job.output, ...(job.backlog && { backlog: job.backlog }) });
+		const ended = { ...transfer, elapsedMs: Math.round(performance.now() - job.startedAt),
+			endedAt: new Date().toISOString(), reason: failed ? 'failed' : job.ended ? 'sourceEnded' : 'stopped' };
+		this.setState(job, failed ? 'failed' : 'stopped', ended);
+		this.lastRuns.set(job.id, { ...this.health(job), ...ended });
 		this.notify();
 	}
 

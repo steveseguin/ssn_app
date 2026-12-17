@@ -6,7 +6,7 @@ const { EXPORT_COMMANDS } = require('./settings-export-service');
 const { RESTREAM_COMMANDS } = require('./restream-control');
 const { HumanControlService, HUMAN_COMMANDS, HUMAN_CONTROL_CAPABILITY } = require('./human-control-service');
 
-const CONTROL_API_VERSION = '1.7.0';
+const CONTROL_API_VERSION = '1.8.0';
 const DEFAULT_COMMAND_TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_OPERATIONS = 200;
@@ -15,7 +15,7 @@ const MAX_EVENTS = 500;
 const COMMAND_DEFINITIONS = Object.freeze({
 	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS }).map(([action, command]) => [action, {
 		...definition(command.description, command.readOnly ? 'read-only' : 'mutating', {}, !command.readOnly,
-			RESTREAM_COMMANDS[action] ? '0.4.67' : HUMAN_COMMANDS[action] ? '0.4.40' : EXPORT_COMMANDS[action] ? '0.4.39' : '0.4.38'),
+			RESTREAM_COMMANDS[action] ? command.minimumSsappVersion || '0.4.67' : HUMAN_COMMANDS[action] ? '0.4.40' : EXPORT_COMMANDS[action] ? '0.4.39' : '0.4.38'),
 		inputSchema: command.schema,
 	}])),
 	getCapabilities: definition('Discover commands, schemas, settings, and version compatibility.', 'read-only', {}),
@@ -120,6 +120,7 @@ function createControlApiRouter(options = {}) {
 	const operations = new Map();
 	const eventClients = new Set();
 	const events = [];
+	const restreamWaiters = new Set();
 	let eventId = 0;
 	let automationGeneration = 0;
 	const automationPending = new Set();
@@ -133,6 +134,7 @@ function createControlApiRouter(options = {}) {
 		stopStreams: () => { if (options.stopBrowserStreams) options.stopBrowserStreams(); },
 		pause: () => {
 			automationGeneration++;
+			for (const wake of restreamWaiters) wake(true);
 			for (const client of eventClients) client.end();
 			eventClients.clear();
 			if (options.stopBrowserStreams) options.stopBrowserStreams();
@@ -172,6 +174,7 @@ function createControlApiRouter(options = {}) {
 		const event = { id: ++eventId, type, at: new Date().toISOString(), data };
 		events.push(event);
 		if (events.length > MAX_EVENTS) events.shift();
+		if (type.startsWith('restream.')) for (const wake of restreamWaiters) wake(false);
 		if (!eventClients.size) return event;
 		const packet = `id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 		for (const client of eventClients) {
@@ -225,7 +228,45 @@ function createControlApiRouter(options = {}) {
 		while (operations.size > MAX_OPERATIONS) operations.delete(operations.keys().next().value);
 	}
 
-	async function invoke(command) {
+	function restreamCursor(sequence = eventId) {
+		return instanceId + ':' + automationGeneration + ':' + sequence;
+	}
+
+	// Read the existing SSE history. A missed window or a private handoff needs a new snapshot.
+	function waitForRestreamEvents(value, res) {
+		const fields = RESTREAM_COMMANDS.waitForRestreamEvents.schema.properties;
+		const invalid = { ok: false, error: { code: 'INVALID_REQUEST', message: 'Use a Multistream cursor, optional filters and a timeout from 0 to 20000 ms.' } };
+		if (!value || typeof value.cursor !== 'string') return invalid;
+		for (const [key, v] of Object.entries(value)) {
+			if (!Object.hasOwn(fields, key)) return invalid;
+			const rule = fields[key];
+			if (rule.type === 'integer' ? !Number.isInteger(v) || v < rule.minimum || v > rule.maximum
+				: typeof v !== 'string' || !v.trim() || v.length > rule.maxLength) return invalid;
+		}
+		const after = Number(value.cursor.split(':').pop());
+		if (restreamWaiters.size >= 64) return { ok: false, error: { code: 'BUSY', message: 'Too many pending Multistream waits.' } };
+		return new Promise(resolve => {
+			const close = () => wake(true);
+			const wake = finish => {
+				const resetRequired = !Number.isSafeInteger(after) || value.cursor !== restreamCursor(after) ||
+					after > eventId || after < (events[0]?.id ?? 1) - 1;
+				const matches = resetRequired ? [] : events.filter(e => e.id > after && e.type.startsWith('restream.') &&
+					(!value.type || e.type === value.type) && (!value.destinationId || e.data.destinationId === value.destinationId)).slice(0, 50);
+				if (!finish && !matches.length && !resetRequired) return;
+				clearTimeout(timer);
+				res.removeListener('close', close);
+				restreamWaiters.delete(wake);
+				const cursor = restreamCursor(matches.length === 50 ? matches.at(-1).id : eventId);
+				resolve({ ok: true, payload: { events: matches, cursor, resetRequired } });
+			};
+			const timer = setTimeout(close, value.timeoutMs ?? 15000);
+			res.once('close', close);
+			restreamWaiters.add(wake);
+			wake(value.timeoutMs === 0 || res.destroyed);
+		});
+	}
+
+	async function invoke(command, res) {
 		if (command.action === 'getHumanControlStatus') return { ok: true, payload: human.status() };
 		if (human.paused) return pausedResult();
 		const definition = COMMAND_DEFINITIONS[command.action];
@@ -233,6 +274,7 @@ function createControlApiRouter(options = {}) {
 		if (definition.confirmationRequired && (!command.value || command.value.confirm !== true)) {
 			return { ok: false, error: { code: 'CONFIRMATION_REQUIRED', message: `${command.action} requires confirm: true.` } };
 		}
+		if (command.action === 'waitForRestreamEvents') return waitForRestreamEvents(command.value, res);
 		if (command.action === 'getOperation') {
 			const operation = operations.get(String(command.value && command.value.operationId || ''));
 			return operation
@@ -258,7 +300,12 @@ function createControlApiRouter(options = {}) {
 			storeOperation(operation);
 			publish('operation.started', operation);
 		}
-		const result = await withTimeout(runAutomation(() => executeCommand(command)));
+		const result = await withTimeout(runAutomation(async () => {
+			const cursor = command.action === 'getRestreamStatus' && restreamCursor();
+			const reply = await executeCommand(command);
+			if (cursor && reply?.ok) reply.payload.cursor = cursor;
+			return reply;
+		}));
 		if (operation) {
 			operation.status = result && result.ok ? 'completed' : 'failed';
 			operation.finishedAt = new Date().toISOString();
@@ -353,7 +400,7 @@ function createControlApiRouter(options = {}) {
 				return true;
 			}
 			if (generation !== automationGeneration || human.paused) { reply(409, pausedResult()); return true; }
-			const result = await invoke(command || {});
+			const result = await invoke(command || {}, res);
 			reply(result && result.ok ? 200 : statusForError(result && result.error), result);
 			return true;
 		}
@@ -362,6 +409,7 @@ function createControlApiRouter(options = {}) {
 	}
 
 	function close() {
+		for (const wake of restreamWaiters) wake(true);
 		human.close();
 		for (const client of eventClients) {
 			try { client.end(); } catch (_) { }

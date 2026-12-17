@@ -4,11 +4,26 @@ const LOCAL_RECEIVERS = ['rtmp', 'whip', 'srt', 'srtla', 'udp'];
 const RESTREAM_COMMANDS = {
 	getRestreamStatus: {
 		name: 'ssapp_get_restream_status', title: 'Multistream health', readOnly: true,
-		description: 'Read current inputs, WHIP layers, YouTube playback, saved and effective output quality, rates, queues, failures and recent activity. Repeat during a requested monitoring period. No stream keys or publishing URLs.',
+		description: 'Read Multistream inputs, saved and effective quality, encoders, upload health, last runs and an event cursor. Upload delay excludes viewer latency. For monitoring use logLimit: 0 and wait for changes with the returned cursor.',
 		schema: {
 			type: 'object', additionalProperties: false,
 			properties: {
 				logLimit: { type: 'integer', minimum: 0, maximum: 100, description: 'Recent activity lines, default 10. Use 0 for repeated samples.' },
+				diagnostics: { type: 'boolean', description: 'Set false to skip YouTube player inspection and WHIP statistics.' },
+			},
+		},
+	},
+	waitForRestreamEvents: {
+		name: 'ssapp_wait_for_restream_events', title: 'Wait for Multistream changes', readOnly: true,
+		minimumSsappVersion: '0.4.73',
+		description: 'Wait for publisher, queue or upload delay changes during requested monitoring. Pass the cursor from Multistream status or the previous wait. Refresh status on resetRequired. Empty events mean no change.',
+		schema: {
+			type: 'object', additionalProperties: false, required: ['cursor'],
+			properties: {
+				cursor: { type: 'string', minLength: 1, maxLength: 128 },
+				destinationId: { type: 'string', minLength: 1, maxLength: 200 },
+				type: { type: 'string', minLength: 1, maxLength: 80, description: 'Exact event type, e.g. restream.delayWarning.' },
+				timeoutMs: { type: 'integer', minimum: 0, maximum: 20000, description: 'Default 15000. Use 0 to read immediately.' },
 			},
 		},
 	},
@@ -84,7 +99,7 @@ async function youtubePlayback(wc) {
 	}
 }
 
-async function restreamStatus(relay, logLimit) {
+async function restreamStatus(relay, logLimit, inspect) {
 	const { destinations, hasFFmpeg, rtmp } = relay.status();
 	const now = performance.now();
 	const sampledAt = new Date().toISOString();
@@ -106,7 +121,7 @@ async function restreamStatus(relay, logLimit) {
 		const input = direct ? (feed?.publisher && feed) : encoder ? feed : relay.inputs.get(key);
 		const platform = feed?.platform || input?.platform || 'meshcast';
 		const item = {
-			platform, sourceId: feed?.sourceId || null, preview: !!feed?.previewToken,
+			platform, inputId: relay.inputId(key), sourceId: feed?.sourceId || null, preview: !!feed?.previewToken,
 			...(encoder && { message: feed?.message, enabled: !!feed && !feed.closed, video: feed?.video,
 				audio: feed?.audio, port: feed?.port, silent: feed?.silent, activeLinks: feed?.activeLinks?.(),
 				layers: feed?.available?.().map(layer => ({ ...layer.format, ...layer.rate.read(now), sequenceGaps: layer.sequenceGaps })) }),
@@ -119,15 +134,17 @@ async function restreamStatus(relay, logLimit) {
 			msSinceInput: age(input?.rate?.last), recovering: !!input?.recoveryTimer,
 		};
 		inputs.push(item);
-		if (platform === 'youtube') {
+		if (inspect && platform === 'youtube') {
 			diagnostics.push(youtubePlayback(feed?.window?.webContents).then(player => { item.player = player; }));
 		}
 	}
-	const outputs = destinations.map(({ id, name, service, active, message, failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode }) => {
+	const outputs = destinations.map(({ id, name, service, active, message, failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode, encoder }) => {
 		const job = relay.jobs.get(id);
 		const item = {
 			id, name, service, active, message, failed: !!failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode,
+			encoder, state: failed ? 'failed' : 'stopped', lastRun: relay.lastRuns.get(id) || null,
 			...(job && {
+				...relay.health(job, now),
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,
 				continuity: job.continuity?.stats(now),
 				queuedBytes: job.pipe.writableLength, msSinceOutput: age(job.rate.last),
@@ -135,7 +152,7 @@ async function restreamStatus(relay, logLimit) {
 			}),
 		};
 		if (job?.chunkcast?.stats) item.chunkcast = job.chunkcast.stats;
-		if (job?.whip) diagnostics.push(job.whip.stats().then(stats => { item.whip = stats; }));
+		if (inspect && job?.whip) diagnostics.push(job.whip.stats().then(stats => { item.whip = stats; }));
 		return item;
 	});
 	const activity = logLimit ? relay.logEntries.slice(-logLimit) : [];
@@ -155,7 +172,8 @@ async function executeRestreamCommand(action, value = {}, wc, getRelay) {
 	}
 	try {
 		if (action === 'getRestreamStatus') {
-			return { ok: true, payload: await restreamStatus(getRelay(), value.logLimit ?? 10) };
+			if (value.diagnostics !== undefined && typeof value.diagnostics !== 'boolean') return invalid;
+			return { ok: true, payload: await restreamStatus(getRelay(), value.logLimit ?? 10, value.diagnostics !== false) };
 		}
 		if (action === 'setRestreamInput') {
 			const { mode, sourceId, url, customSession, port, youtubeHeight } = value;

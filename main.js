@@ -9918,6 +9918,8 @@ function getVideoRestream(sender) {
             if (wc && !wc.isDestroyed() && isSourceListUrl(wc.getURL())) {
                 wc.send('restream:status', service.restream.status());
             }
+        }, (type, data) => {
+            controlApiRouter?.publish(type, data);
         });
         process.once('exit', () => service.restream.stopAll());
     }
