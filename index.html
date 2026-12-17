@@ -9153,7 +9153,11 @@
                 bilibilicom: controlPlatform(['username', 'url'], ['classic', 'websocket']),
                 bilibilitv: controlPlatform(['username', 'url'], ['classic'], 'classic', 'sources/bilibili.js'),
                 facebook: controlPlatform(['url'], ['classic', 'websocket']),
-                x: controlPlatform(['url']),
+                get x() {
+                    return platformSupportsWebSocket('x')
+                        ? controlPlatform(['username', 'url'], ['classic', 'websocket'])
+                        : controlPlatform(['url']);
+                },
                 rumble: controlPlatform(['url'], ['classic', 'websocket']),
                 parti: controlPlatform(['url']),
                 beamstream: controlPlatform(['url']),
@@ -9211,6 +9215,8 @@
                 const name = String(username || '').trim().replace(/^@/, '');
                 if (!name) return '';
                 const builders = {
+                    x: value => platformSupportsWebSocket('x') && /^[a-zA-Z0-9_]{1,15}$/.test(value)
+                        ? `https://x.com/${value}/livechat` : '',
                     twitch: value => `https://www.twitch.tv/popout/${encodeURIComponent(value)}/chat?popout=`,
                     kick: value => `https://kick.com/popout/${encodeURIComponent(value)}/chat`,
                     tiktok: value => `https://www.tiktok.com/@${encodeURIComponent(value)}/live`,
@@ -9446,6 +9452,8 @@
                         credentials: false
                     },
                     settings: { get: true, update: true, keys: Array.from(controllableGlobalSettings), definitions: settingDefinitions },
+                    assets: { manifestVersion: typeof manifest !== 'undefined' ? manifest?.version || null : null,
+                        channel: isBetaMode ? 'beta' : 'main' },
                     platforms: platformDefinitions
                 });
             }

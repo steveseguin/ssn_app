@@ -7,9 +7,10 @@ const readline = require('readline');
 const { BROWSER_COMMANDS } = require('./browser-control-service');
 const { EXPORT_COMMANDS } = require('./settings-export-service');
 const { RESTREAM_COMMANDS } = require('./restream-control');
+const { DESKTOP_COMMANDS } = require('./desktop-controls');
 const { HUMAN_COMMANDS } = require('./human-control-service');
 
-const MCP_SERVER_VERSION = '1.8.0';
+const MCP_SERVER_VERSION = '1.9.0';
 // A bridge must explicitly support per-controller publishing grants. Older workers bind an
 // instance but do not supply this flag. Local adapters also require an explicit opt-in.
 const allowPublishing = process.env.SSAPP_EXPECTED_INSTANCE_ID
@@ -70,7 +71,9 @@ const RESULT_SCHEMA = Object.freeze({
 });
 
 const TOOL_DEFINITIONS = Object.freeze({
-	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS })
+	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS, ...DESKTOP_COMMANDS })
+		.filter(([action, command]) => !DESKTOP_COMMANDS[action] || command.readOnly ||
+			!process.env.SSAPP_EXPECTED_INSTANCE_ID || process.env.SSAPP_BRIDGE_LIVE_CONTROLS === '1')
 		.filter(([, command]) => !command.publishing || allowPublishing).map(([action, command]) => [command.name, {
 		...tool(command.title, command.description, command.schema.properties, action,
 			{ readOnlyHint: !!command.readOnly, openWorldHint: !command.readOnly,
@@ -479,7 +482,7 @@ async function callTool(name, suppliedArgs) {
 	const definition = TOOL_DEFINITIONS[name];
 	if (!definition) throw Object.assign(new Error(`Unknown tool: ${name}`), { code: 'UNKNOWN_TOOL' });
 	const args = normalizeToolArguments(name, suppliedArgs);
-	if (RESTREAM_COMMANDS[definition.action] && !definition.annotations.readOnlyHint && args?.confirm !== true) {
+	if ((RESTREAM_COMMANDS[definition.action] || DESKTOP_COMMANDS[definition.action]) && !definition.annotations.readOnlyHint && args?.confirm !== true) {
 		throw Object.assign(new Error('Confirm this action with confirm: true.'), { code: 'CONFIRMATION_REQUIRED' });
 	}
 	validateToolArguments(definition, args);
@@ -542,6 +545,8 @@ async function handle(message) {
 					'Start SSApp and enable File > Local AI / Automation before using these tools.',
 					'The complete tool list remains available while SSApp is offline; each call checks the running app capabilities.',
 					'Call ssapp_get_capabilities, then ssapp_get_status, and use stable source IDs.',
+					'For live shows, check ssapp_get_live_controls and the current tool list. Use one approved flow revision. An accepted command can still be in progress.',
+					'For Multistream, monitor status and events. Only publish after approval of a fresh plan. Check operation status after a lost reply.',
 					'For general browser control, list browser targets, inspect or screenshot one target, then use browser input. Screenshot coordinates require the returned screenshotId; otherwise use viewport CSS pixels.',
 					'Browser input supports mouse, keyboard shortcuts, drag, selection, and touch. Re-list after popups open or targets close, and re-observe after navigation. Native menus and dialogs have dedicated tools.',
 					'Use SSApp window capture, inspection, and interaction tools instead of operating-system screen capture or desktop control.',

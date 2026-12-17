@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 const LOCAL_RECEIVERS = ['rtmp', 'whip', 'srt', 'srtla', 'udp'];
 const identifier = { type: 'string', minLength: 1, maxLength: 200 };
 const confirm = { type: 'boolean', const: true, description: 'Required after approving these exact changes.' };
@@ -158,6 +158,11 @@ async function youtubePlayback(wc) {
 	}
 }
 
+// Pin the encrypted connection and its saved settings. Never use a plaintext stream URL.
+function bindingId(entry) {
+	return entry?.protectedUrl ? createHash('sha256').update(JSON.stringify(entry)).digest('hex') : null;
+}
+
 async function restreamStatus(relay, logLimit, inspect) {
 	const { destinations, hasFFmpeg, rtmp } = relay.status();
 	const now = performance.now();
@@ -199,10 +204,11 @@ async function restreamStatus(relay, logLimit, inspect) {
 	}
 	const outputs = destinations.map(({ id, name, service, active, message, failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode, encoder }) => {
 		const job = relay.jobs.get(id);
+		const saved = relay.saved.find(entry => entry.id === id);
 		const item = {
 			id, name, service, active, message, failed: !!failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode,
 			encoder, state: failed ? 'failed' : 'stopped', lastRun: relay.lastRuns.get(id) || null,
-			revision: relay.revision(relay.saved.find(entry => entry.id === id)),
+			revision: relay.revision(saved), bindingId: bindingId(saved),
 			...(job && {
 				...relay.health(job, now),
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,
@@ -290,7 +296,7 @@ async function applyPlanOnce(relay, action, value, approval) {
 	const plan = relay.plans?.get(value.planId);
 	const start = action === 'startRestream';
 	const stale = () => rejected('STALE_PLAN', 'Refresh status and preview again before confirming.');
-	if (!plan || plan.operation !== (start ? 'start' : 'stop')) return stale();
+	if (!plan || plan.scope !== approval.scope || plan.operation !== (start ? 'start' : 'stop')) return stale();
 	relay.plans.delete(value.planId);
 	const { key, targets } = plan;
 	const valid = () => approval.current() && approval.generation === plan.generation && Date.now() < plan.expiresAt &&
@@ -378,4 +384,34 @@ async function executeRestreamCommand(action, value = {}, wc, getRelay, approval
 	}
 }
 
-module.exports = { RESTREAM_COMMANDS, executeRestreamCommand };
+async function runRestreamPreset(relay, preset, value, approval) {
+	const destinationIds = Object.keys(preset.bindings);
+	const keys = preset.input === 'rtmp' ? ['rtmp-input'] :
+		Array.from(relay.service.videoFeeds.feeds).filter(([, f]) => f.platform === 'youtube' && f.id === preset.input).map(([key]) => key);
+	if (keys.length !== 1 || !destinationIds.every(id =>
+		bindingId(relay.saved.find(entry => entry.id === id)) === preset.bindings[id])) {
+		return rejected('PRESET_UNAVAILABLE', 'Check the approved input and saved outputs on the desktop.');
+	}
+	const inputId = relay.inputId(keys[0]);
+	const { operation, planId } = value;
+	if (!planId) {
+		const preview = planRestream(relay, { operation, inputId, destinationIds }, approval.generation);
+		if (!preview.ok) return preview;
+		const plan = relay.plans?.get(preview.payload.planId);
+		if (!plan || plan.targets.length !== destinationIds.length) {
+			relay.plans?.delete(preview.payload.planId);
+			return rejected('PRESET_UNAVAILABLE', 'All approved destinations must be ready for this operation.');
+		}
+		plan.scope = preset;
+		return { ok: true, payload: { planId: preview.payload.planId, expiresAt: preview.payload.expiresAt,
+			operation, destinations: destinationIds.map(id => ({ alias: preset.aliases[id] })) } };
+	}
+	if (relay.plans?.get(planId)?.inputId !== inputId) return rejected('STALE_PLAN', 'Preview the preset again.');
+	const result = await applyPlanOnce(relay, operation === 'start' ? 'startRestream' : 'stopRestream',
+		value, { ...approval, scope: preset });
+	if (result.ok) result.payload.destinations = result.payload.destinations.map(({ destinationId, accepted, state, code }) =>
+		({ alias: preset.aliases[destinationId], accepted, state, code }));
+	return result;
+}
+
+module.exports = { RESTREAM_COMMANDS, executeRestreamCommand, runRestreamPreset };

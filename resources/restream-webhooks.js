@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHash, createHmac, randomUUID } = require('crypto');
+const { createHash, createHmac, randomUUID, timingSafeEqual } = require('crypto');
 const dns = require('dns');
 const fs = require('fs');
 const http = require('http');
@@ -165,6 +165,32 @@ class Subscription {
 	}
 }
 
+function pairedControllers(session, hooks) {
+	const controllers = new Map();
+	const validId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(id);
+	const keys = Array.from(hooks.values()).flatMap(hook => hook.keys);
+	for (const { id, secret, presets } of session?.controllers || []) {
+		const key = signingKey(secret);
+		if (!validId(id) || controllers.has(id) || keys.some(k => k.equals(key)) || !Array.isArray(presets) || !presets.length) {
+			throw Error('Invalid controller');
+		}
+		keys.push(key);
+		const grants = new Map();
+		for (const preset of presets) {
+			const { id, input, operations, bindings } = preset;
+			if (!validId(id) || grants.has(id) || typeof input !== 'string' || (input !== 'rtmp' && !/^[\w-]{11}$/.test(input)) ||
+				!Array.isArray(operations) || !operations.length || operations.some(op => !['start', 'stop'].includes(op)) ||
+				!bindings || !Object.keys(bindings).length || Object.entries(bindings).some(([dest, pin]) =>
+					!Object.hasOwn(session.aliases, dest) || typeof pin !== 'string' || !/^[a-f0-9]{64}$/.test(pin))) {
+				throw Error('Invalid preset');
+			}
+			grants.set(id, { input, operations, bindings, aliases: session.aliases });
+		}
+		controllers.set(id, { key, grants, used: new Map() });
+	}
+	return controllers;
+}
+
 function loadMultistreamConfig(file, directory, controlPort) {
 	const config = JSON.parse(fs.readFileSync(file, 'utf8'));
 	const hooks = new Map();
@@ -178,16 +204,43 @@ function loadMultistreamConfig(file, directory, controlPort) {
 	if (labels.length > 100 || labels.some(([, alias]) => typeof alias !== 'string' || !alias.trim() || alias.length > 64)) {
 		throw Error('Invalid aliases');
 	}
+	const controllers = pairedControllers(config.session, hooks);
 	for (const hook of hooks.values()) if (hook.state.queue.length || hook.disabled) hook.schedule();
 	return {
 		hooks,
+		paired: controllers.size > 0,
+		authorize(value, host) {
+			if (!host || value?.hostInstanceId !== host || Object.keys(value).some(field => !['hostInstanceId', 'controllerId',
+				'presetId', 'operation', 'planId', 'confirm', 'nonce', 'timestamp', 'signature'].includes(field))) return;
+			const { controllerId, presetId, operation, planId, confirm, nonce, timestamp, signature } = value;
+			const controller = controllers.get(controllerId);
+			const preset = controller?.grants.get(presetId);
+			const now = Date.now();
+			if (!preset?.operations.includes(operation) || typeof nonce !== 'string' || !/^[\w-]{16,64}$/.test(nonce) ||
+				typeof signature !== 'string' || !/^[a-zA-Z0-9+/]{43}=$/.test(signature) ||
+				!Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > 30000 ||
+				(planId === undefined ? confirm !== undefined : typeof planId !== 'string' || planId.length !== 36 || confirm !== true)) return;
+			const body = JSON.stringify([2, 'restreamPreset', host, controllerId, presetId, operation, planId || '', confirm === true, nonce, timestamp]);
+			const expected = createHmac('sha256', controller.key).update(body).digest();
+			if (!timingSafeEqual(expected, Buffer.from(signature, 'base64'))) return;
+			for (const [id, expires] of controller.used) if (expires < now) controller.used.delete(id);
+			if (controller.used.has(nonce) || controller.used.size >= 512) return;
+			controller.used.set(nonce, timestamp + 30000);
+			return preset;
+		},
 		matches: id => !!id && config.session?.id === id && labels.length > 0,
 		summary(relay) {
 			return labels.map(([id, alias]) => {
 				const job = relay?.jobs.get(id);
 				const state = job?.state || (relay?.results.get(id)?.failed ? 'failed' : 'stopped');
 				const age = job?.rate.last;
-				return { alias, state, delay: job?.delay ?? null,
+				let reason;
+				if (state === 'retrying' && ['Connection lost', 'Connection timed out', 'Upload fell behind'].includes(job.retryReason)) {
+					reason = job.retryReason;
+				} else if (state === 'stopped' && relay?.lastRuns.get(id)?.reason === 'sourceEnded') {
+					reason = 'Source ended';
+				}
+				return { alias, state, delay: job?.delay ?? null, ...(reason && { reason }),
 					msSinceOutput: age == null ? null : Math.round(performance.now() - age) };
 			});
 		},

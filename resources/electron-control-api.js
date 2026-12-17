@@ -4,18 +4,20 @@ const crypto = require('crypto');
 const { BROWSER_COMMANDS } = require('./browser-control-service');
 const { EXPORT_COMMANDS } = require('./settings-export-service');
 const { RESTREAM_COMMANDS } = require('./restream-control');
+const { DESKTOP_COMMANDS, validDesktopRequest } = require('./desktop-controls');
 const { HumanControlService, HUMAN_COMMANDS, HUMAN_CONTROL_CAPABILITY } = require('./human-control-service');
 
-const CONTROL_API_VERSION = '1.9.0';
+const CONTROL_API_VERSION = '1.10.0';
 const DEFAULT_COMMAND_TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_OPERATIONS = 200;
 const MAX_EVENTS = 500;
 
 const COMMAND_DEFINITIONS = Object.freeze({
-	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS }).map(([action, command]) => [action, {
+	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS, ...DESKTOP_COMMANDS }).map(([action, command]) => [action, {
 		...definition(command.description, command.readOnly ? 'read-only' : 'mutating', {}, !command.readOnly,
-			RESTREAM_COMMANDS[action] ? command.minimumSsappVersion || '0.4.67' : HUMAN_COMMANDS[action] ? '0.4.40' : EXPORT_COMMANDS[action] ? '0.4.39' : '0.4.38'),
+			DESKTOP_COMMANDS[action] ? '0.4.73' : RESTREAM_COMMANDS[action] ? command.minimumSsappVersion || '0.4.67' :
+				HUMAN_COMMANDS[action] ? '0.4.40' : EXPORT_COMMANDS[action] ? '0.4.39' : '0.4.38'),
 		inputSchema: command.schema,
 	}])),
 	getCapabilities: definition('Discover commands, schemas, settings, and version compatibility.', 'read-only', {}),
@@ -282,6 +284,9 @@ function createControlApiRouter(options = {}) {
 		if (definition.confirmationRequired && (!command.value || command.value.confirm !== true)) {
 			return { ok: false, error: { code: 'CONFIRMATION_REQUIRED', message: `${command.action} requires confirm: true.` } };
 		}
+		if (Object.hasOwn(DESKTOP_COMMANDS, command.action) && !validDesktopRequest(command.action, command.value ?? {})) {
+			return { ok: false, error: { code: 'INVALID_VALUE', message: 'Check the fields for this operation in capabilities.' } };
+		}
 		if (command.action === 'waitForRestreamEvents') return waitForRestreamEvents(command.value, res);
 		const publishing = ['startRestream', 'stopRestream', 'getRestreamOperation'].includes(command.action);
 		const key = publishing && command.value?.idempotencyKey;
@@ -442,6 +447,7 @@ function createControlApiRouter(options = {}) {
 	}
 
 	function close() {
+		automationGeneration++;
 		for (const wake of restreamWaiters) wake(true);
 		human.close();
 		for (const client of eventClients) {
@@ -451,7 +457,12 @@ function createControlApiRouter(options = {}) {
 	}
 
 	publish('api.started', { apiVersion: CONTROL_API_VERSION, ssappVersion: getSsappVersion() });
-	return { handle, publish, close, definitions: commands };
+	function publishingApproval() {
+		if (!options.allowPublishing || human.paused) return null;
+		const generation = automationGeneration;
+		return { generation, current: () => !human.paused && generation === automationGeneration };
+	}
+	return { handle, publish, close, publishingApproval, definitions: commands };
 }
 
 module.exports = {

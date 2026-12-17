@@ -221,7 +221,8 @@ const { setupSharePlayHandler, clearSharePlayAuthStore } = require('./resources/
 const { setupElectronLocalMedia } = require('./resources/electron-local-media-server');
 const { setupMusicFile } = require('./resources/electron-music-file');
 const { createControlApiRouter } = require('./resources/electron-control-api');
-const { RESTREAM_COMMANDS, executeRestreamCommand } = require('./resources/restream-control');
+const { RESTREAM_COMMANDS, executeRestreamCommand, runRestreamPreset } = require('./resources/restream-control');
+const { DESKTOP_COMMANDS } = require('./resources/desktop-controls');
 const { SourceObservationService } = require('./resources/source-observation-service');
 const { AppWindowControlService } = require('./resources/app-window-control-service');
 const { BrowserControlService } = require('./resources/browser-control-service');
@@ -2701,17 +2702,46 @@ function setupRemoteControlServer() {
     const executeControlCommand = async (command, humanGuard, approval) => {
         const action = command && typeof command.action === 'string' ? command.action : '';
         const value = command && command.value && typeof command.value === 'object' ? command.value : {};
-        if (action === 'getWorkflowTriggers') {
-            const background = getAutomationBackground();
-            if (background) {
+        if (action === 'getChromeChat' || action === 'stopChromeChatTab') {
+            if (action === 'stopChromeChatTab') {
+                if (!chromeChat.list().some(tab => tab.id === value.tabId && tab.host === value.host)) {
+                    return { ok: false, error: { code: 'TAB_CHANGED', message: 'Refresh the approved Chrome chat tabs.' } };
+                }
+                chromeChat.stop(value.tabId);
+            }
+            return { ok: true, payload: { enabled: chromeChat.enabled(), receiving: chromeChat.enabled() && !!cachedState?.state,
+                tabs: chromeChat.list() } };
+        }
+        if (action === 'getDesktopMusic' || action === 'controlDesktopMusic') {
+            const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+            if (wc && isSourceListUrl(wc.getURL())) {
                 try {
-                    const payload = await background.executeJavaScript(`typeof isExtensionOn !== 'undefined' && isExtensionOn &&
-                        typeof window.eventFlowSystem?.getWorkflowTriggers === 'function'
-                        ? { triggers: window.eventFlowSystem.getWorkflowTriggers() } : null`);
+                    const payload = await wc.executeJavaScript(`window.musicLibrary?.control?.(${JSON.stringify(value)})`);
                     if (payload) return { ok: true, payload };
                 } catch (_) {}
             }
-            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Turn on Social Stream and wait for Event Flow to load.' } };
+            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Open Music and check the playlist, queue or preview.' } };
+        }
+        if (action === 'getWorkflowTriggers' || Object.hasOwn(DESKTOP_COMMANDS, action)) {
+            const background = getAutomationBackground();
+            if (background) {
+                try {
+                    const operations = DESKTOP_COMMANDS.controlLiveDisplay.schema.properties.operation.enum;
+                    const request = JSON.stringify({ action, value, operations });
+                    const result = await background.executeJavaScript(`typeof desktopShowControl === "function"
+                        ? desktopShowControl(${request})
+                        : ${action === 'getWorkflowTriggers'} && typeof isExtensionOn !== 'undefined' && isExtensionOn &&
+                            typeof window.eventFlowSystem?.getWorkflowTriggers === 'function'
+                            ? { ok: true, payload: { triggers: window.eventFlowSystem.getWorkflowTriggers() } } : null`);
+                    if (result?.ok && action === 'getSpeechStatus') {
+                        const { hasWorker, queueLength, completedRequestCount, activeRequestId } = getTtsDiagnosticsSnapshot();
+                        result.payload.desktopSpeech = { backend: 'cpu', hasWorker, queueLength, busy: activeRequestId !== null,
+                            completedRequestCount, kokoroModelInstalled: fs.existsSync(path.join(getKokoroModelPath(), 'onnx', 'model_quantized.onnx')) };
+                    }
+                    if (result) return result;
+                } catch (_) {}
+            }
+            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Turn on Social Stream and check the loaded controls.' } };
         }
         if (action === 'getRestreamWebhooks') {
             return { ok: true, payload: { webhooks: Array.from(multistreamConfig?.hooks.values() || [], hook => hook.status()) } };
@@ -13081,6 +13111,18 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             };
 
         const shareSummary = multistreamConfig?.matches(request.sessionId);
+        const approval = shareSummary && multistreamConfig.paired && controlApiEnabled && controlApiRouter?.publishingApproval();
+        if (command.action === 'restreamPreset') {
+            const preset = approval && multistreamConfig.authorize(command.value, request.hostInstanceId);
+            if (!preset || !localMediaService?.restream) {
+                return { ok: false, error: { code: 'CONTROL_UNAVAILABLE', message: 'Check the pairing and Multistream input.' } };
+            }
+            try {
+                return await runRestreamPreset(localMediaService.restream, preset, command.value, approval);
+            } catch (_) {
+                return { ok: false, error: { code: 'PRESET_UNAVAILABLE', message: 'Check Multistream on the desktop.' } };
+            }
+        }
         if (command.action === 'getRestreamSummary') {
             if (!shareSummary) return { ok: false, error: { code: 'CONTROL_UNAVAILABLE', message: 'Multistream status sharing is off.' } };
             return { ok: true, payload: { destinations: multistreamConfig.summary(localMediaService?.restream) } };
@@ -13114,6 +13156,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             const result = await mainWindow.webContents.executeJavaScript(script, true);
             if (command.action === 'getCapabilities' && shareSummary && result?.ok && result.payload) {
                 result.payload.restreamSummary = true;
+                if (approval) result.payload.restreamPreset = true;
             }
             return result;
         } catch (error) {

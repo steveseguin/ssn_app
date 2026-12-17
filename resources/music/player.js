@@ -96,6 +96,7 @@ window.musicLibrary = (() => {
 	let section = "songs",
 		filtered = [],
 		initialized = false,
+		ready = false,
 		notice;
 	const sections = {
 		songs: ["songs", "Stream music"],
@@ -765,11 +766,44 @@ window.musicLibrary = (() => {
 			render();
 			changed();
 			const unfinished = tracks.filter((track) => track.received != null);
+			ready = true;
 			if (unfinished.length) enqueue(unfinished);
 		} catch (error) {
 			initialized = false;
 			message(error);
 		}
 	}
-	return { open };
+	function control({ operation, volume, muted, playlistId }) {
+		// A status check must not open the library or resume unfinished downloads.
+		if (!ready) return operation ? null : { ready: false };
+		if (operation === "volume") {
+			state.volume = player.volume = volume;
+			save();
+			paintVolume();
+		} else if (operation === "mute") {
+			player.muted = muted;
+			paintVolume();
+		} else if (operation) {
+			if (player.preview) return null;
+			if (operation === "play" && playlistId) {
+				const list = state.lists.find(item => item.id === playlistId);
+				const tracks = list?.tracks.map(id => catalog.get(id)).filter(track => track && playable(track));
+				if (!tracks?.length) return null;
+				player.start(tracks);
+			} else {
+				if (!player.current) return null;
+				if (operation === "skip") {
+					if (player.order.length < 2) return null;
+					player.skip(1);
+				} else if ((operation === "play" && !player.playing) || (operation === "pause" && player.playing)) {
+					player.toggle();
+				}
+			}
+		}
+		const track = player.previewTrack || player.current;
+		return { ready, playing: !!(player.preview ? !player.preview.paused : player.playing), preview: !!player.preview,
+			title: track?.title || null, volume: player.volume, muted: player.muted, queueLength: player.order.length,
+			playlists: state.lists.map(({ id, name, tracks }) => ({ id, name, count: tracks.length })) };
+	}
+	return { open, control };
 })();
