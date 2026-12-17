@@ -2350,6 +2350,7 @@ const legacyRemoteControlToken = (() => {
 const remoteControlFileSelections = [];
 let llmControlCommandHandler = null;
 let controlApiRouter = null;
+let multistreamConfig = null;
 let settingsExportService = null; // Created only by an explicit automation export request.
 
 function findSourceObservationView(sourceId, tabId) {
@@ -2711,6 +2712,16 @@ function setupRemoteControlServer() {
                 } catch (_) {}
             }
             return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Turn on Social Stream and wait for Event Flow to load.' } };
+        }
+        if (action === 'getRestreamWebhooks') {
+            return { ok: true, payload: { webhooks: Array.from(multistreamConfig?.hooks.values() || [], hook => hook.status()) } };
+        }
+        if (action === 'sendRestreamWebhook') {
+            const hook = multistreamConfig?.hooks.get(value.id);
+            if (!hook || !hook.manage(value.operation, value.eventId)) {
+                return { ok: false, error: { code: 'WEBHOOK_UNAVAILABLE', message: 'Check the subscription, event ID and pending deliveries.' } };
+            }
+            return { ok: true, payload: { accepted: true, webhook: hook.status() } };
         }
         if (Object.hasOwn(RESTREAM_COMMANDS, action)) {
             const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
@@ -9946,6 +9957,9 @@ function getVideoRestream(sender) {
             }
         }, (type, data) => {
             controlApiRouter?.publish(type, data);
+            if (multistreamConfig) {
+                for (const hook of multistreamConfig.hooks.values()) hook.enqueue(type, data);
+            }
             try {
                 const frame = getAutomationBackground();
                 if (!frame) return;
@@ -13066,6 +13080,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 get: request ? request.get : undefined
             };
 
+        const shareSummary = multistreamConfig?.matches(request.sessionId);
+        if (command.action === 'getRestreamSummary') {
+            if (!shareSummary) return { ok: false, error: { code: 'CONTROL_UNAVAILABLE', message: 'Multistream status sharing is off.' } };
+            return { ok: true, payload: { destinations: multistreamConfig.summary(localMediaService?.restream) } };
+        }
         if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents) {
             return {
                 ok: false,
@@ -13092,7 +13111,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     return await window.SSAppStreamDeckBridge.handleCommand(request);
                 })()
             `;
-            return await mainWindow.webContents.executeJavaScript(script, true);
+            const result = await mainWindow.webContents.executeJavaScript(script, true);
+            if (command.action === 'getCapabilities' && shareSummary && result?.ok && result.payload) {
+                result.payload.restreamSummary = true;
+            }
+            return result;
         } catch (error) {
             return {
                 ok: false,
@@ -19094,6 +19117,14 @@ app.whenReady().then(async function () {
 
     createWindow(Argv, false, true, Argv.min ?? (storedStartupFlags.startMinimized === true));
     queueStabilityStartupNotice();
+    if (process.env.SSAPP_MULTISTREAM_CONFIG) {
+        try {
+            const { loadMultistreamConfig } = require('./resources/restream-webhooks');
+            multistreamConfig = loadMultistreamConfig(process.env.SSAPP_MULTISTREAM_CONFIG, app.getPath('userData'), remoteControlPort);
+        } catch (_) {
+            console.warn('[Multistream] Check the private Multistream configuration. Sharing and signed deliveries are disabled.');
+        }
+    }
     setupRemoteControlServer();
 
     if (HIDDEN_CAPTURE_SOAK_ENABLED) {

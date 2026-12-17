@@ -116,6 +116,34 @@ For YouTube, pass a listed `customSession` to reuse an SSApp website login. Opti
 
 For local receivers use `rtmp`, `whip`, `srt`, `srtla` or `udp`. Supply a `port` only to enable a receiver on this computer. Configure LAN reception and remote sources in SSApp. The operator copies keys in SSApp.
 
+#### Session summaries and signed webhooks
+
+For simple alerts use the Event Flow trigger. For a headless host that needs signed delivery and retries, set `SSAPP_MULTISTREAM_CONFIG` to the absolute path of a private JSON file before starting SSApp. Keep the file outside shared folders. Find destination IDs with `getRestreamStatus`. Both sections are optional.
+
+```json
+{
+  "session": {
+    "id": "YOUR_SSN_SESSION",
+    "aliases": { "DESTINATION_ID": "Channel A" }
+  },
+  "webhooks": [{
+    "id": "alerts",
+    "url": "https://example.org/alerts",
+    "secret": "whsec_REPLACE_WITH_32_RANDOM_BYTES_IN_BASE64",
+    "destinations": ["DESTINATION_ID"],
+    "events": ["restream.delayWarning", "restream.delayCritical", "restream.delayRecovered", "restream.failed", "restream.stopped"]
+  }]
+}
+```
+
+The session section shares only listed aliases, state, delay severity and time since output with that session. Use the usual SSN remote connection and protocol 2 `getRestreamSummary`. Other clients in the session can see replies. Choose public aliases. This does not grant publishing access.
+
+Generate a separate signing secret per endpoint. Use the prefix `whsec_` followed by 32 random bytes encoded as Base64. Set `previousSecret` during rotation. Use HTTPS with public IPv4, or set `local: true` with an explicit `http://127.0.0.1:PORT/path` receiver. Redirects are refused. Restart SSApp to apply changes. To discard pending deliveries, set `enabled: false` on the subscription and restart.
+
+Verify the [Standard Webhooks signature](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) using the raw request body and attempt timestamp. Deduplicate by `webhook-id`. Return 2xx on receipt. Each subscription holds up to 128 pending notifications on disk. Network failures, 408, 429 and 5xx responses trigger retries for up to five minutes, or 24 hours for terminal events. Check the original event time before acting.
+
+Read `getRestreamWebhooks` or `ssapp_get_restream_webhooks` for pending counts, failures and event IDs. With publishing control enabled, use `sendRestreamWebhook` or `ssapp_send_restream_webhook` with `id`, `operation: "test"` and `confirm: true` for a synthetic test. Use `operation: "retry"` and the failed or last `eventId` to resend the original notification.
+
 #### Optional publishing control
 
 Save destinations in Multistream first. To permit automation on this computer, start SSApp with both `--ssapp-control-api` and `--ssapp-restream-control`. This allows local programs to publish and stop streams. For a local MCP client also set `SSAPP_MCP_PUBLISHING=1` in the adapter environment. For Ninja MCP grant `allowPublishing: true` to the intended controller in the worker configuration and claim the app. Keep keys in SSApp.

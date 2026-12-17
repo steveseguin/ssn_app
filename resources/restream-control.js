@@ -10,6 +10,17 @@ const applyPlan = {
 };
 const publishing = { publishing: true, minimumSsappVersion: '0.4.73' };
 const RESTREAM_COMMANDS = {
+	getRestreamWebhooks: {
+		readOnly: true, minimumSsappVersion: '0.4.73', name: 'ssapp_get_restream_webhooks', title: 'Multistream webhook delivery',
+		description: 'Read local subscription IDs, last success, failure code, pending deliveries and event IDs. No webhook URLs or keys.',
+		schema: { type: 'object', properties: {}, additionalProperties: false },
+	},
+	sendRestreamWebhook: {
+		...publishing, name: 'ssapp_send_restream_webhook', title: 'Test or resend a Multistream webhook',
+		description: 'Send a synthetic test or retry the last or failed event by eventId to a configured subscription. Requires explicit approval.',
+		schema: { type: 'object', additionalProperties: false, required: ['id', 'operation', 'confirm'],
+			properties: { id: identifier, operation: { type: 'string', enum: ['test', 'retry'] }, eventId: identifier, confirm } },
+	},
 	planRestream: {
 		...publishing, readOnly: true, name: 'ssapp_plan_restream', title: 'Preview Multistream changes',
 		description: 'Preview a start or stop for one inputId from status. Supply destinationIds or all:true. Check eligible and blocked rows before asking for approval. Does not publish.',
