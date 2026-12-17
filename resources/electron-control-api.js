@@ -19,6 +19,7 @@ const COMMAND_DEFINITIONS = Object.freeze({
 		inputSchema: command.schema,
 	}])),
 	getCapabilities: definition('Discover commands, schemas, settings, and version compatibility.', 'read-only', {}),
+	getWorkflowTriggers: definition('List enabled, named Stream Deck / API Event Flow triggers.', 'read-only', {}, false, '0.4.73'),
 	getSources: definition('List normalized sources.', 'read-only', { filters: 'object?' }),
 	getSource: definition('Get one source by stable ID.', 'read-only', { sourceId: 'string' }),
 	getSettings: definition('Get approved settings and definitions.', 'read-only', { keys: 'string[]?' }),

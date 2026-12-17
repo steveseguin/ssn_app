@@ -2700,6 +2700,18 @@ function setupRemoteControlServer() {
     const executeControlCommand = async (command, humanGuard) => {
         const action = command && typeof command.action === 'string' ? command.action : '';
         const value = command && command.value && typeof command.value === 'object' ? command.value : {};
+        if (action === 'getWorkflowTriggers') {
+            const background = getAutomationBackground();
+            if (background) {
+                try {
+                    const payload = await background.executeJavaScript(`typeof isExtensionOn !== 'undefined' && isExtensionOn &&
+                        typeof window.eventFlowSystem?.getWorkflowTriggers === 'function'
+                        ? { triggers: window.eventFlowSystem.getWorkflowTriggers() } : null`);
+                    if (payload) return { ok: true, payload };
+                } catch (_) {}
+            }
+            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Turn on Social Stream and wait for Event Flow to load.' } };
+        }
         if (Object.hasOwn(RESTREAM_COMMANDS, action)) {
             const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
             if (!localMediaService || !wc || wc.isDestroyed() || !isSourceListUrl(wc.getURL())) {
@@ -9909,6 +9921,13 @@ ipcMain.handle('video-feed:destination-dashboard', (event, service) => {
     return shell.openExternal(url);
 });
 
+function getAutomationBackground() {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return null;
+    return mainWindow.webContents.mainFrame.frames.find(frame => !frame.detached &&
+        matchesSocialStreamPagePath(frame.url, 'background') &&
+        (frame.url.startsWith('file://') || isSocialStreamRemoteUrl(frame.url)));
+}
+
 function getVideoRestream(sender) {
     const service = localMediaService;
     if (!service.restream) {
@@ -9920,6 +9939,12 @@ function getVideoRestream(sender) {
             }
         }, (type, data) => {
             controlApiRouter?.publish(type, data);
+            try {
+                const frame = getAutomationBackground();
+                if (!frame) return;
+                const row = service.restream.saved.find(item => item.id === data.destinationId);
+                frame.postMessage('ssapp:restream-event', { type, data, name: row?.name, service: row?.service });
+            } catch (_) {} // The background can reload independently during a broadcast.
         });
         process.once('exit', () => service.restream.stopAll());
     }

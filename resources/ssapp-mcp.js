@@ -72,6 +72,7 @@ const TOOL_DEFINITIONS = Object.freeze({
 		inputSchema: command.schema,
 	}])),
 	ssapp_get_status: tool('SSApp status', 'Read app, runtime, local-media, and source status.', {}, null, { readOnlyHint: true }),
+	ssapp_get_workflow_triggers: tool('List Event Flow triggers', 'List enabled Stream Deck / API triggers with flow IDs and names from the local Social Stream host.', {}, 'getWorkflowTriggers', { readOnlyHint: true }),
 	ssapp_get_capabilities: tool('SSApp capabilities', 'Discover commands, platforms, settings, and versions supported by the connected SSApp.', {}, null, { readOnlyHint: true }),
 	ssapp_list_sources: tool('List sources', 'List sources, optionally filtered by target, group, or status.', sourceFilters, 'getSources', { readOnlyHint: true }),
 	ssapp_get_source: tool('Get source', 'Read one source by stable ID.', { sourceId }, 'getSource', { readOnlyHint: true }, ['sourceId']),

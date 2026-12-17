@@ -95,6 +95,10 @@ available while paused. A remote bridge must transport the viewer separately.
 
 ### Multistream
 
+In SSApp, open **Event Flow Editor > Stream Deck & API > Multistream (desktop)**. Pick an event and connect **Call Webhook** to notify another service. Save and enable the flow and keep Social Stream on. This works independently of local AI control.
+
+Use `ssapp_get_workflow_triggers` (HTTP action `getWorkflowTriggers`) to list enabled, named Stream Deck / API triggers from the loaded Social Stream host. A Multistream trigger responds directly to the desktop publisher.
+
 Use `ssapp_get_restream_status` to check live video while the operator uses other tabs. For monitoring, pass `logLimit: 0` and, on API 1.8.0 or newer, `diagnostics: false` to skip player and WHIP inspection.
 
 | Tool | API action | Purpose |
