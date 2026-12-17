@@ -1,7 +1,55 @@
 'use strict';
 
+const { randomUUID } = require('crypto');
 const LOCAL_RECEIVERS = ['rtmp', 'whip', 'srt', 'srtla', 'udp'];
+const identifier = { type: 'string', minLength: 1, maxLength: 200 };
+const confirm = { type: 'boolean', const: true, description: 'Required after approving these exact changes.' };
+const applyPlan = {
+	type: 'object', additionalProperties: false, required: ['planId', 'idempotencyKey', 'confirm'],
+	properties: { planId: identifier, idempotencyKey: identifier, confirm },
+};
+const publishing = { publishing: true, minimumSsappVersion: '0.4.73' };
 const RESTREAM_COMMANDS = {
+	planRestream: {
+		...publishing, readOnly: true, name: 'ssapp_plan_restream', title: 'Preview Multistream changes',
+		description: 'Preview a start or stop for one inputId from status. Supply destinationIds or all:true. Check eligible and blocked rows before asking for approval. Does not publish.',
+		schema: { type: 'object', additionalProperties: false, required: ['inputId', 'operation'], properties: {
+			inputId: identifier, operation: { type: 'string', enum: ['start', 'stop'] }, all: { type: 'boolean', const: true },
+			destinationIds: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: identifier },
+		} },
+	},
+	startRestream: {
+		...publishing, name: 'ssapp_start_restream', title: 'Start publishing to saved destinations',
+		description: 'Start only an approved start plan. Use a unique idempotencyKey. Check each runId for streaming. On timeout inspect the operation and status before acting.',
+		schema: applyPlan,
+	},
+	stopRestream: {
+		...publishing, name: 'ssapp_stop_restream', title: 'Stop selected Multistream runs',
+		description: 'Stop only an approved stop plan, including pending retries. Use a unique idempotencyKey. Check current status for shutdown.',
+		schema: applyPlan,
+	},
+	getRestreamOperation: {
+		...publishing, readOnly: true, name: 'ssapp_get_restream_operation', title: 'Check a publishing request',
+		description: 'Find a recent start or stop by its idempotencyKey after a lost response. Also check current status.',
+		schema: { type: 'object', additionalProperties: false, required: ['idempotencyKey'], properties: { idempotencyKey: identifier } },
+	},
+	updateRestreamOutput: {
+		...publishing, name: 'ssapp_update_restream_output', title: 'Edit a stopped video output',
+		description: 'Use destinationId and revision from status. Provide mode (with height, kbps, fps and encoder for transcode), or sourceHeight alone for a WHIP layer. Leaves publishing credentials unchanged.',
+		schema: { type: 'object', additionalProperties: false, required: ['destinationId', 'revision', 'confirm'], properties: {
+			destinationId: identifier, revision: identifier, confirm,
+			mode: { type: 'string', enum: ['auto', 'passthrough', 'transcode'] },
+			height: { type: 'integer', enum: [360, 480, 720, 1080] }, kbps: { type: 'integer', minimum: 300, maximum: 12000 },
+			fps: { type: 'integer', enum: [30, 60] },
+			encoder: { type: 'string', enum: ['cpu', 'nvenc', 'qsv', 'amf', ...(process.platform === 'darwin' ? ['videotoolbox'] : [])] },
+			sourceHeight: { type: 'integer', minimum: 0, maximum: 4320 },
+		} },
+	},
+	disableRestreamInput: {
+		...publishing, name: 'ssapp_disable_restream_input', title: 'Disable a Multistream receiver',
+		description: 'Disable an unused local RTMP or network receiver by inputId. Stop dependent outputs first.',
+		schema: { type: 'object', additionalProperties: false, required: ['inputId', 'confirm'], properties: { inputId: identifier, confirm } },
+	},
 	getRestreamStatus: {
 		name: 'ssapp_get_restream_status', title: 'Multistream health', readOnly: true,
 		description: 'Read Multistream inputs, saved and effective quality, encoders, upload health, last runs and an event cursor. Upload delay excludes viewer latency. For monitoring use logLimit: 0 and wait for changes with the returned cursor.',
@@ -109,7 +157,7 @@ async function restreamStatus(relay, logLimit, inspect) {
 	const keys = new Set(relay.inputs.keys());
 	if (rtmp.enabled) keys.add('rtmp-input');
 	if (relay.encoder) keys.add('encoder-input');
-	for (const [key, feed] of feeds) if (feed.previewToken) keys.add(key);
+	for (const [key, feed] of feeds) if (feed.previewToken || feed.sourceId) keys.add(key);
 	for (const job of relay.jobs.values()) keys.add(job.key);
 
 	// Local video feed keys form part of private URLs. Relate inputs to outputs by destination ID.
@@ -121,7 +169,7 @@ async function restreamStatus(relay, logLimit, inspect) {
 		const input = direct ? (feed?.publisher && feed) : encoder ? feed : relay.inputs.get(key);
 		const platform = feed?.platform || input?.platform || 'meshcast';
 		const item = {
-			platform, inputId: relay.inputId(key), sourceId: feed?.sourceId || null, preview: !!feed?.previewToken,
+			platform, inputId: relay.inputId(key), ready: !!readyInput(relay, key), sourceId: feed?.sourceId || null, preview: !!feed?.previewToken,
 			...(encoder && { message: feed?.message, enabled: !!feed && !feed.closed, video: feed?.video,
 				audio: feed?.audio, port: feed?.port, silent: feed?.silent, activeLinks: feed?.activeLinks?.(),
 				layers: feed?.available?.().map(layer => ({ ...layer.format, ...layer.rate.read(now), sequenceGaps: layer.sequenceGaps })) }),
@@ -143,6 +191,7 @@ async function restreamStatus(relay, logLimit, inspect) {
 		const item = {
 			id, name, service, active, message, failed: !!failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode,
 			encoder, state: failed ? 'failed' : 'stopped', lastRun: relay.lastRuns.get(id) || null,
+			revision: relay.revision(relay.saved.find(entry => entry.id === id)),
 			...(job && {
 				...relay.health(job, now),
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,
@@ -160,17 +209,147 @@ async function restreamStatus(relay, logLimit, inspect) {
 	return { sampledAt, hasFFmpeg, rtmp, inputs, destinations: outputs, activity };
 }
 
-async function executeRestreamCommand(action, value = {}, wc, getRelay) {
+function readyInput(relay, key) {
+	if (key === 'rtmp-input') return relay.rtmp?.hasMedia && relay.rtmp.publisher;
+	if (key === 'encoder-input') {
+		const input = relay.encoder;
+		return input && !input.closed && input.message === 'Receiving' && (input.child || input);
+	}
+	const feed = relay.service.videoFeeds.feeds.get(key);
+	if (!feed) return null;
+	if (!feed.session) return feed.sourceId && relay.service.isRunning() && relay.service.videoFeeds.getSourceOwner?.(feed);
+	if (feed.previewToken) return feed.previewToken === feed.readyPreview && feed.window && !feed.window.isDestroyed() && feed.previewToken;
+	return relay.inputs.get(key);
+}
+
+function rejected(code, message) {
+	return { ok: false, error: { code, message } };
+}
+
+function findInput(relay, id) {
+	return ['rtmp-input', 'encoder-input', ...relay.service.videoFeeds.feeds.keys()].find(key => relay.inputId(key) === id);
+}
+
+function planRestream(relay, value, generation) {
+	const { operation, inputId, destinationIds, all } = value;
+	if (!!all === !!destinationIds) return rejected('INVALID_REQUEST', 'Choose destinationIds or all: true.');
+	const key = findInput(relay, inputId);
+	if (!key) return rejected('INPUT_CHANGED', 'Refresh Multistream status and choose an input.');
+	const start = operation === 'start';
+	const publisher = readyInput(relay, key);
+	if (start && !publisher) return rejected('INPUT_NOT_READY', 'Wait for a live input before planning a start.');
+	const targets = [], rows = [];
+	const ids = all ? relay.saved.map(row => row.id) : destinationIds;
+	const urls = new Set();
+	for (const id of ids) {
+		const entry = relay.saved.find(item => item.id === id);
+		const job = relay.jobs.get(id);
+		if (all && !start && job?.key !== key) continue;
+		let blocked = !entry ? 'DESTINATION_NOT_FOUND' : start && job ? 'DESTINATION_BUSY' :
+			!start && (job?.key !== key || job.stopping) ? 'NOT_RUNNING_ON_INPUT' : null;
+		if (start && !blocked) {
+			try {
+				const { feed, quality, urlId } = relay.checkStart(key, id, undefined, true);
+				const input = feed.platform === 'whip' ?
+					feed.available().find(layer => !entry.sourceHeight || layer.format.height === entry.sourceHeight) : feed;
+				if (!input) blocked = 'LAYER_UNAVAILABLE';
+				else if (quality.mode === 'passthrough' && input.video && input.video !== 'h264') blocked = 'CODEC_UNSUPPORTED';
+				else if (urls.has(urlId)) blocked = 'DESTINATION_BUSY';
+				else urls.add(urlId);
+			} catch (_) { blocked = 'DESTINATION_UNAVAILABLE'; }
+		}
+		const row = { destinationId: id, name: entry?.name, service: entry?.service, quality: entry?.quality,
+			runId: job?.runId, blocked };
+		rows.push(row);
+		if (!blocked) targets.push({ id, entry, runId: job?.runId, last: relay.lastRuns.get(id) });
+	}
+	const planId = targets.length ? randomUUID() : null;
+	const expiresAt = Date.now() + 60000;
+	if (planId) {
+		relay.plans ??= new Map();
+		for (const [id, plan] of relay.plans) if (plan.expiresAt <= Date.now()) relay.plans.delete(id);
+		if (relay.plans.size >= 64) relay.plans.delete(relay.plans.keys().next().value);
+		relay.plans.set(planId, { key, inputId, operation, publisher, targets, expiresAt, generation });
+	}
+	return { ok: true, payload: { planId, operation, inputId, destinations: rows,
+		expiresAt: planId ? new Date(expiresAt).toISOString() : null } };
+}
+
+async function applyPlanOnce(relay, action, value, approval) {
+	const plan = relay.plans?.get(value.planId);
+	const start = action === 'startRestream';
+	const stale = () => rejected('STALE_PLAN', 'Refresh status and preview again before confirming.');
+	if (!plan || plan.operation !== (start ? 'start' : 'stop')) return stale();
+	relay.plans.delete(value.planId);
+	const { key, targets } = plan;
+	const valid = () => approval.current() && approval.generation === plan.generation && Date.now() < plan.expiresAt &&
+		relay.inputId(key) === plan.inputId && (!start || readyInput(relay, key) === plan.publisher) &&
+		targets.every(t => relay.saved.includes(t.entry) && relay.lastRuns.get(t.id) === t.last &&
+			relay.jobs.get(t.id)?.runId === t.runId && !relay.jobs.get(t.id)?.stopping);
+	if (!valid()) return stale();
+	if (start && relay.service.videoFeeds.feeds.get(key)?.session && !relay.service.isRunning()) {
+		await relay.service.start();
+		if (!valid()) return stale();
+	}
+	const destinations = targets.map(({ id, runId }) => {
+		try {
+			if (start) relay.start(key, id);
+			else relay.stop(key, id);
+			const job = relay.jobs.get(id);
+			return { destinationId: id, runId: job?.runId || runId, accepted: true, state: job?.state || 'stopped' };
+		} catch (_) {
+			return { destinationId: id, accepted: false, code: start ? 'START_FAILED' : 'STOP_FAILED' };
+		}
+	});
+	return { ok: true, payload: { accepted: destinations.some(d => d.accepted), destinations } };
+}
+
+function updateOutput(relay, value) {
+	const { destinationId, revision, mode, height, kbps, fps, encoder, sourceHeight } = value;
+	const entry = relay.saved.find(item => item.id === destinationId);
+	if (!entry || revision !== relay.revision(entry)) return rejected('DESTINATION_CHANGED', 'Read current output settings first.');
+	if (relay.jobs.has(destinationId)) return rejected('DESTINATION_BUSY', 'Stop this destination before editing it.');
+	const encoding = [height, kbps, fps, encoder];
+	if ((sourceHeight !== undefined) === (mode !== undefined) ||
+		(mode === 'transcode' ? encoding.includes(undefined) : encoding.some(v => v !== undefined))) {
+		return rejected('INVALID_REQUEST', 'Provide a WHIP layer alone, or an output mode and all applicable encoding settings.');
+	}
+	if (sourceHeight !== undefined) relay.selectLayer(destinationId, sourceHeight);
+	else relay.saveDestination({ service: entry.service || '', quality: { mode, height, kbps, fps }, encoder }, destinationId);
+	relay.notify();
+	return { ok: true, payload: { destinationId, updated: true } };
+}
+
+async function executeRestreamCommand(action, value = {}, wc, getRelay, approval) {
 	const properties = RESTREAM_COMMANDS[action].schema.properties;
 	const invalid = { ok: false, error: { code: 'INVALID_REQUEST', message: 'Check the Multistream command arguments.' } };
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid;
+	if (RESTREAM_COMMANDS[action].schema.required?.some(key => !Object.hasOwn(value, key))) return invalid;
 	for (const [key, item] of Object.entries(value)) {
 		if (!Object.hasOwn(properties, key)) return invalid;
 		const rule = properties[key];
+		if ((rule.enum && !rule.enum.includes(item)) || (rule.const !== undefined && item !== rule.const)) return invalid;
+		if (rule.type === 'array' && (!Array.isArray(item) || !item.length || item.length > rule.maxItems ||
+			new Set(item).size !== item.length || item.some(id => typeof id !== 'string' || !id.trim() || id.length > identifier.maxLength))) return invalid;
 		if (rule.type === 'string' && (typeof item !== 'string' || !item.trim() || item.length > rule.maxLength)) return invalid;
 		if (rule.type === 'integer' && (!Number.isInteger(item) || item < rule.minimum || item > rule.maximum)) return invalid;
 	}
 	try {
+		if (RESTREAM_COMMANDS[action].publishing) {
+			if (!approval?.current()) return rejected('CONTROL_UNAVAILABLE', 'Publishing control is unavailable.');
+			const relay = getRelay();
+			if (action === 'planRestream') return planRestream(relay, value, approval.generation);
+			if (action === 'updateRestreamOutput') return updateOutput(relay, value);
+			if (action === 'disableRestreamInput') {
+				const key = findInput(relay, value.inputId);
+				if (!['encoder-input', 'rtmp-input'].includes(key)) return rejected('INPUT_CHANGED', 'Choose a current receiver.');
+				if ([...relay.jobs.values()].some(job => job.key === key)) return rejected('DESTINATION_BUSY', 'Stop dependent outputs first.');
+				if (key === 'encoder-input') relay.disableEncoder();
+				else relay.disableRtmp();
+				return { ok: true, payload: { disabled: true } };
+			}
+			return await applyPlanOnce(relay, action, value, approval);
+		}
 		if (action === 'getRestreamStatus') {
 			if (value.diagnostics !== undefined && typeof value.diagnostics !== 'boolean') return invalid;
 			return { ok: true, payload: await restreamStatus(getRelay(), value.logLimit ?? 10, value.diagnostics !== false) };

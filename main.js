@@ -2697,7 +2697,7 @@ function setupRemoteControlServer() {
         return;
     }
 
-    const executeControlCommand = async (command, humanGuard) => {
+    const executeControlCommand = async (command, humanGuard, approval) => {
         const action = command && typeof command.action === 'string' ? command.action : '';
         const value = command && command.value && typeof command.value === 'object' ? command.value : {};
         if (action === 'getWorkflowTriggers') {
@@ -2717,7 +2717,7 @@ function setupRemoteControlServer() {
             if (!localMediaService || !wc || wc.isDestroyed() || !isSourceListUrl(wc.getURL())) {
                 return { ok: false, error: { code: 'SSAPP_UNAVAILABLE', message: 'Multistream is not ready.' } };
             }
-            return executeRestreamCommand(action, command.value, wc, () => getVideoRestream(wc));
+            return executeRestreamCommand(action, command.value, wc, () => getVideoRestream(wc), approval);
         }
         if (['exportSettingsBackup', 'readSettingsExport', 'releaseSettingsExport'].includes(action)) {
             if (!settingsExportService) {
@@ -2786,6 +2786,7 @@ function setupRemoteControlServer() {
         return llmControlCommandHandler(command);
     };
     controlApiRouter = createControlApiRouter({
+        allowPublishing: process.argv.includes('--ssapp-restream-control') || process.env.SSAPP_RESTREAM_CONTROL === '1',
         getSsappVersion: () => app.getVersion(),
         handleBrowserStream: (req, res, url) => browserControlService ? browserControlService.stream(req, res, url) : false,
         stopBrowserStreams: () => { if (browserControlService) browserControlService.stopStreams(); },
@@ -9882,7 +9883,10 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     if (action === 'retry' && !feed.publishing) closeSocialFeed(feed);
     await prepareSocialFeed(feed);
     if (feed.previewToken !== token) return;
-    if (feed.platform !== 'youtube') return 'Ready to restream';
+    if (feed.platform !== 'youtube') {
+        feed.readyPreview = token;
+        return 'Ready to restream';
+    }
     const wc = feed.window?.webContents;
     if (!wc || wc.isDestroyed()) throw Error('Open the stream again to check playback.');
     const { message, signedIn } = await wc.executeJavaScript(`({
@@ -9901,6 +9905,9 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
             return 'Waiting for video';
         })()
     })`);
+    if (feed.previewToken === token && feed.window?.webContents === wc) {
+        feed.readyPreview = message === 'Ready to restream' ? token : null;
+    }
     if (message === 'YouTube stopped playback' && action === 'recover' && feed.previewToken === token &&
         !feed.publishing && feed.window?.webContents === wc && !feed.window.isVisible() && !wc.isLoadingMainFrame()) {
         wc.reload();

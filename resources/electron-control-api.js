@@ -6,7 +6,7 @@ const { EXPORT_COMMANDS } = require('./settings-export-service');
 const { RESTREAM_COMMANDS } = require('./restream-control');
 const { HumanControlService, HUMAN_COMMANDS, HUMAN_CONTROL_CAPABILITY } = require('./human-control-service');
 
-const CONTROL_API_VERSION = '1.8.0';
+const CONTROL_API_VERSION = '1.9.0';
 const DEFAULT_COMMAND_TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_OPERATIONS = 200;
@@ -111,6 +111,9 @@ function statusForError(error) {
 }
 
 function createControlApiRouter(options = {}) {
+	const commands = Object.fromEntries(Object.entries(COMMAND_DEFINITIONS)
+		.filter(([action]) => !RESTREAM_COMMANDS[action]?.publishing || options.allowPublishing));
+	const publishingRequests = new Map();
 	const instanceId = crypto.randomUUID();
 	const getSsappVersion = options.getSsappVersion || (() => '0.0.0');
 	const executeCommand = options.executeCommand;
@@ -226,7 +229,11 @@ function createControlApiRouter(options = {}) {
 
 	function storeOperation(operation) {
 		operations.set(operation.id, operation);
-		while (operations.size > MAX_OPERATIONS) operations.delete(operations.keys().next().value);
+		while (operations.size > MAX_OPERATIONS) {
+			const oldest = operations.keys().next().value;
+			for (const [key, request] of publishingRequests) if (request.operation.id === oldest) publishingRequests.delete(key);
+			operations.delete(oldest);
+		}
 	}
 
 	function restreamCursor(sequence = eventId) {
@@ -270,12 +277,32 @@ function createControlApiRouter(options = {}) {
 	async function invoke(command, res) {
 		if (command.action === 'getHumanControlStatus') return { ok: true, payload: human.status() };
 		if (human.paused) return pausedResult();
-		const definition = COMMAND_DEFINITIONS[command.action];
+		const definition = Object.hasOwn(commands, command.action) && commands[command.action];
 		if (!definition) return { ok: false, error: { code: 'UNSUPPORTED_ACTION', message: 'Unsupported control action.' } };
 		if (definition.confirmationRequired && (!command.value || command.value.confirm !== true)) {
 			return { ok: false, error: { code: 'CONFIRMATION_REQUIRED', message: `${command.action} requires confirm: true.` } };
 		}
 		if (command.action === 'waitForRestreamEvents') return waitForRestreamEvents(command.value, res);
+		const publishing = ['startRestream', 'stopRestream', 'getRestreamOperation'].includes(command.action);
+		const key = publishing && command.value?.idempotencyKey;
+		if (publishing) {
+			if (typeof key !== 'string' || !key.trim() || key.length > 200) {
+				return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Supply a unique idempotencyKey.' } };
+			}
+			const previous = publishingRequests.get(key);
+			if (command.action === 'getRestreamOperation') {
+				return previous ? { ok: true, payload: { operation: previous.operation } } :
+					{ ok: false, error: { code: 'OPERATION_NOT_FOUND', message: 'Check current Multistream status.' } };
+			}
+			if (previous) {
+				const { operation } = previous;
+				if (operation.action !== command.action || previous.planId !== command.value.planId) {
+					return { ok: false, error: { code: 'IDEMPOTENCY_CONFLICT', message: 'That key belongs to another plan.' } };
+				}
+				return { ok: operation.status !== 'failed', meta: { operationId: operation.id, replayed: true },
+					payload: operation.result || (operation.status === 'running' ? { pending: true } : undefined), error: operation.error };
+			}
+		}
 		if (command.action === 'getOperation') {
 			const operation = operations.get(String(command.value && command.value.operationId || ''));
 			return operation
@@ -298,12 +325,17 @@ function createControlApiRouter(options = {}) {
 			startedAt: new Date().toISOString(),
 		};
 		if (operation) {
+			if (publishing) publishingRequests.set(key, { operation, planId: command.value.planId });
 			storeOperation(operation);
 			publish('operation.started', operation);
 		}
+		const generation = automationGeneration;
+		const deadline = Date.now() + commandTimeoutMs;
 		const result = await withTimeout(runAutomation(async () => {
 			const cursor = command.action === 'getRestreamStatus' && restreamCursor();
-			const reply = await executeCommand(command);
+			const reply = await executeCommand(command, undefined, {
+				generation, current: () => !human.paused && automationGeneration === generation && Date.now() < deadline,
+			});
 			if (cursor && reply?.ok) reply.payload.cursor = cursor;
 			return reply;
 		}));
@@ -369,7 +401,7 @@ function createControlApiRouter(options = {}) {
 					...renderer.payload,
 					apiVersion: CONTROL_API_VERSION,
 					ssappVersion: getSsappVersion(),
-					commands: COMMAND_DEFINITIONS,
+					commands,
 					events: { available: true, endpoint: '/api/v1/events' },
 					humanControl: HUMAN_CONTROL_CAPABILITY,
 				},
@@ -419,7 +451,7 @@ function createControlApiRouter(options = {}) {
 	}
 
 	publish('api.started', { apiVersion: CONTROL_API_VERSION, ssappVersion: getSsappVersion() });
-	return { handle, publish, close, definitions: COMMAND_DEFINITIONS };
+	return { handle, publish, close, definitions: commands };
 }
 
 module.exports = {

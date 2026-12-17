@@ -9,7 +9,11 @@ const { EXPORT_COMMANDS } = require('./settings-export-service');
 const { RESTREAM_COMMANDS } = require('./restream-control');
 const { HUMAN_COMMANDS } = require('./human-control-service');
 
-const MCP_SERVER_VERSION = '1.7.0';
+const MCP_SERVER_VERSION = '1.8.0';
+// A bridge must explicitly support per-controller publishing grants. Older workers bind an
+// instance but do not supply this flag. Local adapters also require an explicit opt-in.
+const allowPublishing = process.env.SSAPP_EXPECTED_INSTANCE_ID
+	? process.env.SSAPP_BRIDGE_PUBLISHING === '1' : process.env.SSAPP_MCP_PUBLISHING === '1';
 const MCP_PROTOCOL_VERSION = '2025-06-18';
 const DEFAULT_URL = 'http://127.0.0.1:17777';
 const configuredRequestTimeoutMs = Number.parseInt(process.env.SSAPP_MCP_REQUEST_TIMEOUT_MS, 10);
@@ -66,9 +70,11 @@ const RESULT_SCHEMA = Object.freeze({
 });
 
 const TOOL_DEFINITIONS = Object.freeze({
-	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS }).map(([action, command]) => [command.name, {
+	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS })
+		.filter(([, command]) => !command.publishing || allowPublishing).map(([action, command]) => [command.name, {
 		...tool(command.title, command.description, command.schema.properties, action,
-			{ readOnlyHint: !!command.readOnly, openWorldHint: !command.readOnly }, command.schema.required),
+			{ readOnlyHint: !!command.readOnly, openWorldHint: !command.readOnly,
+				destructiveHint: !!command.publishing && !command.readOnly }, command.schema.required),
 		inputSchema: command.schema,
 	}])),
 	ssapp_get_status: tool('SSApp status', 'Read app, runtime, local-media, and source status.', {}, null, { readOnlyHint: true }),
@@ -473,6 +479,9 @@ async function callTool(name, suppliedArgs) {
 	const definition = TOOL_DEFINITIONS[name];
 	if (!definition) throw Object.assign(new Error(`Unknown tool: ${name}`), { code: 'UNKNOWN_TOOL' });
 	const args = normalizeToolArguments(name, suppliedArgs);
+	if (RESTREAM_COMMANDS[definition.action] && !definition.annotations.readOnlyHint && args?.confirm !== true) {
+		throw Object.assign(new Error('Confirm this action with confirm: true.'), { code: 'CONFIRMATION_REQUIRED' });
+	}
 	validateToolArguments(definition, args);
 	let result;
 	if (name === 'ssapp_get_status') result = await apiRequest('/api/v1/status');

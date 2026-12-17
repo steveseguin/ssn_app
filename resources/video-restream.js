@@ -323,6 +323,7 @@ class VideoRestream {
 		this.results = new Map();
 		this.lastRuns = new Map();
 		this.inputIds = new WeakMap();
+		this.revisions = new WeakMap();
 		this.publish = publish;
 		this.appVersion = app.getVersion();
 		this.logEntries = this.store.get('activity', []);
@@ -396,6 +397,11 @@ class VideoRestream {
 			job.delay = 'warning';
 			this.emitChange(job, 'delayWarning');
 		}
+	}
+
+	revision(entry) {
+		if (!this.revisions.has(entry)) this.revisions.set(entry, randomUUID());
+		return this.revisions.get(entry);
 	}
 
 	canSaveKeys() {
@@ -1119,7 +1125,7 @@ class VideoRestream {
 		return child;
 	}
 
-	start(key, id, previousJob) {
+	checkStart(key, id, previousJob, preview = false) {
 		const entry = this.saved.find(item => item.id === id);
 		const direct = key === 'rtmp-input';
 		if (direct && !this.rtmp?.server?.listening) throw Error('Enable RTMP input first.');
@@ -1131,7 +1137,7 @@ class VideoRestream {
 		if (this.jobs.get(id) !== previousJob) throw Error('This destination is already in use.');
 		if (!this.executable) throw Error('Choose FFmpeg before starting a restream.');
 		if (encoder && (feed.closed || feed.message !== 'Receiving')) throw Error('Wait for the encoder to send audio and video.');
-		if (web && !this.service.isRunning()) throw Error('Start the local media server before restreaming.');
+		if (web && !(preview && feed.session) && !this.service.isRunning()) throw Error('Start the local media server before restreaming.');
 		const owner = web && !feed.session ? this.service.videoFeeds.getSourceOwner?.(feed) : null;
 		if (web && !feed.session && feed.platform && (!owner || owner.isDestroyed())) throw Error('Activate this source before restreaming.');
 		const chunkcast = entry.service === 'Chunkcast';
@@ -1142,6 +1148,11 @@ class VideoRestream {
 			if (job !== previousJob && job.urlId === urlId) throw Error('This destination is already in use.');
 		}
 		const quality = outputQuality(entry.quality);
+		return { entry, direct, encoder, web, feed, owner, chunkcast, url, urlId, quality };
+	}
+
+	start(key, id, previousJob) {
+		const { entry, direct, encoder, web, feed, owner, chunkcast, url, urlId, quality } = this.checkStart(key, id, previousJob);
 		const auto = quality.mode === 'auto';
 		const whip = entry.service === 'WHIP';
 		const WhipOutput = whip && require('./whip-output').WhipOutput;
