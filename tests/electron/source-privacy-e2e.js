@@ -14,8 +14,9 @@ async function run() {
 	const target = electronTestTarget(base);
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-source-privacy-'));
 	const url = 'https://example.invalid/chat/private-room?view=compact';
+	const streamID = 'privacytest' + Date.now();
 	fs.writeFileSync(path.join(profile, 'savedSync.json'), JSON.stringify({
-		streamID: 'privacytest' + Date.now(), password: 'false', state: false, settings: { hideyourlinks: { setting: true } },
+		streamID, password: 'false', state: false, settings: { hideyourlinks: { setting: true } },
 	}));
 	let app;
 	try {
@@ -52,8 +53,10 @@ async function run() {
 			assert.equal(await page.evaluate(id => stateManager.getSource(id).url, id), url);
 		}
 		await checkRow(true);
-		const toggle = page.frameLocator('#frame1').locator('#hideyourlinks');
-		await toggle.waitFor({ state: 'attached' });
+		// The checkbox exists before the popup applies the saved session's settings.
+		const popup = await (await page.locator('#frame1').elementHandle()).contentFrame();
+		await popup.waitForFunction(id => document.getElementById('sessionid')?.value === id, streamID, { timeout: 90000 });
+		const toggle = popup.locator('#hideyourlinks');
 		assert(await toggle.isChecked());
 		for (const hidden of [false, true]) {
 			await toggle.evaluate(el => el.click());
