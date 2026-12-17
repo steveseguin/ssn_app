@@ -884,6 +884,10 @@ const ssappLocalModelBridge = {
 	}
 };
 
+const xLiveBridge = process.argv.includes('--ssapp-x-live') && process.isMainFrame ? {
+	xLiveSignIn: (action, url) => ipcRenderer.invoke('x-live-sign-in', action, url)
+} : {};
+
 function configureContextBridge(){
 	try {
 		console.log('[Preload] Configuring contextBridge with ninjafy (including OAuth methods)');
@@ -892,6 +896,7 @@ function configureContextBridge(){
 		const localeSource = process.env.SSAPP_LOCALE_SOURCE || 'system';
 		// Always expose to main world, regardless of whether it exists in isolated context
 		contextBridge.exposeInMainWorld('ninjafy', {
+		  ...xLiveBridge,
 			
 		  // Expose the auth token directly as a property
 		  _authToken: MESSAGE_AUTH_TOKEN,
@@ -1208,6 +1213,7 @@ try {
 	if (e.message && e.message.includes('contextBridge API can only be used when contextIsolation is enabled')) {
 		// Context isolation is disabled - expose ninjafy directly on window
 		window.ninjafy = {
+			...xLiveBridge,
 			// Expose the auth token directly as a property
 			_authToken: MESSAGE_AUTH_TOKEN,
 			

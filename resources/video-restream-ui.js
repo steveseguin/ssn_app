@@ -623,7 +623,7 @@ function renderVideoDestinations(panel, status) {
         const quality = entry.quality;
         const effective = entry.active ? entry.output : quality;
         const limits = effective.mode === 'transcode' ? 'Transcode up to ' + effective.height + 'p / ' +
-            effective.kbps.toLocaleString() + ' kbps' : 'Passthrough';
+            (effective.fps || 30) + ' fps / ' + effective.kbps.toLocaleString() + ' kbps' : 'Passthrough';
         mode.textContent = (showService ? service + ' · ' : '') + (quality.mode === 'auto' ?
             'Auto' + (entry.active ? ' · ' + limits : '') : limits);
         mode.title = quality.mode === 'auto' ? 'Copies compatible video. If this upload falls behind, only this destination retries at lower quality.' :
@@ -843,6 +843,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <label>Max resolution<select name="resolution" class="modal-input">
                         <option value="1080">1080p</option><option value="720" selected>720p</option>
                         <option value="480">480p</option><option value="360">360p</option></select></label>
+                    <label>Max frame rate<select name="fps" class="modal-input">
+                        <option value="30">30 fps</option><option value="60">60 fps</option></select></label>
                     <label>Max video kbps<input type="number" name="bitrate" min="300" max="12000" value="3000" required class="modal-input"></label>
                 </div>
                 <label data-encoder-choice hidden>Video encoder<select name="encoder" class="modal-input">
@@ -1165,7 +1167,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             auto: form.elements.service.value === 'Chunkcast' ? 'Start to create a one-time viewer link.' :
                 'Copy compatible video. Retry at lower quality if this upload falls behind.',
             passthrough: 'Copy video without re-encoding. Convert audio only if needed.',
-            transcode: 'Re-encode at up to 30 fps. GPU encoding requires a compatible GPU, driver and FFmpeg build. If the encoder cannot start, SSApp tries the CPU.',
+            transcode: 'Re-encode video with these limits. If the selected GPU encoder cannot start, SSApp tries the CPU.',
         }[mode.value];
     }
     form.elements.mode.onchange = showQuality;
@@ -1379,6 +1381,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.elements.name.value = entry.name;
             form.elements.mode.value = entry.quality.mode;
             form.elements.resolution.value = entry.quality.height || 720;
+            form.elements.fps.value = entry.quality.fps || 30;
             form.elements.bitrate.value = entry.quality.kbps || 3000;
             form.elements.encoder.value = entry.encoder || 'cpu';
             showQuality();
@@ -1399,6 +1402,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const quality = { mode: mode.value };
         if (quality.mode === 'transcode') {
             quality.height = Number(resolution.value);
+            quality.fps = Number(form.elements.fps.value);
             quality.kbps = bitrate.valueAsNumber;
         }
         const keepTwitchKey = editing?.service === 'Twitch' && service.value === 'Twitch' && !key.value;

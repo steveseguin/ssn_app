@@ -3720,6 +3720,7 @@ input:checked + .slider:before {
 }
 #video-restream .restream-limits { align-items: end; }
 #video-restream .restream-limits label { flex: 1 1 9em; min-width: 0; }
+#video-restream .restream-limits select { margin-bottom: 0; }
 #video-restream form select { display: block; width: 100%; margin-top: 4px; }
 #video-restream [data-mode-help] { margin-top: -10px; }
 #video-restream [data-rtmp-options] { font-size: 14px; color: var(--text-secondary); }

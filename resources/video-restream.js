@@ -37,7 +37,7 @@ function outputQuality(value = { mode: 'auto' }) {
 		!Number.isInteger(value.kbps) || value.kbps < 300 || value.kbps > 12000) {
 		throw Error('Choose a video resolution and a bitrate from 300 to 12000 kbps.');
 	}
-	return { mode: 'transcode', height: value.height, kbps: value.kbps };
+	return { mode: 'transcode', height: value.height, kbps: value.kbps, fps: value.fps === 60 ? 60 : 30 };
 }
 
 // Only accept known presets. Keep the existing software encoder for saved
@@ -50,8 +50,8 @@ const HARDWARE_ENCODERS = new Map([
 	['amf', ['-c:v', 'h264_amf', '-quality', 'balanced', '-usage', 'lowlatency', '-forced_idr', '1']],
 ]);
 if (process.platform === 'darwin') {
-	// Keep software fallback visible in SSApp. At 30 fps, 60 frames matches the two-second join interval.
-	HARDWARE_ENCODERS.set('videotoolbox', ['-c:v', 'h264_videotoolbox', '-realtime', '1', '-allow_sw', '0', '-g', '60']);
+	// Keep software fallback visible in SSApp.
+	HARDWARE_ENCODERS.set('videotoolbox', ['-c:v', 'h264_videotoolbox', '-realtime', '1', '-allow_sw', '0']);
 }
 
 function videoEncoder(value) {
@@ -66,20 +66,23 @@ function videoArgs(quality, youtube, encoder, fps) {
 	const long = Math.round(short * 8 / 9) * 2;
 	const scale = `scale=w='min(iw,if(gte(iw,ih),${long},${short}))':h='min(ih,if(gte(iw,ih),${short},${long}))'` +
 		':force_original_aspect_ratio=decrease:force_divisible_by=2';
-	// Discard excess high-rate pictures before scaling. Preserve sparse video
-	// during YouTube standby and leave variable/unknown input rates alone.
-	const filter = youtube || (fps >= 59 && fps <= 60) ? "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.032)'," + scale : scale;
+	// YouTube uses millisecond timestamps. Keep 16 ms steps at 60 fps and
+	// preserve sparse standby pictures without filling the gaps with duplicates.
+	const maxFps = quality.fps || 30;
+	const interval = maxFps === 60 ? '0.0155' : '0.032';
+	const filter = youtube || (maxFps === 30 && fps >= 59 && fps <= 60) ?
+		"select='isnan(prev_selected_t)+gte(t-prev_selected_t," + interval + ")'," + scale : scale;
 	const hardware = HARDWARE_ENCODERS.get(encoder);
 	const codec = hardware ?
 		[...hardware, '-pix_fmt', 'nv12', '-bf', '0', '-b:v', Math.floor(quality.kbps * 0.9) + 'k'] :
 		['-c:v', 'libx264', '-threads:v', '2', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-tune', 'zerolatency', '-crf', '22'];
-	return ['-filter_threads', '1', '-vf', filter, ...(youtube ? ['-fps_mode', 'passthrough'] : ['-fpsmax', '30']),
-		...codec, '-maxrate', quality.kbps + 'k',
+	return ['-filter_threads', '1', '-vf', filter, ...(youtube ? ['-fps_mode', 'passthrough'] : ['-fpsmax', String(maxFps)]),
+		...codec, ...(encoder === 'videotoolbox' ? ['-g', String(maxFps * 2)] : []), '-maxrate', quality.kbps + 'k',
 		'-bufsize', (quality.kbps * 2) + 'k', '-force_key_frames', 'expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2))'];
 }
 
 function qualityLabel(output) {
-	return output.mode === 'transcode' ? 'Transcode up to ' + output.height + 'p / ' + output.kbps + ' kbps' : 'Passthrough';
+	return output.mode === 'transcode' ? 'Transcode up to ' + output.height + 'p / ' + (output.fps || 30) + ' fps / ' + output.kbps + ' kbps' : 'Passthrough';
 }
 
 function uploadLimit(job) {
@@ -1090,7 +1093,7 @@ class VideoRestream {
 		const share = input.shareTranscode && quality.mode === 'transcode' &&
 			this.saved.some(other => other !== entry && other.quality?.mode === 'transcode' &&
 				other.quality.height === output.height && other.quality.kbps === output.kbps &&
-				videoEncoder(other.encoder) === preset);
+				(other.quality.fps || 30) === output.fps && videoEncoder(other.encoder) === preset);
 		const forceAac = chunkcast && previousJob?.forceAac;
 		const copyAudio = !forceAac && (input.audio || 'aac') === (whip ? 'opus' : 'aac');
 		const audioMode = copyAudio ? 'copy' : whip ? 'opus' : 'aac';

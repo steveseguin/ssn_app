@@ -430,11 +430,31 @@ async function startXRelay(config, options = {}) {
 			if (!url.searchParams.get("code")) throw new Error("X sign-in was canceled.");
 			const tokens = await exchange({ grant_type: "authorization_code", code: url.searchParams.get("code"),
 				code_verifier: login.verifier, redirect_uri: redirect });
-			if (!clients.has(login.c)) throw new Error("Reopen the X source and sign in again.");
+			if (!clients.has(login.c) || login.c.state !== state) throw new Error("Reopen the X source and sign in again.");
 			const code = crypto.randomBytes(6).toString("hex");
 			login.c.pairing = { code, tokens, until: Date.now() + 120000 };
+			if (login.port) {
+				// Only the browser that approved X can pair with the desktop on that machine.
+				// Keep the one-use code out of the URL. OAuth tokens never leave the relay.
+				const target = "http://127.0.0.1:" + login.port + "/x/return";
+				const nonce = randomKey();
+				res.setHeader("Content-Type", "text/html; charset=utf-8");
+				res.setHeader("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action " + target + "; script-src 'nonce-" + nonce + "'");
+				res.end(`<!doctype html><title>X Live</title>
+					<form method="post" action="${target}">
+						<input type="hidden" name="state" value="${state}">
+						<input type="hidden" name="code" value="${code}">
+						<noscript><button>Return to Social Stream Ninja</button></noscript>
+					</form><script nonce="${nonce}">document.forms[0].submit()</script>`);
+				return;
+			}
 			res.end("Enter this code in your Social Stream Ninja X source: " + code);
-		} catch (error) { res.writeHead(400); res.end(error.message); send(login.c, { warning: error.message }); }
+			if (login.notify) send(login.c, { codeReady: true });
+		} catch (error) {
+			res.writeHead(400);
+			res.end(error.message);
+			if (login.c.state === state) send(login.c, { warning: error.message, signIn: true });
+		}
 	});
 	const wss = new WebSocketServer({ server, path: "/x/live", maxPayload: 8192 });
 	wss.on("connection", (ws, req) => {
@@ -495,13 +515,15 @@ async function startXRelay(config, options = {}) {
 						c.pairing = null;
 						c.state = randomKey();
 						const verifier = randomKey();
-						logins.set(c.state, { c, verifier });
+						const port = Number.isInteger(m.returnPort) && m.returnPort >= 1024 && m.returnPort <= 65535 ? m.returnPort : 0;
+						const notify = !port && m.notifyCode === true;
+						logins.set(c.state, { c, verifier, port, notify });
 						c.loginTimer = setTimeout(() => logins.delete(c.state), 300000);
 						const params = new URLSearchParams({ response_type: "code", client_id: config.clientId,
 							redirect_uri: redirect, scope: "users.read tweet.read broadcast.read broadcast.write offline.access",
 							state: c.state, code_challenge_method: "S256",
 							code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url") });
-						send(c, { authorize: "https://x.com/i/oauth2/authorize?" + params });
+						send(c, { authorize: "https://x.com/i/oauth2/authorize?" + params, returnPort: port || undefined, notifyCode: notify || undefined });
 					} else if (m.op === "pair") {
 						const pairing = c.pairing;
 						c.pairing = null;

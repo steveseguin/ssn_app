@@ -231,7 +231,7 @@ class EncoderInput {
 	}
 
 	shareTranscode(job, args) {
-		const key = [job.videoEncoder, job.output.height, job.output.kbps].join('/');
+		const key = [job.videoEncoder, job.output.height, job.output.kbps, job.output.fps].join('/');
 		let group = this.transcodes.get(key);
 		if (!group) {
 			group = new SharedTranscode(this, key, args);

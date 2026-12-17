@@ -61,7 +61,9 @@ For YouTube sources, stop capture before switching between **YouTube** and **You
 
 #### X Live API
 
-Add **X.com** with the broadcaster's handle. Select **WebSocket**, activate the source, and choose **Link X account**. Sign in as that broadcaster, then enter the code from X's return page in the source window. The source waits for the account to go live and can send replies while the broadcast is live.
+Add **X.com** with the broadcaster's handle. Select **WebSocket**, activate the source, and choose **Link X account**. Approve access as the broadcaster in your browser on the same computer. SSApp connects automatically and remembers the account.
+
+If your browser can't return to SSApp, choose **Use a code instead** and approve the new request. If SSApp asks for a code, paste the one shown in the browser within two minutes.
 
 To remove a live message on X when you delete its dock row, enable **Sync dock deletions to X** in that source window.
 
@@ -186,7 +188,7 @@ Choose **Edit > Video output** for each stopped destination.
 
 - **Auto** copies compatible H.264 video. An established upload that falls behind can retry at lower quality.
 - **Passthrough** keeps the original H.264 resolution and frame rate. Choose settings in OBS that the destination accepts.
-- **Transcode** limits the resolution and bitrate at up to 30 fps. The default **Video encoder** is CPU (x264). Hardware options include NVIDIA NVENC, Intel Quick Sync and AMD AMF. On macOS, choose **Apple VideoToolbox** for hardware H.264 encoding with an FFmpeg build that includes `h264_videotoolbox`. Keep libx264 available for Auto and CPU fallback.
+- **Transcode** limits resolution, frame rate and bitrate. **Max frame rate** defaults to 30 fps. Choose 60 fps to keep a 60 fps source at its original frame rate while limiting bitrate. The default **Video encoder** is CPU (x264). Hardware options include NVIDIA NVENC, Intel Quick Sync and AMD AMF. On macOS, choose **Apple VideoToolbox** for hardware H.264 encoding with an FFmpeg build that includes `h264_videotoolbox`. Keep libx264 available for Auto and CPU fallback.
 
 Check the encoder shown on the running destination. If the selected hardware encoder cannot start, SSApp tries the CPU once. A rejected stream key or invalid RTMPS certificate still needs attention.
 

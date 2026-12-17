@@ -14571,6 +14571,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 webPreferences.preload = preloadPath;
             }
 
+            const xLiveSource = args.platform === 'x' && args.wss && args.source === 'sources/websocket/x.js';
+            if (xLiveSource) webPreferences.additionalArguments = ['--ssapp-x-live'];
+
             const view = new BrowserWindow({
                 webPreferences,
                 show: false,  // Always create hidden to prevent focus stealing
@@ -14583,7 +14586,8 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             //log(args);
             view.args = args;
             view.__ss_visible = !!visibibility;
-            if (args.platform === 'x' && args.wss && args.source === 'sources/websocket/x.js') {
+            if (xLiveSource) {
+                require('./resources/electron-x-handler').setupXSignIn(view.webContents, args.url, shell);
                 view.webContents.setWindowOpenHandler(({ url }) => {
                     if (url.startsWith('https://x.com/i/oauth2/authorize?') && view.webContents.getURL() === args.url) {
                         shell.openExternal(url).catch(error => console.warn('[X Live] Could not open X sign-in:', error.message));
