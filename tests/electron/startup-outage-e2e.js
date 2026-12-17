@@ -49,6 +49,14 @@ async function run() {
 				const settledUrl = background.url();
 				await delay(2000);
 				assert.strictEqual(background.url(), settledUrl, 'no repeated fallback reload');
+				if (phase === 'offline') {
+					const icons = await main.evaluate(() => Array.from(
+						document.querySelectorAll('.addnew button[data-source-type] img.icon'),
+						img => ({ type: img.parentElement.dataset.sourceType, loaded: img.naturalWidth > 0 && img.src.startsWith('file:') })
+					));
+					assert.ok(icons.length, 'source buttons are present');
+					assert.deepStrictEqual(icons.filter(icon => !icon.loaded), [], 'source icons load from the bundle offline');
+				}
 				const requests = await app.evaluate(() => global.__outage.requests);
 				assert.ok(requests.some(url => url.includes('socialstream.ninja')), 'normal remote startup was attempted');
 				if (['partial', 'stalled'].includes(phase)) assert.ok(requests.some(url => url.includes('/libs/objects.js')), 'failed dependency was requested');

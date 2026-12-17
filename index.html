@@ -53,6 +53,18 @@
                 };
             });
         })();
+
+        // Install before the source buttons parse, including on a first launch without a network.
+        document.addEventListener('error', async ({ target }) => {
+            if (!target.matches?.('.addnew button[data-source-type] img.icon')) return;
+            const src = target.src;
+            const path = src.match(/^https:\/\/cache\.socialstream\.ninja\/(sources\/images\/[\w-]+\.png)$/);
+            if (!path) return;
+            try {
+                const file = await window.ssappFallback?.resolveUrl(path[1], { branch: 'main' });
+                if (file?.url && target.src === src) target.src = file.url;
+            } catch (_) { }
+        }, true);
     </script>
     <style>
         .session-item {
