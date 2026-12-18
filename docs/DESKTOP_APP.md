@@ -191,6 +191,10 @@ Allow upload bandwidth for each destination. **Stop** ends one destination. Turn
 
 For [one upload to several channels](https://socialstream.ninja/docs/video-restreaming.html#relays), start just the relay. Check which channels it will publish to first. Meshcast and Cloudflare Stream can also show **Channels** in SSN if you set up **Channel controls** when adding or editing the destination.
 
+Already sending video to Meshcast from OBS or VDO.Ninja? Open **Multistream > Monitor Meshcast**. Enter the stream ID and a [Meshcast token](https://app.meshcast.io/settings/api-tokens) restricted to that stream with `restreams:read`. This view checks channels about every 10 seconds while open. It needs no publishing key and sends no video. **Disconnect** clears the monitor without stopping the broadcast.
+
+**Forwarding** means Meshcast is sending video. Check playback on the receiving platform. After disabling a channel, wait for **Off** to confirm the stop. If the status is unavailable or unconfirmed, check [Meshcast Restream](https://app.meshcast.io/restream).
+
 ### Choose video quality and hardware encoding
 
 Choose **Edit > Video output** for each stopped destination.

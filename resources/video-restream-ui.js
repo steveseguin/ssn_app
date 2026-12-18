@@ -632,7 +632,69 @@ function setupRemoteObs(panel) {
     };
 }
 
-function setupCloudChannels(panel) {
+function cloudChannelsSection(closeLabel = 'Close') {
+    return `<section data-cloud-channels hidden aria-label="Cloud channels">
+        <div class="field-row">
+            <strong></strong>
+            <button type="button" class="btn-secondary" data-refresh-channels>Refresh</button>
+            <button type="button" class="btn-secondary" data-close-channels>${closeLabel}</button>
+        </div>
+        <div role="status" class="field-hint"></div>
+        <div data-channel-list></div>
+    </section>`;
+}
+
+// Keep the monitor separate from destinations so Start all cannot publish to it.
+async function openMeshcastMonitor(access) {
+    closeOtherSettingsMenus();
+    const modal = showRestreamPanel(`
+        <div class="modal-content modal-md" id="meshcast-monitor">
+            <h2>Meshcast channels</h2>
+            <form autocomplete="off">
+                <p class="field-hint">Check a stream sent from OBS, VDO.Ninja or another app.</p>
+                <label>Stream ID<input class="modal-input" name="stream" placeholder="st_example" required maxlength="128" spellcheck="false"></label>
+                <label>API token<input class="modal-input" name="token" type="password" required autocomplete="off"></label>
+                <small class="field-hint">Create a <a href="https://app.meshcast.io/settings/api-tokens" target="_blank" rel="noopener noreferrer">Meshcast token</a> with restreams:read for this stream.</small>
+                <div role="alert" hidden></div>
+                <button type="submit">Monitor channels</button>
+            </form>
+            ${cloudChannelsSection('Disconnect')}
+        </div>`, 'meshcast');
+    const panel = modal.querySelector('#meshcast-monitor');
+    const form = panel.querySelector('form');
+    const section = panel.querySelector('[data-cloud-channels]');
+    const error = form.querySelector('[role=alert]');
+    const show = setupCloudChannels(panel, {
+        read: () => ipcRenderer.invoke('video-feed:meshcast-monitor', access),
+        disconnect,
+    });
+    // Keep the token only in this view's session. Leaving the page stops polling.
+    restoreMultistreamInput = () => openMeshcastMonitor(access);
+    function monitor() {
+        error.hidden = true;
+        form.hidden = true;
+        show({ service: 'Meshcast', name: 'Meshcast' });
+    }
+    form.onsubmit = event => {
+        event.preventDefault();
+        const { stream, token } = form.elements;
+        access = { stream: stream.value.trim(), token: token.value.trim() };
+        token.value = '';
+        monitor();
+    };
+    function disconnect(message) {
+        section.closeChannels();
+        form.elements.stream.value = access.stream;
+        access = null;
+        form.hidden = false;
+        error.textContent = message || '';
+        error.hidden = !message;
+        form.elements.stream.focus();
+    }
+    if (access) monitor();
+}
+
+function setupCloudChannels(panel, monitor) {
     const section = panel.querySelector('[data-cloud-channels]');
     const list = section.querySelector('[data-channel-list]');
     const status = section.querySelector('[role=status]');
@@ -646,15 +708,17 @@ function setupCloudChannels(panel) {
         section.hidden = true;
         list.replaceChildren();
     };
-    section.querySelector('[data-close-channels]').onclick = section.closeChannels;
+    section.querySelector('[data-close-channels]').onclick = monitor ? () => monitor.disconnect() : section.closeChannels;
     async function show(entry, change, automatic = false) {
         clearTimeout(poll);
         const sequence = ++request;
         const current = () => sequence === request && panel.isConnected && !section.hidden;
         const { id, revision } = entry;
         const mesh = entry.service === 'Meshcast';
-        section.dataset.id = id;
-        section.dataset.revision = revision;
+        if (!monitor) {
+            section.dataset.id = id;
+            section.dataset.revision = revision;
+        }
         section.hidden = false;
         section.querySelector('strong').textContent = entry.name;
         refresh.onclick = () => show(entry);
@@ -668,13 +732,19 @@ function setupCloudChannels(panel) {
         let retryAt;
         let next = mesh ? 10000 : 0;
         try {
-            const result = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
+            const result = monitor ? await monitor.read() :
+                await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
             if (!current()) return;
             const { outputs, refreshFailed, readOnly } = result;
             retryAt = result.retryAt;
             clearTimeout(expiry);
             const focus = list.contains(document.activeElement) && document.activeElement;
             list.replaceChildren();
+            if (result.unavailable) {
+                status.textContent = 'Meshcast status unavailable. Checking again in 10 seconds.';
+                return;
+            }
+            if (monitor && result.stream) section.querySelector('strong').textContent = result.stream;
             if (refreshFailed || retryAt) {
                 let notice = '';
                 if (refreshFailed) {
@@ -696,9 +766,14 @@ function setupCloudChannels(panel) {
                 row.dataset.channelId = output.id;
                 const label = document.createElement('span');
                 const state = mesh ? output.state : output.enabled ? 'enabled' : 'disabled';
-                const text = mesh ? state[0].toUpperCase() + state.slice(1) : state;
-                label.textContent = output.name + ' · ' + text;
-                if (state === 'forwarding') label.title = 'Meshcast is sending video. Check playback on the receiving channel.';
+                label.textContent = output.name + ' · ';
+                const detail = document.createElement('span');
+                detail.textContent = mesh ? state[0].toUpperCase() + state.slice(1) : state;
+                if (state === 'forwarding') {
+                    detail.className = 'restream-live';
+                    detail.title = 'Meshcast is sending video. Check playback on the receiving channel.';
+                } else if (state === 'failed' || state === 'stalled') detail.className = 'restream-alert';
+                label.append(detail);
                 row.append(label);
                 rows.set(output.id, row);
                 list.append(row);
@@ -735,7 +810,6 @@ function setupCloudChannels(panel) {
                     }
                     const row = rows.get(output.id);
                     row.firstChild.textContent = output.name + ' · Status unavailable';
-                    row.firstChild.removeAttribute('title');
                     row.querySelector('[data-channel-action="retry"]')?.remove();
                 }
                 if (soonest < Infinity) expiry = setTimeout(expireReports, soonest - now);
@@ -745,8 +819,10 @@ function setupCloudChannels(panel) {
             if (!current()) return;
             clearTimeout(expiry);
             list.replaceChildren();
-            status.textContent = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
-            if (!status.textContent.startsWith('Could not reach Meshcast')) next = 0;
+            const message = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+            if (monitor) monitor.disconnect(message);
+            else status.textContent = message;
+            next = 0;
         } finally {
             if (current()) {
                 refresh.disabled = !!retryAt;
@@ -1056,15 +1132,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <small data-live-count role="status" class="restream-live"></small></div>
             <p data-ffmpeg-help class="restream-instructions" hidden>To enable Start, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">get FFmpeg</a> and select the extracted executable. </p>
             <div data-destinations class="modal-body"></div>
-            <section data-cloud-channels hidden aria-label="Cloud channels">
-                <div class="field-row">
-                    <strong></strong>
-                    <button type="button" class="btn-secondary" data-refresh-channels>Refresh</button>
-                    <button type="button" class="btn-secondary" data-close-channels>Close</button>
-                </div>
-                <div role="status" class="field-hint"></div>
-                <div data-channel-list></div>
-            </section>
+            ${cloudChannelsSection()}
             <p data-no-destinations class="restream-instructions" hidden>Add a channel, then choose Start when you're ready to send it video.</p>
             <div class="field-row restream-actions">
                 <div class="field-row" data-destination-actions hidden>

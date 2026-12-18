@@ -10009,6 +10009,11 @@ function getVideoRestream(sender) {
     return service.restream;
 }
 
+ipcMain.handle('video-feed:meshcast-monitor', (event, options) => {
+    requireSourceListFrame(event);
+    return require('./resources/restream-channels').monitorMeshcast(options);
+});
+
 ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
     requireSourceListFrame(event);
     const service = localMediaService;

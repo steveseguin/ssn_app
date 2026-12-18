@@ -288,11 +288,13 @@
         <div id="multistream-page" style="display:none;" aria-label="Multistream">
             <div class="multistream-workspace">
                 <h1>Multistream</h1>
-                <div class="multistream-inputs" role="group" aria-label="Video input">
+                <div class="multistream-inputs" role="group" aria-label="Multistream view">
                     <button type="button" data-input-mode="rtmp" aria-pressed="true"
                         onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream(null, null, videoRestreamStatus?.encoder?.enabled ? videoRestreamStatus.encoder.protocol : 'rtmp')"><span aria-hidden="true">🖥️</span> From OBS or an encoder</button>
                     <button type="button" data-input-mode="website" aria-pressed="false"
                         onclick="if (this.getAttribute('aria-pressed') !== 'true') chooseRestreamInput()"><span aria-hidden="true">🌐</span> From a live broadcast</button>
+                    <button type="button" data-input-mode="meshcast" aria-pressed="false" title="Check channels without uploading video"
+                        onclick="if (this.getAttribute('aria-pressed') !== 'true') openMeshcastMonitor()"><span aria-hidden="true">☁️</span> Monitor Meshcast</button>
                 </div>
                 <div id="multistream-view"></div>
                 <details class="multistream-tools">

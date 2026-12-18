@@ -42,13 +42,23 @@ function channelAccess(service, options) {
 	return { account, stream, token };
 }
 
-async function channels(service, options, publishingUrl, change, current) {
+function channels(service, options, publishingUrl, change, current) {
+	return readChannels(service, options, { publishingUrl, change, current });
+}
+
+// An independent monitor has no publisher, identity check or write path.
+function monitorMeshcast(options) {
+	return readChannels('Meshcast', options, null);
+}
+
+async function readChannels(service, options, publisher) {
 	const access = channelAccess(service, options);
 	const tokenId = service === 'Meshcast' && createHash('sha256').update(access.token).digest('hex');
 	if (tokenId && meshCooldowns.get(tokenId) > Date.now()) return { retryAt: meshCooldowns.get(tokenId) };
 	try {
-		return await loadChannels(service, access, publishingUrl, change, current);
+		return await loadChannels(service, access, publisher);
 	} catch (error) {
+		if (error.temporary) return { unavailable: true };
 		if (!error.retryAt) throw error;
 		meshCooldowns.set(tokenId, error.retryAt);
 		setTimeout(() => {
@@ -58,15 +68,16 @@ async function channels(service, options, publishingUrl, change, current) {
 	}
 }
 
-async function loadChannels(service, { account, stream, token }, publishingUrl, change, current) {
+async function loadChannels(service, { account, stream, token }, publisher) {
 	const mesh = service === 'Meshcast';
+	const change = publisher?.change;
 	const base = mesh ? 'https://app.meshcast.io/api/v1/streams/' + stream :
 		'https://api.cloudflare.com/client/v4/accounts/' + account + '/stream/live_inputs/' + stream;
 	const path = mesh ? '/restreams' : '/outputs';
 	let readOnly = false;
 	let requestedAt;
 	async function request(route, body) {
-		if (!current()) throw Error('This destination changed. Open Channels again.');
+		if (publisher && !publisher.current()) throw Error('This destination changed. Open Channels again.');
 		requestedAt = Date.now();
 		const unconfirmed = 'No confirmation from ' + service + '. Check the channel before trying again.';
 		let response;
@@ -78,7 +89,9 @@ async function loadChannels(service, { account, stream, token }, publishingUrl, 
 			});
 		} catch (_) {
 			if (body) throw Error(unconfirmed);
-			throw Error('Could not reach ' + service + '. Check your connection and refresh.');
+			const error = Error('Could not reach ' + service + '. Check your connection and refresh.');
+			error.temporary = mesh;
+			throw error;
 		}
 		if (!response.ok) {
 			response.body?.cancel().catch(() => {});
@@ -96,7 +109,9 @@ async function loadChannels(service, { account, stream, token }, publishingUrl, 
 			if (response.status === 401 || response.status === 403) throw Error('Check the ' + service + ' token and its permissions.');
 			if (response.status === 409) throw Error('The channel changed. Refresh before trying again.');
 			if (body && response.status >= 500) throw Error(unconfirmed);
-			throw Error(service + ' returned HTTP ' + response.status + '. Check the stream and refresh.');
+			const error = Error(service + ' returned HTTP ' + response.status + '. Check the stream and refresh.');
+			error.temporary = mesh && response.status >= 500;
+			throw error;
 		}
 		const data = await response.json().catch(() => null);
 		if (!data || (!mesh && !data.success)) throw Error(body ? unconfirmed : 'Unexpected response from ' + service + '.');
@@ -107,13 +122,15 @@ async function loadChannels(service, { account, stream, token }, publishingUrl, 
 
 	// Match the actual publishing key before showing or changing another
 	// service's channels. A stream label alone is not a stable identity.
-	const input = await request(mesh ? '/credentials' : '');
-	const url = new URL(publishingUrl);
-	const key = mesh ? input?.publish_key : input?.rtmps?.streamKey;
-	const personal = mesh && url.searchParams.get('user') === 'meshcast';
-	const match = personal ? url.searchParams.get('pass') : url.pathname.split('/').pop();
-	if (!key || key !== match || (personal && url.pathname.split('/').pop() !== stream)) {
-		throw Error('The stream ID and saved stream key do not match. Check both in ' + service + '.');
+	if (publisher) {
+		const input = await request(mesh ? '/credentials' : '');
+		const url = new URL(publisher.publishingUrl);
+		const key = mesh ? input?.publish_key : input?.rtmps?.streamKey;
+		const personal = mesh && url.searchParams.get('user') === 'meshcast';
+		const match = personal ? url.searchParams.get('pass') : url.pathname.split('/').pop();
+		if (!key || key !== match || (personal && url.pathname.split('/').pop() !== stream)) {
+			throw Error('The stream ID and saved stream key do not match. Check both in ' + service + '.');
+		}
 	}
 	if (change) {
 		const { id, action, generation } = change;
@@ -130,7 +147,8 @@ async function loadChannels(service, { account, stream, token }, publishingUrl, 
 		const data = await request(mesh && Date.now() >= legacyUntil ? path + '/status' : path);
 		const outputs = mesh ? data.destinations : data;
 		if (!Array.isArray(outputs)) throw Error('Could not read the channel list.');
-		return { outputs: publicChannels(outputs, mesh, requestedAt), readOnly };
+		const channels = publicChannels(outputs, mesh, requestedAt);
+		return publisher ? { outputs: channels, readOnly } : { outputs: channels, readOnly: true, stream };
 	} catch (error) {
 		if (error.retryAt) {
 			error.refreshFailed = !!change;
@@ -176,4 +194,4 @@ function publicChannels(outputs, mesh, requestedAt) {
 	});
 }
 
-module.exports = { channelAccess, channels };
+module.exports = { channelAccess, channels, monitorMeshcast };
