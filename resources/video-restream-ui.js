@@ -574,9 +574,52 @@ function showVideoRestreamStats(panel, stats) {
 
 function updateRtmpAddress(panel) {
     const port = panel.querySelector('[data-rtmp-port]');
-    const valid = port.validity.valid;
-    panel.querySelector('[data-rtmp-address]').value = valid ? 'rtmp://127.0.0.1:' + port.valueAsNumber + '/live' : '';
+    const remote = panel.querySelector('[data-remote-obs]');
+    const obsPort = remote.open ? remote.querySelector('[data-obs-port]') : port;
+    const valid = port.validity.valid && obsPort.validity.valid;
+    panel.querySelector('[data-rtmp-address]').value = valid ? 'rtmp://127.0.0.1:' + obsPort.valueAsNumber + '/live' : '';
+    panel.querySelector('[data-rtmp-url-label]').textContent = remote.open ? 'Server URL for OBS' : 'SSApp server URL';
+    panel.querySelector('[data-obs-local]').hidden = remote.open;
     panel.querySelector('[data-action="copy-rtmp-server"]').disabled = !valid;
+    if (!remote.open) return;
+    const login = remote.querySelector('[data-ssh-login]');
+    const ssh = remote.querySelector('[data-ssh-port]');
+    const userHost = login.value.trim();
+    const safeLogin = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}@[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(userHost);
+    login.setCustomValidity(safeLogin ? '' : 'Enter an SSH username and server name, like alex@server.example.');
+    const command = remote.querySelector('[data-ssh-command]');
+    command.textContent = valid && ssh.validity.valid && safeLogin ?
+        'ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15' +
+        (ssh.valueAsNumber === 22 ? '' : ' -p ' + ssh.valueAsNumber) +
+        ' -L 127.0.0.1:' + obsPort.valueAsNumber + ':127.0.0.1:' + port.valueAsNumber + ' ' + userHost : '';
+    command.hidden = !command.textContent;
+}
+
+async function copyRemoteObs(field, message) {
+    try {
+        await navigator.clipboard.writeText(field.value || field.textContent);
+        Toast.success('Remote OBS', message);
+    } catch (_) {
+        if (field.select) field.select();
+        else window.getSelection().selectAllChildren(field);
+        Toast.error('Remote OBS', 'Copy the selected text manually.');
+    }
+}
+
+function setupRemoteObs(panel) {
+    const remote = panel.querySelector('[data-remote-obs]');
+    remote.ontoggle = remote.oninput = () => updateRtmpAddress(panel);
+    remote.querySelector('[data-ssh-copy]').onclick = () => {
+        updateRtmpAddress(panel);
+        for (const field of remote.querySelectorAll('input')) if (!field.reportValidity()) return;
+        const command = remote.querySelector('[data-ssh-command]');
+        if (!command.textContent) {
+            panel.querySelector('[data-rtmp-options]').open = true;
+            panel.querySelector('[data-rtmp-port]').reportValidity();
+            return;
+        }
+        return copyRemoteObs(command, 'SSH command copied.');
+    };
 }
 
 function renderRtmpAutoStart(panel, status) {
@@ -817,9 +860,22 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <label class="rtmp-input-toggle" title="Accept video from a local encoder or private tunnel. Turning this off stops its destinations and clears startup."><input type="checkbox" data-rtmp-enable> Enable RTMP input</label>
                     <span role="status" data-rtmp-status class="field-hint">Off</span>
                 </div>
+                <details data-remote-obs><summary>OBS on another computer</summary>
+                    <div class="field-row">
+                        <label>SSH login<input class="modal-input" data-ssh-login placeholder="alex@server.example" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+                        <label>SSH port<input class="modal-input" data-ssh-port type="number" min="1" max="65535" value="22" required></label>
+                        <label>OBS port<input class="modal-input" data-obs-port type="number" min="1024" max="65535" value="11935" required></label>
+                    </div>
+                    <code data-ssh-command hidden></code>
+                    <div class="field-row">
+                        <button type="button" class="btn-secondary" data-ssh-copy>Copy SSH command</button>
+                        <a href="https://socialstream.ninja/docs/self-host-multistream.html" target="_blank" rel="noopener noreferrer">Setup guide</a>
+                    </div>
+                    <p class="restream-instructions">Run the command in a terminal on the OBS computer. Keep it open while streaming.</p>
+                </details>
                 <div data-rtmp-connection>
-                    <p class="restream-instructions" data-obs-instructions>In OBS on this computer, choose <strong>Settings &gt; Stream &gt; Custom...</strong>. Paste the server and key, then click <strong>Start Streaming</strong>.</p>
-                    <label>SSApp server URL<input class="modal-input" data-rtmp-address readonly spellcheck="false"></label>
+                    <p class="restream-instructions" data-obs-instructions>In OBS<span data-obs-local> on this computer</span>, choose <strong>Settings &gt; Stream &gt; Custom...</strong>. Paste the server and key, then click <strong>Start Streaming</strong>.</p>
+                    <label><span data-rtmp-url-label>SSApp server URL</span><input class="modal-input" data-rtmp-address readonly spellcheck="false"></label>
                     <div class="field-row rtmp-input-copy">
                         <button type="button" data-action="copy-rtmp-server" class="btn-secondary" disabled>Copy server URL</button>
                         <button type="button" data-action="copy-rtmp-key" class="btn-secondary" disabled>Copy stream key</button>
@@ -1373,6 +1429,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         };
     }
     if (direct) {
+        setupRemoteObs(panel);
         const port = panel.querySelector('[data-rtmp-port]');
         port.oninput = () => {
             panel.querySelector('[data-rtmp-error]').hidden = true;
@@ -1409,7 +1466,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     panel.addEventListener('click', async event => {
         const button = event.target.closest('[data-action]');
         if (!button) return;
-        if (button.dataset.action === 'copy-rtmp-server') return run('copy-rtmp-server', { port: panel.querySelector('[data-rtmp-port]').valueAsNumber });
+        if (button.dataset.action === 'copy-rtmp-server') {
+            if (!panel.querySelector('[data-remote-obs]').open) return run('copy-rtmp-server', { port: panel.querySelector('[data-rtmp-port]').valueAsNumber });
+            return copyRemoteObs(panel.querySelector('[data-rtmp-address]'), 'Server URL copied.');
+        }
         if (button.dataset.action === 'view-input') {
             const entry = videoRestreamStatus.destinations.find(item => item.id === button.dataset.id);
             try {

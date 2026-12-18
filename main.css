@@ -3729,6 +3729,19 @@ input:checked + .slider:before {
 #video-restream [data-rtmp-outputs] legend { padding: 0 5px; font-weight: 600; color: var(--text-primary); }
 #video-restream [data-rtmp-outputs] label { overflow-wrap: anywhere; cursor: pointer; }
 #video-restream [data-rtmp-address] { font-family: monospace; }
+#video-restream [data-remote-obs] { font-size: 14px; color: var(--text-secondary); }
+#video-restream [data-remote-obs][open] { padding-bottom: 12px; border-bottom: 1px solid var(--border-subtle); }
+#video-restream [data-remote-obs] .restream-instructions { margin-bottom: 0; }
+#video-restream [data-remote-obs] summary, #video-restream [data-rtmp-options] summary { cursor: pointer; width: fit-content; }
+#video-restream [data-remote-obs] summary:hover, #video-restream [data-rtmp-options] summary:hover { color: var(--text-primary); }
+#video-restream[data-key="rtmp-input"] [data-flow-stats]:not([hidden]) { margin-top: 16px; }
+#video-restream [data-remote-obs] .field-row { margin: 12px 0; gap: 10px; align-items: center; }
+#video-restream [data-remote-obs] label { min-width: 0; flex: 1 0 5.5rem; }
+#video-restream [data-remote-obs] label:first-child { flex: 4 1 12rem; min-width: min(100%, 11rem); }
+#video-restream [data-remote-obs] input { margin-bottom: 0; }
+#video-restream [data-remote-obs] button { margin: 0; }
+#video-restream [data-remote-obs] a { color: var(--text-primary); text-decoration: underline; }
+#video-restream [data-ssh-command] { display: block; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 6px; overflow-wrap: anywhere; user-select: all; color: var(--text-primary); line-height: 1.5; }
 #video-restream .field-row { flex-wrap: wrap; }
 #video-restream button:disabled { opacity: .55; cursor: default; }
 #video-restream form { margin-top: 12px; }
