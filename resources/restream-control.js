@@ -364,7 +364,7 @@ async function executeRestreamCommand(action, value = {}, wc, getRelay, approval
 				if (!['encoder-input', 'rtmp-input'].includes(key)) return rejected('INPUT_CHANGED', 'Choose a current receiver.');
 				if ([...relay.jobs.values()].some(job => job.key === key)) return rejected('DESTINATION_BUSY', 'Stop dependent outputs first.');
 				if (key === 'encoder-input') relay.disableEncoder();
-				else relay.disableRtmp();
+				else relay.disableRtmp(true);
 				return { ok: true, payload: { disabled: true } };
 			}
 			return await applyPlanOnce(relay, action, value, approval);

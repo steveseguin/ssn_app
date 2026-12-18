@@ -594,6 +594,17 @@ function renderVideoDestinations(panel, status) {
         portField.dataset.savedPort = port;
         portField.disabled = enabled;
         panel.querySelector('[data-rtmp-enable]').checked = enabled;
+        const startup = panel.querySelector('[data-rtmp-startup]');
+        startup.checked = status.rtmp.startOnLaunch;
+        startup.disabled = !startup.checked && (!enabled || !status.canSave);
+        startup.parentElement.title = startup.disabled ? (status.canSave ? 'Enable RTMP input first.' :
+            'Unlock secure storage to save the input key.') : 'Reopen the local receiver when this profile starts. Turning off RTMP input clears this setting.';
+        if (status.rtmp.startupError) {
+            panel.querySelector('[data-rtmp-options]').open = true;
+            const problem = panel.querySelector('[data-rtmp-error]');
+            problem.textContent = status.rtmp.startupError;
+            problem.hidden = false;
+        }
         updateRtmpAddress(panel);
         panel.querySelector('[data-action="copy-rtmp-key"]').disabled = !enabled;
         const receiving = enabled && message === 'Receiving';
@@ -776,7 +787,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             </div>` : ''}
             ${direct ? `<div class="modal-body">
                 <div class="field-row rtmp-input-controls">
-                    <label class="rtmp-input-toggle" title="Accept video from an encoder on this computer until you turn this off or quit SSApp."><input type="checkbox" data-rtmp-enable> Enable RTMP input</label>
+                    <label class="rtmp-input-toggle" title="Accept video from a local encoder or private tunnel. Turning this off stops its destinations and clears startup."><input type="checkbox" data-rtmp-enable> Enable RTMP input</label>
                     <span role="status" data-rtmp-status class="field-hint">Off</span>
                 </div>
                 <div data-rtmp-connection>
@@ -790,6 +801,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <details data-rtmp-options><summary>RTMP input settings</summary>
                     <label>Local port <input class="modal-input" type="number" min="1024" max="65535" required data-rtmp-port></label>
                     <span class="field-hint">H.264 video and AAC audio</span>
+                    <label class="rtmp-input-toggle"><input type="checkbox" data-rtmp-startup> Enable on launch</label>
                     <p data-rtmp-error role="alert" class="settings-menu-note error" hidden></p>
                 </details>
             </div>` : ''}
@@ -1337,6 +1349,12 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         port.oninput = () => {
             panel.querySelector('[data-rtmp-error]').hidden = true;
             updateRtmpAddress(panel);
+        };
+        panel.querySelector('[data-rtmp-startup]').onchange = event => {
+            const enabled = event.target.checked;
+            event.target.checked = !enabled;
+            panel.querySelector('[data-rtmp-error]').hidden = true;
+            run('rtmp-startup', { enabled });
         };
         panel.querySelector('[data-rtmp-enable]').onchange = event => {
             const enable = event.target.checked;

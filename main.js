@@ -10032,11 +10032,13 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             break;
         case 'enable-rtmp':
         case 'disable-rtmp':
+        case 'rtmp-startup':
         case 'copy-rtmp-server':
         case 'copy-rtmp-key':
             if (!direct) throw new Error('In Multistream, choose From OBS or an encoder.');
             if (action === 'enable-rtmp') await relay.enableRtmp(data.port);
-            else if (action === 'disable-rtmp') relay.disableRtmp();
+            else if (action === 'disable-rtmp') relay.disableRtmp(true);
+            else if (action === 'rtmp-startup') relay.setRtmpStartup(data.enabled);
             else if (action === 'copy-rtmp-server') {
                 const port = relay.rtmp?.server?.listening ? relay.rtmpPort : (data.port ?? relay.rtmpPort);
                 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Choose a port from 1024 through 65535.');
@@ -11014,8 +11016,13 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         wc.on('did-finish-load', () => {
             mainWindowReadyForInjectorToasts = true;
             flushInjectorToastQueue();
-            if (localMediaService?.restream && isSourceListUrl(wc.getURL())) {
-                wc.send('restream:status', localMediaService.restream.status());
+            if (localMediaService && isSourceListUrl(wc.getURL())) {
+                const dir = wc.session.storagePath;
+                if (localMediaService.restream || (dir && fs.existsSync(path.join(dir, 'video-restream.json')))) {
+                    const relay = getVideoRestream(wc);
+                    relay.restoreRtmp();
+                    wc.send('restream:status', relay.status());
+                }
             }
         });
         wc.on('will-navigate', () => {

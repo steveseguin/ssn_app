@@ -3737,7 +3737,8 @@ input:checked + .slider:before {
 #video-restream input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 #video-restream .rtmp-input-controls { flex-wrap: wrap; }
 #video-restream .rtmp-input-toggle { display: flex; align-items: center; gap: 6px; }
-#video-restream input[data-rtmp-enable] { width: auto; margin: 0; }
+#video-restream input[data-rtmp-enable],
+#video-restream [data-rtmp-options] input[type="checkbox"] { width: auto; margin: 0; }
 #video-restream input[data-rtmp-port] { width: 7em; }
 #video-restream .rtmp-input-copy { flex-wrap: wrap; margin-top: 6px; }
 #video-restream .rtmp-input-copy button { margin: 0; }

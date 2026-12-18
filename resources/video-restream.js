@@ -318,6 +318,7 @@ class VideoRestream {
 		this.saved = this.store.get('destinations', []);
 		this.temporary = new Map();
 		this.rtmpPort = this.store.get('rtmpPort', 1935);
+		this.rtmpStartup = this.store.get('rtmpStartup') === true;
 		this.jobs = new Map();
 		this.inputs = new Map();
 		this.results = new Map();
@@ -420,6 +421,7 @@ class VideoRestream {
 			hasFFmpeg: !!this.executable, canSave: this.canSaveKeys(), hasLog: !!this.logEntries.length,
 			rtmp: {
 				enabled: !!this.rtmp?.server?.listening, port: this.rtmpPort,
+				startOnLaunch: this.rtmpStartup, startupError: this.rtmpStartupError || null,
 				message: this.rtmp?.message || 'Waiting for encoder',
 			},
 			destinations: this.saved.map(({ id, name, service, quality, sourceHeight, encoder }) => ({
@@ -542,12 +544,40 @@ class VideoRestream {
 		this.notify();
 	}
 
-	async enableRtmp(port) {
+	setRtmpStartup(enabled) {
+		if (typeof enabled !== 'boolean') throw Error('Choose whether to start RTMP on launch.');
+		if (enabled && (!this.rtmp?.server?.listening || !this.canSaveKeys() || !this.store.get('rtmpKey'))) {
+			throw Error('Enable RTMP input with secure storage available first.');
+		}
+		this.store.set('rtmpStartup', enabled);
+		this.rtmpStartup = enabled;
+		this.rtmpStartupError = null;
+	}
+
+	async restoreRtmp() {
+		// A renderer reload must never re-enable a receiver that was turned off.
+		if (this.checkedRtmpStartup) return;
+		this.checkedRtmpStartup = true;
+		if (!this.rtmpStartup || this.rtmp) return;
+		try {
+			await this.enableRtmp(this.rtmpPort, true);
+		} catch (error) {
+			this.rtmpStartupError = /^(Unlock secure storage|RTMP port|Could not open the local RTMP port|Choose a port)/.test(error.message) ?
+				error.message : 'Could not restore RTMP input. Check the input settings.';
+			this.inputLog(this.rtmpStartupError, true);
+		}
+	}
+
+	async enableRtmp(port, restoring = false) {
 		if (this.rtmp) throw Error('RTMP input is already enabled.');
 		if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Choose a port from 1024 through 65535.');
+		this.rtmpStartupError = null;
 		if (!this.inputSecret) {
 			const saved = this.store.get('rtmpKey');
 			try { if (saved) this.inputSecret = safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch (_) {}
+			if ((restoring || this.rtmpStartup) && (!this.inputSecret || !this.canSaveKeys())) {
+				throw Error('Unlock secure storage and restart SSApp to use the saved RTMP key.');
+			}
 			if (!this.inputSecret) {
 				this.inputSecret = randomUUID();
 				if (this.canSaveKeys()) this.store.set('rtmpKey', safeStorage.encryptString(this.inputSecret).toString('base64'));
@@ -570,7 +600,8 @@ class VideoRestream {
 		}
 	}
 
-	disableRtmp() {
+	disableRtmp(forgetStartup = false) {
+		if (forgetStartup && this.rtmpStartup) this.setRtmpStartup(false);
 		const input = this.rtmp;
 		if (!input) return;
 		this.rtmp = null;
