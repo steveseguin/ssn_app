@@ -59,5 +59,11 @@ module.exports = async function afterPack(context) {
 	// Windows signs executables under app.asar.unpacked after this hook.
 	const resources = context.packager.getResourcesDir(context.appOutDir);
 	buildChunkcast(platform, arch, path.join(resources, 'app.asar.unpacked', 'chunkcast'));
+	if (platform === 'darwin' && arch === 'arm64') {
+		const { buildKokoroM1, library } = require('./build-kokoro-m1');
+		const unpacked = path.join(resources, 'app.asar.unpacked');
+		if (fs.existsSync(path.join(unpacked, library))) buildKokoroM1(unpacked);
+		else console.warn('[packaging] No matching Kokoro runtime. Using standard CPU speech.');
+	}
 	if (platform === 'darwin') require('./mac-package').checkMacPackage(resources, arch);
 };

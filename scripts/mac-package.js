@@ -120,6 +120,12 @@ function checkMacPackage(resources, arch) {
 		}
 	}
 	inspect('', asar.getRawHeader(archive).header);
+	const { helper, library } = require('./build-kokoro-m1');
+	if (arch === 'arm64' && disk.has(library)) {
+		if (!asar.statFile(archive, 'resources/kokoro-m1.js').size) issues.push('empty Kokoro helper bridge');
+		disk.add(helper);
+		disk.add(path.posix.join(path.posix.dirname(helper), 'onnxruntime-LICENSE.txt'));
+	}
 	// The worker loads modules and WASM via file URLs outside the archive.
 	for (const root of speechRoots) {
 		for (const name of requiredSpeechFiles) {
@@ -135,9 +141,10 @@ function checkMacPackage(resources, arch) {
 			const absolute = path.join(folder, entry.name);
 			if (entry.isDirectory()) checkDisk(absolute, file + '/');
 			else if (!entry.isFile() || !disk.delete(file)) issues.push('unexpected unpacked file ' + file);
-			else if (/\.(?:node|dylib)$/.test(file) || file === 'chunkcast/chunkcast-publish') {
+			else if (/\.(?:node|dylib)$/.test(file) || file === 'chunkcast/chunkcast-publish' || file === helper) {
 				const actual = execFileSync('/usr/bin/lipo', ['-archs', absolute], { encoding: 'utf8' }).trim();
 				if (!actual.split(/\s+/).includes(cpu)) issues.push('wrong CPU ' + file);
+				if (file === helper && !(fs.statSync(absolute).mode & 0o111)) issues.push('not executable ' + file);
 			}
 		}
 	}

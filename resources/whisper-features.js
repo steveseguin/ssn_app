@@ -1,5 +1,48 @@
 'use strict';
 
+const isAppleM1 = process.platform === 'darwin' && process.arch === 'arm64' &&
+	require('node:os').cpus()[0]?.model === 'Apple M1';
+
+// The ARM matrix kernel can round the same Mel sums differently when the
+// frame count changes. Keep the full projection width, padding the spectrum
+// before multiplication. Only the FFTs of known padding are redundant.
+async function projectM1Clip(processor, audio, frames) {
+	const extract = processor.feature_extractor;
+	const { n_fft, hop_length, nb_max_frames: width, feature_size: bands, mel_filters } = extract.config;
+	const { spectrogram } = await import('@huggingface/transformers');
+	if (typeof spectrogram !== 'function' || extract.window?.length !== n_fft || mel_filters?.length !== bands) {
+		return processor(audio);
+	}
+	const waveform = new Float32Array(frames * hop_length);
+	waveform.set(audio);
+	const features = await spectrogram(waveform, extract.window, n_fft, hop_length, {
+		power: 2, mel_filters, max_num_frames: width, do_pad: true,
+	});
+	if (features.dims.length !== 2 || features.dims[0] !== bands || features.dims[1] !== width) {
+		features.dispose();
+		return processor(audio);
+	}
+
+	// Apply Whisper's log and normalization to every band with the original
+	// Float32 rounding between stages. The last computed frame is silent.
+	const data = features.data;
+	let peak = -Infinity;
+	for (let band = 0; band < bands; band++) {
+		const start = band * width;
+		for (let i = start; i < start + frames; i++) {
+			data[i] = Math.log10(data[i]);
+			peak = Math.max(peak, data[i]);
+		}
+	}
+	for (let band = 0; band < bands; band++) {
+		const start = band * width;
+		const end = start + frames;
+		for (let i = start; i < end; i++) data[i] = (Math.max(data[i], peak - 8) + 4) / 4;
+		data.fill(data[end - 1], end, start + width);
+	}
+	return { input_features: features.unsqueeze_(0) };
+}
+
 // Whisper expects 30 seconds of features even for a short microphone turn.
 // Keep the original window, mel filters and normalization. Compute through
 // one fully silent frame, then repeat that frame for the remaining padding.
@@ -17,6 +60,7 @@ function shortClipProcessor(processor, Tensor) {
 		// zeros that reflection at the shortened right edge is also silent.
 		const frames = Math.ceil((audio.length + n_fft) / hop_length) + 1;
 		if (frames >= width) return processor(audio);
+		if (isAppleM1) return projectM1Clip(processor, audio, frames);
 		const { input_features: features } = await extract(audio, { max_length: frames * hop_length });
 		try {
 			if (features.dims[1] !== bands || features.dims[2] !== frames) return processor(audio);
@@ -41,4 +85,4 @@ function shortClipProcessor(processor, Tensor) {
 	});
 }
 
-module.exports = { shortClipProcessor };
+module.exports = { shortClipProcessor, isAppleM1 };

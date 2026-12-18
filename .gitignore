@@ -82,3 +82,4 @@ resources/social_stream_fallback/
 # Separate private Cloudflare Worker repositories, kept locally only.
 /cloudflare/
 /sso-worker/
+/build/kokoro-m1/
