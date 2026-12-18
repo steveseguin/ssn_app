@@ -1,5 +1,28 @@
 'use strict';
 
+const { createHash } = require('crypto');
+
+const meshCooldowns = new Map();
+let legacyUntil = 0;
+
+// A 404 can also mean this token cannot see the requested stream. Only
+// select the older endpoint if Meshcast's public schema omits the new one.
+async function olderMeshcast() {
+	try {
+		const response = await fetch('https://app.meshcast.io/openapi.json', {
+			redirect: 'error', signal: AbortSignal.timeout(10000),
+		});
+		if (!response.ok) return false;
+		const { paths } = await response.json();
+		const path = '/api/v1/streams/{stream_id}/restreams';
+		if (paths?.[path]?.get && !paths[path + '/status']?.get) {
+			legacyUntil = Date.now() + 300000;
+			return true;
+		}
+	} catch (_) {}
+	return false;
+}
+
 // The API host is fixed by the destination type. Never forward account
 // credentials to a user-supplied ingest address or follow a redirect.
 function channelAccess(service, options) {
@@ -20,14 +43,31 @@ function channelAccess(service, options) {
 }
 
 async function channels(service, options, publishingUrl, change, current) {
-	const { account, stream, token } = channelAccess(service, options);
+	const access = channelAccess(service, options);
+	const tokenId = service === 'Meshcast' && createHash('sha256').update(access.token).digest('hex');
+	if (tokenId && meshCooldowns.get(tokenId) > Date.now()) return { retryAt: meshCooldowns.get(tokenId) };
+	try {
+		return await loadChannels(service, access, publishingUrl, change, current);
+	} catch (error) {
+		if (!error.retryAt) throw error;
+		meshCooldowns.set(tokenId, error.retryAt);
+		setTimeout(() => {
+			if (meshCooldowns.get(tokenId) === error.retryAt) meshCooldowns.delete(tokenId);
+		}, error.retryAt - Date.now()).unref();
+		return { retryAt: error.retryAt, refreshFailed: error.refreshFailed };
+	}
+}
+
+async function loadChannels(service, { account, stream, token }, publishingUrl, change, current) {
 	const mesh = service === 'Meshcast';
 	const base = mesh ? 'https://app.meshcast.io/api/v1/streams/' + stream :
 		'https://api.cloudflare.com/client/v4/accounts/' + account + '/stream/live_inputs/' + stream;
 	const path = mesh ? '/restreams' : '/outputs';
 	let readOnly = false;
+	let requestedAt;
 	async function request(route, body) {
 		if (!current()) throw Error('This destination changed. Open Channels again.');
+		requestedAt = Date.now();
 		const unconfirmed = 'No confirmation from ' + service + '. Check the channel before trying again.';
 		let response;
 		try {
@@ -42,6 +82,17 @@ async function channels(service, options, publishingUrl, change, current) {
 		}
 		if (!response.ok) {
 			response.body?.cancel().catch(() => {});
+			if (mesh && response.status === 429) {
+				const value = response.headers.get('Retry-After') || '60';
+				const until = /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value);
+				const error = Error('Meshcast request limit reached.');
+				error.retryAt = Math.max(Date.now() + 10000, until || Date.now() + 60000);
+				throw error;
+			}
+			if (mesh && response.status === 404) {
+				if (route === path + '/status' && await olderMeshcast()) return request(path);
+				throw Error('Check the Meshcast stream ID and the stream permissions for this token.');
+			}
 			if (response.status === 401 || response.status === 403) throw Error('Check the ' + service + ' token and its permissions.');
 			if (response.status === 409) throw Error('The channel changed. Refresh before trying again.');
 			if (body && response.status >= 500) throw Error(unconfirmed);
@@ -50,7 +101,7 @@ async function channels(service, options, publishingUrl, change, current) {
 		const data = await response.json().catch(() => null);
 		if (!data || (!mesh && !data.success)) throw Error(body ? unconfirmed : 'Unexpected response from ' + service + '.');
 		// Older Meshcast servers enforce permissions on writes but omit this header.
-		if (mesh && route === path) readOnly = response.headers.get('X-Meshcast-Restream-Control') === 'false';
+		if (mesh && !body) readOnly = response.headers.get('X-Meshcast-Restream-Control') === 'false';
 		return mesh ? data : data.result;
 	}
 
@@ -76,21 +127,47 @@ async function channels(service, options, publishingUrl, change, current) {
 	// A confirmed change stands even if the follow-up read fails. Refresh
 	// only the list so an operator never has to repeat a publishing action.
 	try {
-		const data = await request(path);
+		const data = await request(mesh && Date.now() >= legacyUntil ? path + '/status' : path);
 		const outputs = mesh ? data.destinations : data;
 		if (!Array.isArray(outputs)) throw Error('Could not read the channel list.');
-		return { outputs: publicChannels(outputs, mesh), readOnly };
+		return { outputs: publicChannels(outputs, mesh, requestedAt), readOnly };
 	} catch (error) {
+		if (error.retryAt) {
+			error.refreshFailed = !!change;
+			throw error;
+		}
 		if (!change) throw error;
 		return { refreshFailed: true };
 	}
 }
 
-function publicChannels(outputs, mesh) {
+function meshStatus(item, requestedAt) {
+	const { status, enabled } = item;
+	const unknown = { state: 'Status unavailable' };
+	if (!status?.fresh) return unknown;
+	// Older API reports can identify a failed output but cannot confirm stops.
+	if (!Object.hasOwn(status, 'applied')) {
+		if (enabled && ['failed', 'stalled', 'retrying'].includes(status.state)) {
+			return { state: status.state, expiresAt: requestedAt + 10000 };
+		}
+		return { state: enabled ? 'Enabled (unconfirmed)' : 'Stop unconfirmed' };
+	}
+	const expiresAt = requestedAt + status.expires_in_seconds * 1000;
+	if (!(expiresAt > Date.now()) || !['healthy', 'stopped'].includes(status.lookup)) return unknown;
+	if (!enabled) {
+		const active = ['forwarding', 'connecting', 'retrying', 'stalled'].includes(status.reported_state);
+		return { state: status.applied ? 'Off' : active ? 'Stopping' : 'Stop unconfirmed', expiresAt };
+	}
+	if (status.lookup === 'stopped') return { state: 'Waiting for source', expiresAt };
+	if (!status.applied) return { state: 'Pending', expiresAt };
+	if (!['forwarding', 'connecting', 'retrying', 'stalled', 'failed', 'stopped', 'pending'].includes(status.state)) return unknown;
+	return { state: status.state, expiresAt };
+}
+
+function publicChannels(outputs, mesh, requestedAt) {
 	return outputs.map(item => {
 		if (mesh) {
-			const state = item.status?.fresh ? item.status.state : '';
-			return { id: item.id, name: item.name, enabled: item.enabled, state, generation: item.retry_generation + 1 };
+			return { id: item.id, name: item.name, enabled: item.enabled, ...meshStatus(item, requestedAt), generation: item.retry_generation + 1 };
 		}
 		// The output response also contains private URLs and stream keys.
 		let host;

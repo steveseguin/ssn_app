@@ -248,6 +248,7 @@ function updateMultistreamPage(pageName) {
         }
     } else {
         page.style.display = 'none';
+        host.querySelector('[data-cloud-channels]')?.closeChannels?.();
         host.firstElementChild?.releaseRestreamPreview?.();
         host.replaceChildren();
     }
@@ -258,6 +259,7 @@ function showRestreamPanel(content, mode) {
     const host = document.getElementById('multistream-view');
     const view = document.createElement('div');
     view.innerHTML = content;
+    host.querySelector('[data-cloud-channels]')?.closeChannels?.();
     host.firstElementChild?.releaseRestreamPreview?.();
     host.replaceChildren(view);
     if (page.style.display !== 'block') {
@@ -636,48 +638,76 @@ function setupCloudChannels(panel) {
     const status = section.querySelector('[role=status]');
     const refresh = section.querySelector('[data-refresh-channels]');
     let request = 0;
-    section.querySelector('[data-close-channels]').onclick = () => {
+    let poll, expiry;
+    section.closeChannels = () => {
         request++;
+        clearTimeout(poll);
+        clearTimeout(expiry);
         section.hidden = true;
         list.replaceChildren();
     };
-    async function show(entry, change) {
+    section.querySelector('[data-close-channels]').onclick = section.closeChannels;
+    async function show(entry, change, automatic = false) {
+        clearTimeout(poll);
         const sequence = ++request;
+        const current = () => sequence === request && panel.isConnected && !section.hidden;
         const { id, revision } = entry;
+        const mesh = entry.service === 'Meshcast';
         section.dataset.id = id;
         section.dataset.revision = revision;
         section.hidden = false;
         section.querySelector('strong').textContent = entry.name;
         refresh.onclick = () => show(entry);
         refresh.disabled = true;
-        list.replaceChildren();
-        status.textContent = change ? 'Updating channel...' : 'Loading channels...';
-        section.scrollIntoView({ block: 'nearest' });
+        if (!automatic) {
+            clearTimeout(expiry);
+            list.replaceChildren();
+            status.textContent = change ? 'Updating channel...' : 'Loading channels...';
+            section.scrollIntoView({ block: 'nearest' });
+        }
+        let retryAt;
+        let next = mesh ? 10000 : 0;
         try {
-            const { outputs, refreshFailed, readOnly } = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
-            if (sequence !== request || !panel.isConnected || section.hidden) return;
-            if (refreshFailed) {
-                const result = change.action === 'disable' ? 'Channel disabled.' :
-                    change.action === 'enable' ? 'Channel enabled. You may be live.' : 'Retry requested. You may be live.';
-                status.textContent = result + ' The channel list could not load. Click Refresh to check it.';
+            const result = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
+            if (!current()) return;
+            const { outputs, refreshFailed, readOnly } = result;
+            retryAt = result.retryAt;
+            clearTimeout(expiry);
+            const focus = list.contains(document.activeElement) && document.activeElement;
+            list.replaceChildren();
+            if (refreshFailed || retryAt) {
+                let notice = '';
+                if (refreshFailed) {
+                    notice = change.action === 'disable' ? (mesh ? 'Stop requested. ' : 'Channel disabled. ') :
+                        change.action === 'enable' ? 'Channel enabled. You may be live. ' : 'Retry requested. You may be live. ';
+                } else if (change) notice = 'Change not submitted. ';
+                if (retryAt) next = Math.max(1, retryAt - Date.now());
+                status.textContent = notice + (retryAt ? 'Meshcast request limit reached. Checking again at ' +
+                    new Date(retryAt).toLocaleTimeString() + '.' : 'The channel list could not load. Click Refresh to check it.');
                 return;
             }
-            status.textContent = outputs.length ? (entry.service === 'Meshcast' ? 'Last checked ' + new Date().toLocaleTimeString() :
+            status.textContent = outputs.length ? (mesh ? 'Last checked ' + new Date().toLocaleTimeString() :
                 'Enabled channels receive video when this input is live.') : 'Add outputs in ' + entry.service + ' and refresh.';
             if (readOnly) status.textContent = 'Read only · ' + status.textContent;
+            const rows = new Map();
             for (const output of outputs) {
                 const row = document.createElement('div');
                 row.className = 'field-row';
+                row.dataset.channelId = output.id;
                 const label = document.createElement('span');
-                const state = output.enabled ? output.state || 'enabled' : 'disabled';
-                label.textContent = output.name + ' · ' + state;
+                const state = mesh ? output.state : output.enabled ? 'enabled' : 'disabled';
+                const text = mesh ? state[0].toUpperCase() + state.slice(1) : state;
+                label.textContent = output.name + ' · ' + text;
+                if (state === 'forwarding') label.title = 'Meshcast is sending video. Check playback on the receiving channel.';
                 row.append(label);
+                rows.set(output.id, row);
                 list.append(row);
                 if (readOnly) continue;
                 function action(name, text) {
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'btn-secondary';
+                    button.dataset.channelAction = name;
                     button.textContent = text;
                     button.setAttribute('aria-label', text + ' ' + output.name);
                     button.onclick = () => {
@@ -689,11 +719,39 @@ function setupCloudChannels(panel) {
                 }
                 if (['failed', 'stalled', 'retrying'].includes(state)) action('retry', 'Retry');
                 action(output.enabled ? 'disable' : 'enable', output.enabled ? 'Disable' : 'Enable');
+                if (focus && focus.parentElement.dataset.channelId === row.dataset.channelId) {
+                    row.querySelector('[data-channel-action="' + focus.dataset.channelAction + '"]')?.focus({ preventScroll: true });
+                }
             }
+            // Reports can expire while a poll is in flight or the server is busy.
+            function expireReports() {
+                const now = Date.now();
+                let soonest = Infinity;
+                for (const output of outputs) {
+                    if (!output.expiresAt) continue;
+                    if (output.expiresAt > now) {
+                        soonest = Math.min(soonest, output.expiresAt);
+                        continue;
+                    }
+                    const row = rows.get(output.id);
+                    row.firstChild.textContent = output.name + ' · Status unavailable';
+                    row.firstChild.removeAttribute('title');
+                    row.querySelector('[data-channel-action="retry"]')?.remove();
+                }
+                if (soonest < Infinity) expiry = setTimeout(expireReports, soonest - now);
+            }
+            if (mesh) expireReports();
         } catch (error) {
-            if (sequence === request) status.textContent = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+            if (!current()) return;
+            clearTimeout(expiry);
+            list.replaceChildren();
+            status.textContent = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+            if (!status.textContent.startsWith('Could not reach Meshcast')) next = 0;
         } finally {
-            if (sequence === request) refresh.disabled = false;
+            if (current()) {
+                refresh.disabled = !!retryAt;
+                if (next) poll = setTimeout(() => { if (current()) show(entry, null, true); }, next);
+            }
         }
     }
     return show;
@@ -761,8 +819,8 @@ function renderVideoDestinations(panel, status) {
     }
     const list = panel.querySelector('[data-destinations]');
     const channels = panel.querySelector('[data-cloud-channels]');
-    if (!status.destinations.some(item => item.id === channels.dataset.id && item.revision === channels.dataset.revision)) {
-        channels.hidden = true;
+    if (!channels.hidden && !status.destinations.some(item => item.id === channels.dataset.id && item.revision === channels.dataset.revision)) {
+        channels.closeChannels();
     }
     const focused = list.contains(document.activeElement) && document.activeElement;
     list.replaceChildren();
