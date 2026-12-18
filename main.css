@@ -3725,6 +3725,9 @@ input:checked + .slider:before {
 #video-restream [data-mode-help] { margin-top: -10px; }
 #video-restream [data-rtmp-options] { font-size: 14px; color: var(--text-secondary); }
 #video-restream [data-rtmp-options] label { display: flex; gap: 8px; align-items: center; margin-block: 8px; }
+#video-restream [data-rtmp-outputs] { border: 1px solid var(--border-subtle); border-radius: 8px; margin: 14px 0 0; padding: 0 12px 4px; min-width: 0; }
+#video-restream [data-rtmp-outputs] legend { padding: 0 5px; font-weight: 600; color: var(--text-primary); }
+#video-restream [data-rtmp-outputs] label { overflow-wrap: anywhere; cursor: pointer; }
 #video-restream [data-rtmp-address] { font-family: monospace; }
 #video-restream .field-row { flex-wrap: wrap; }
 #video-restream button:disabled { opacity: .55; cursor: default; }

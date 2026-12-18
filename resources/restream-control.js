@@ -208,7 +208,7 @@ async function restreamStatus(relay, logLimit, inspect) {
 		const item = {
 			id, name, service, active, message, failed: !!failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode,
 			encoder, state: failed ? 'failed' : 'stopped', lastRun: relay.lastRuns.get(id) || null,
-			revision: relay.revision(saved), bindingId: bindingId(saved),
+			revision: relay.revision(saved), bindingId: bindingId(saved), rtmpAutoStart: saved.rtmpAutoStart === true,
 			...(job && {
 				...relay.health(job, now),
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,

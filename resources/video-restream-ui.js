@@ -579,6 +579,31 @@ function updateRtmpAddress(panel) {
     panel.querySelector('[data-action="copy-rtmp-server"]').disabled = !valid;
 }
 
+function renderRtmpAutoStart(panel, status) {
+    const group = panel.querySelector('[data-rtmp-outputs]');
+    const entries = status.destinations.filter(entry => entry.service !== 'Chunkcast');
+    group.hidden = !entries.length;
+    const checks = group.querySelectorAll('input');
+    if (checks.length === entries.length && entries.every((entry, i) => checks[i].dataset.revision === entry.revision &&
+        checks[i].disabled === (!entry.rtmpAutoStart && !status.rtmp.enabled))) return;
+    const focus = group.contains(document.activeElement) && document.activeElement.dataset.id;
+    group.querySelectorAll('label').forEach(label => label.remove());
+    for (const entry of entries) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.dataset.id = entry.id;
+        box.dataset.revision = entry.revision;
+        box.checked = entry.rtmpAutoStart;
+        box.disabled = !box.checked && !status.rtmp.enabled;
+        label.title = box.disabled ? 'Enable RTMP input first.' :
+            'Start this destination on the next RTMP connection, including reconnects. Clearing this leaves a running stream alone.';
+        label.append(box, entry.name);
+        group.append(label);
+        if (focus === entry.id) box.focus({ preventScroll: true });
+    }
+}
+
 function renderVideoDestinations(panel, status) {
     const direct = panel.dataset.key === 'rtmp-input';
     const network = panel.dataset.key === 'encoder-input';
@@ -594,6 +619,7 @@ function renderVideoDestinations(panel, status) {
         portField.dataset.savedPort = port;
         portField.disabled = enabled;
         panel.querySelector('[data-rtmp-enable]').checked = enabled;
+        renderRtmpAutoStart(panel, status);
         const startup = panel.querySelector('[data-rtmp-startup]');
         startup.checked = status.rtmp.startOnLaunch;
         startup.disabled = !startup.checked && (!enabled || !status.canSave);
@@ -644,6 +670,7 @@ function renderVideoDestinations(panel, status) {
                 (entry.active ? limits : 'One-time broadcast' + (quality.mode === 'auto' ? '' : ' · ' + limits));
             mode.title = 'Each start creates a new viewer link.';
         }
+        if (direct && entry.rtmpAutoStart) mode.textContent += ' · Starts with OBS';
         label.append(mode);
         if (effective.mode === 'transcode') {
             const encoder = entry.active ? entry.activeEncoder : entry.encoder;
@@ -802,6 +829,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <label>Local port <input class="modal-input" type="number" min="1024" max="65535" required data-rtmp-port></label>
                     <span class="field-hint">H.264 video and AAC audio</span>
                     <label class="rtmp-input-toggle"><input type="checkbox" data-rtmp-startup> Enable on launch</label>
+                    <fieldset data-rtmp-outputs hidden><legend>Go live when OBS connects</legend></fieldset>
                     <p data-rtmp-error role="alert" class="settings-menu-note error" hidden></p>
                 </details>
             </div>` : ''}
@@ -1349,6 +1377,16 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         port.oninput = () => {
             panel.querySelector('[data-rtmp-error]').hidden = true;
             updateRtmpAddress(panel);
+        };
+        panel.querySelector('[data-rtmp-outputs]').onchange = event => {
+            const box = event.target;
+            const { id, revision } = box.dataset;
+            const enabled = box.checked;
+            box.checked = !enabled;
+            if (busy) return;
+            if (enabled && !window.confirm('Go live on ' + box.parentElement.textContent +
+                ' each time an encoder connects to this RTMP input? This includes reconnects after a manual stop.')) return;
+            run('rtmp-auto-start', { id, revision, enabled });
         };
         panel.querySelector('[data-rtmp-startup]').onchange = event => {
             const enabled = event.target.checked;

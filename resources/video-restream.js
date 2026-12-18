@@ -424,15 +424,19 @@ class VideoRestream {
 				startOnLaunch: this.rtmpStartup, startupError: this.rtmpStartupError || null,
 				message: this.rtmp?.message || 'Waiting for encoder',
 			},
-			destinations: this.saved.map(({ id, name, service, quality, sourceHeight, encoder }) => ({
-				id, name, service: service || '', sourceHeight: sourceHeight || 0, quality: outputQuality(quality), ...this.results.get(id),
-				encoder: videoEncoder(encoder), activeEncoder: this.jobs.get(id)?.videoEncoder,
-				...(this.jobs.get(id)?.websiteInput),
-				...(service === 'Chunkcast' && { hasViewerLink: !!this.jobs.get(id)?.chunkcast?.watchUrl }),
-				...(this.jobs.has(id) && { output: this.jobs.get(id).output, backlog: this.jobs.get(id).backlog,
-					inputFormat: this.jobs.get(id).input.format, audioMode: this.jobs.get(id).audioMode }),
-				active: this.jobs.has(id),
-			})),
+			destinations: this.saved.map(entry => {
+				const { id, name, service, quality, sourceHeight, encoder } = entry;
+				return {
+					id, name, service: service || '', sourceHeight: sourceHeight || 0, quality: outputQuality(quality), ...this.results.get(id),
+					revision: this.revision(entry), rtmpAutoStart: entry.rtmpAutoStart === true,
+					encoder: videoEncoder(encoder), activeEncoder: this.jobs.get(id)?.videoEncoder,
+					...(this.jobs.get(id)?.websiteInput),
+					...(service === 'Chunkcast' && { hasViewerLink: !!this.jobs.get(id)?.chunkcast?.watchUrl }),
+					...(this.jobs.has(id) && { output: this.jobs.get(id).output, backlog: this.jobs.get(id).backlog,
+						inputFormat: this.jobs.get(id).input.format, audioMode: this.jobs.get(id).audioMode }),
+					active: this.jobs.has(id),
+				};
+			}),
 		};
 	}
 
@@ -542,6 +546,37 @@ class VideoRestream {
 	inputLog(message, failed = false) {
 		this.writeLog('RTMP input | ' + message, failed);
 		this.notify();
+	}
+
+	setRtmpAutoStart({ id, revision, enabled }) {
+		const entry = this.saved.find(item => item.id === id);
+		if (!entry || entry.service === 'Chunkcast' || revision !== this.revision(entry) || typeof enabled !== 'boolean') {
+			throw Error('Check the destination and try again.');
+		}
+		if (enabled) {
+			if (!this.rtmp?.server?.listening) throw Error('Enable RTMP input first.');
+			this.destinationUrl(entry);
+		}
+		const updated = { ...entry };
+		if (enabled) updated.rtmpAutoStart = true;
+		else delete updated.rtmpAutoStart;
+		const next = this.saved.map(row => row === entry ? updated : row);
+		if (persistentDestination(entry)) this.store.set('destinations', next.filter(persistentDestination));
+		this.saved = next;
+	}
+
+	startRtmpDestinations(input) {
+		if (input !== this.rtmp || !input.publisher || !input.hasMedia) return;
+		for (const entry of this.saved) {
+			if (entry.rtmpAutoStart !== true || entry.service === 'Chunkcast' || this.jobs.has(entry.id)) continue;
+			try {
+				this.start(input.key, entry.id);
+			} catch (_) {
+				const message = this.executable ? 'Automatic start failed. Check the saved connection.' : 'Choose FFmpeg before streaming.';
+				this.results.set(entry.id, { key: input.key, message, failed: true });
+				this.inputLog(entry.id.slice(0, 8) + ' | ' + message, true);
+			}
+		}
 	}
 
 	setRtmpStartup(enabled) {

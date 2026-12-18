@@ -128,7 +128,7 @@ class RtmpInput {
 		// Count the FLV tag header and trailer without copying idle media.
 		this.rate.add(packet.size + 15);
 		const header = packet.flags === Packet.FLAG_AUDIO_SEQUENCE_HEADER || packet.flags === Packet.FLAG_VIDEO_SEQUENCE_HEADER;
-		const tag = header || this.jobs.size ? Flv.createMessage(packet) : null;
+		let tag = header || this.jobs.size ? Flv.createMessage(packet) : null;
 		if (packet.flags === Packet.FLAG_AUDIO_SEQUENCE_HEADER) this.audioHeader = tag;
 		if (packet.flags === Packet.FLAG_VIDEO_SEQUENCE_HEADER) {
 			this.videoHeader = tag;
@@ -143,6 +143,9 @@ class RtmpInput {
 		if (this.hasMedia && this.message !== 'Receiving') {
 			this.message = 'Receiving';
 			this.relay.inputLog('Receiving H.264 and AAC');
+			// Only the first ready frame of a new publisher can start outputs.
+			this.relay.startRtmpDestinations(this);
+			if (!tag && this.jobs.size) tag = Flv.createMessage(packet);
 		}
 		for (const job of this.jobs) {
 			if (job.waitForKeyframe) {

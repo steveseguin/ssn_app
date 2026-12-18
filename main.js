@@ -10033,12 +10033,14 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         case 'enable-rtmp':
         case 'disable-rtmp':
         case 'rtmp-startup':
+        case 'rtmp-auto-start':
         case 'copy-rtmp-server':
         case 'copy-rtmp-key':
             if (!direct) throw new Error('In Multistream, choose From OBS or an encoder.');
             if (action === 'enable-rtmp') await relay.enableRtmp(data.port);
             else if (action === 'disable-rtmp') relay.disableRtmp(true);
             else if (action === 'rtmp-startup') relay.setRtmpStartup(data.enabled);
+            else if (action === 'rtmp-auto-start') relay.setRtmpAutoStart(data);
             else if (action === 'copy-rtmp-server') {
                 const port = relay.rtmp?.server?.listening ? relay.rtmpPort : (data.port ?? relay.rtmpPort);
                 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Choose a port from 1024 through 65535.');
