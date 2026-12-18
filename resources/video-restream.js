@@ -15,6 +15,7 @@ const BASE_OUTPUT_QUEUE = 4 * 1024 * 1024;
 const MAX_OUTPUT_QUEUE = 12 * 1024 * 1024;
 const MAX_YOUTUBE_PASSTHROUGH_QUEUE = 128 * 1024 * 1024;
 const UPLOAD_TIMEOUT_SECONDS = 10;
+const SRT_CONNECT_FAILED = 'SRT did not connect';
 const UPLOAD_RETRY_SECONDS = [1, 1, 1, 2, 4, 8, 16, 30];
 const INGEST_KBPS = new Map([['Twitch', 6000], ['Kick', 8000]]);
 const MAX_LOG_ENTRIES = 100;
@@ -1111,7 +1112,7 @@ class VideoRestream {
 		const lower = job.input.platform === 'whip' && !job.pinned && job.output.mode === 'passthrough' &&
 			now - job.input.parent.lastAudio < 1000 && job.input.parent.available().find(layer =>
 				layer.format.height < job.input.format.height && now - layer.lastFrame < 1000);
-		if (reason === 'Connection lost') {
+		if (reason === 'Connection lost' || reason === SRT_CONNECT_FAILED) {
 			if (job.retriedConnection) return false;
 			job.retriedConnection = true;
 		} else if (lower) {
@@ -1235,6 +1236,11 @@ class VideoRestream {
 					msSinceOutput: last == null ? null : Math.round(performance.now() - last),
 				};
 				if (job.whip && !job.whip.connected) return this.finish(job, 'WHIP did not connect before the upload buffer filled. Check the endpoint.', true);
+				// The muxer can advance before the separate SRT sender has sent a byte.
+				if (job.srt && !job.srt.connected) {
+					if (this.retryUpload(job, SRT_CONNECT_FAILED)) return;
+					return this.finish(job, SRT_CONNECT_FAILED + '. Check the listener, address, port and passphrase.', true);
+				}
 				if (this.retryUpload(job, 'Upload fell behind')) return;
 				return this.finish(job, 'Upload fell behind. Check the connection or edit this destination to lower its video bitrate.', true);
 			}
@@ -1488,7 +1494,7 @@ class VideoRestream {
 			if (child.mediaError?.includes('libx264')) message = 'Choose another FFmpeg build or use Passthrough.';
 			else if (child.mediaError === TLS_CERTIFICATE_ERROR) message = 'Upload failed. Check the RTMPS server address and its certificate, then start again.';
 			else if (chunkcast && job.chunkcast?.watchUrl) message = 'FFmpeg stopped preparing video for Chunkcast. Start this destination again.';
-			else if (!chunkcast && job.seconds > 0) message = 'Upload interrupted. Check the connection and start this destination again.';
+			else if (!chunkcast && job.seconds > 0 && (!srt || job.srt?.connected)) message = 'Upload interrupted. Check the connection and start this destination again.';
 			this.finish(job, message, true, child, code);
 		};
 		child.once('error', error => failed(error.code));
