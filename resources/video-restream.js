@@ -286,6 +286,30 @@ function whipDestination(server, key) {
 	return parsed.href + '\n' + token;
 }
 
+function srtDestination(server, key) {
+	const endpoint = String(server || '').trim();
+	let parsed;
+	try { parsed = new URL(endpoint); } catch (_) {}
+	if (!parsed || parsed.protocol !== 'srt:' || !parsed.hostname || !Number(parsed.port) ||
+		parsed.username || parsed.password || !['', '/'].includes(parsed.pathname) || endpoint.split('?')[0].includes('#') ||
+		/[\x00-\x20\\]/.test(endpoint) || endpoint.length > 4096) {
+		throw Error('Enter an SRT listener address such as srt://host:9000.');
+	}
+	// A stream ID can include the literal #!:: prefix. Keep FFmpeg's original query intact.
+	const options = endpoint.includes('?') ? endpoint.slice(endpoint.indexOf('?') + 1).split('&') : [];
+	if (options.some(option => /^mode=/i.test(option) && option !== 'mode=caller')) {
+		throw Error('SSN sends SRT in caller mode. Set the receiver to listener.');
+	}
+	const secrets = options.filter(option => /^passphrase=/i.test(option));
+	if (secrets.length > 1 || (key && secrets.length)) {
+		throw Error('Enter the SRT passphrase once, either in the address or in the passphrase field.');
+	}
+	const passphrase = secrets.length ? secrets[0].slice('passphrase='.length) : String(key || '');
+	if ((secrets.length || passphrase) && !/^[\x20-\x7e]{10,64}$/.test(passphrase)) throw Error('Use 10 to 64 ASCII characters for the SRT passphrase.');
+	const query = options.filter(option => option && option !== secrets[0] && option !== 'mode=caller').join('&');
+	return 'srt://' + parsed.host.toLowerCase() + (query ? '?' + query : '') + '\n' + passphrase;
+}
+
 function publishingUrlId(url) {
 	// Only the scheme and host ignore case. FFmpeg receives the original URL.
 	const canonical = url.replace(/^(rtmps?:\/\/)([^/?]*@)?([^/?]+)/i, (_, scheme, credentials = '', host) => {
@@ -719,7 +743,10 @@ class VideoRestream {
 			return;
 		}
 		const chunkcast = service === 'Chunkcast';
-		let url = chunkcast ? null : service === 'WHIP' ? whipDestination(server, key) : publishingUrl(server, key);
+		let url = null;
+		if (service === 'SRT') url = srtDestination(server, key);
+		else if (service === 'WHIP') url = whipDestination(server, key);
+		else if (!chunkcast) url = publishingUrl(server, key);
 		if (service === 'Kick') url = kickPublishingUrl(url);
 		const urlId = url && publishingUrlId(url);
 		for (const entry of this.saved) {
@@ -729,7 +756,7 @@ class VideoRestream {
 			if (urlId === publishingUrlId(existing)) throw Error('This destination is already in the list.');
 		}
 		let label = String(name || current?.name || '').trim().slice(0, 80);
-		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast'].includes(service)) {
+		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast', 'SRT'].includes(service)) {
 			const names = new Set(this.saved.map(entry => entry.name));
 			label = service;
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
@@ -1111,6 +1138,7 @@ class VideoRestream {
 			this.notify();
 		}
 		job.whip?.close();
+		job.srt?.close();
 		const restart = () => {
 			if (this.jobs.get(job.id) !== job) return;
 			if (!delay) return this.reconnectDestination(job);
@@ -1221,6 +1249,7 @@ class VideoRestream {
 		const { entry, direct, encoder, web, feed, owner, chunkcast, url, urlId, quality } = this.checkStart(key, id, previousJob);
 		const auto = quality.mode === 'auto';
 		const whip = entry.service === 'WHIP';
+		const srt = entry.service === 'SRT';
 		const WhipOutput = whip && require('./whip-output').WhipOutput;
 		const ChunkcastOutput = chunkcast && require('./chunkcast-output').ChunkcastOutput;
 		let input = feed;
@@ -1246,10 +1275,10 @@ class VideoRestream {
 		const forceAac = chunkcast && previousJob?.forceAac;
 		const copyAudio = !forceAac && (input.audio || 'aac') === (whip ? 'opus' : 'aac');
 		const audioMode = copyAudio ? 'copy' : whip ? 'opus' : 'aac';
-		const audioArgs = audioMode === 'copy' ? ['-c:a', 'copy', ...(whip ? [] : ['-bsf:a', 'aac_adtstoasc'])] :
+		const audioArgs = audioMode === 'copy' ? ['-c:a', 'copy', ...(whip || srt ? [] : ['-bsf:a', 'aac_adtstoasc'])] :
 			['-c:a', whip ? 'libopus' : 'aac', '-ar', '48000', '-ac', '2', '-b:a', '128k'];
 		const child = this.run([
-			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning', '-progress', whip || chunkcast ? 'pipe:2' : 'pipe:1', '-threads', '1',
+			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning', '-progress', whip || chunkcast || srt ? 'pipe:2' : 'pipe:1', '-threads', '1',
 			...(input.platform === 'youtube' ? YOUTUBE_TIMESTAMPS : []),
 			...(encoder || input.platform === 'youtube' ? ['-analyzeduration', '300000'] : []),
 			'-f', direct || input.platform === 'whip' || input.platform === 'youtube' ? 'flv' : 'mpegts', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0',
@@ -1260,6 +1289,8 @@ class VideoRestream {
 				'-f', 'mp4', '-movflags', '+frag_keyframe+delay_moov+default_base_moof+skip_trailer',
 				// Leave space for MP4 overhead under Fastcast's 2 MB packet limit.
 				'-frag_duration', String(CHUNKCAST_FRAGMENT_MS * 1000), '-frag_size', '1200000', '-flush_packets', '1', 'pipe:1',
+			] : srt ? [
+				'-flush_packets', '1', '-muxdelay', '0', '-f', 'mpegts', 'pipe:1',
 			] : [
 				'-flvflags', 'no_duration_filesize',
 				...(whip ? ['-flush_packets', '1'] : ['-rw_timeout', String(UPLOAD_TIMEOUT_SECONDS * 1000000)]),
@@ -1297,7 +1328,7 @@ class VideoRestream {
 			youtubeUpload, pipe: child.stdin,
 			retryStep: previousJob?.retryStep || 0, retrySince: previousJob?.retrySince, retryReason: previousJob?.retryReason,
 			service: entry.service, ingestKbps: INGEST_KBPS.get(entry.service),
-			transport: chunkcast ? 'Chunkcast' : whip ? 'WHIP' : new URL(url).protocol.slice(0, -1).toUpperCase(),
+			transport: chunkcast ? 'Chunkcast' : whip ? 'WHIP' : srt ? 'SRT' : new URL(url).protocol.slice(0, -1).toUpperCase(),
 			rate: previousJob?.rate || new MediaRate(), seconds: previousSeconds, startSeconds: previousSeconds,
 			auto, output, step: previousJob?.step ?? (copyVideo ? 0 : 1), retriedConnection: previousJob?.retriedConnection,
 			backlog: previousJob?.backlog,
@@ -1320,6 +1351,7 @@ class VideoRestream {
 			previousJob.input.jobs.delete(previousJob);
 			previousJob.continuity?.close();
 			previousJob.whip?.close();
+			previousJob.srt?.close();
 			previousJob.chunkcast?.close();
 		}
 		if (!this.jobs.size) this.writeLog(SESSION_MARKER + this.appVersion);
@@ -1407,6 +1439,7 @@ class VideoRestream {
 			}
 			if (!youtubeUpload && ['Connection lost', 'Connection timed out'].includes(child.mediaError) && this.retryUpload(job, child.mediaError)) return;
 			let message = chunkcast ? 'Could not prepare video for Chunkcast. Try Transcode.' :
+				srt ? 'Check the SRT listener, address and passphrase. Use an FFmpeg build with SRT support.' :
 				'Upload failed. Check the server and stream key, then start again.';
 			if (child.mediaError?.includes('libx264')) message = 'Choose another FFmpeg build or use Passthrough.';
 			else if (child.mediaError === TLS_CERTIFICATE_ERROR) message = 'Upload failed. Check the RTMPS server address and its certificate, then start again.';
@@ -1422,7 +1455,19 @@ class VideoRestream {
 		};
 		child.stdin.on('error', pipeError);
 		if (youtubeUpload) job.pipe.on('error', pipeError);
-		child.once('close', (code, signal) => {
+		if (srt) {
+			const { SrtOutput } = require('./srt-output');
+			job.srt = new SrtOutput(child.stdout, url, this.run.bind(this), bytes => {
+				job.rate.add(previousBytes + bytes - job.rate.bytes);
+			}, (reason, code) => {
+				if (job.waitingToReconnect || this.jobs.get(id) !== job) return;
+				child.mediaError = reason;
+				child.mediaErrorTime = Date.now();
+				failed(code);
+			});
+		}
+		child.once('close', async (code, signal) => {
+			if (job.srt && !job.waitingToReconnect && (job.stopping || (code === 0 && job.ended))) await job.srt.drain();
 			if (job.stopping) this.finish(job, 'Stopped');
 			else if (job.sourceError) this.finish(job, job.sourceError, true);
 			else if (code === 0 && job.ended) {
@@ -1434,10 +1479,10 @@ class VideoRestream {
 				} else this.finish(job, 'Source ended');
 			} else failed(code ?? signal);
 		});
-		createInterface({ input: whip || chunkcast ? child.stderr : child.stdout }).on('line', line => {
+		createInterface({ input: whip || chunkcast || srt ? child.stderr : child.stdout }).on('line', line => {
 			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
 			const size = /^total_size=(\d+)$/.exec(line);
-			if (size && !chunkcast) job.rate.add(previousBytes + Number(size[1]) - job.rate.bytes);
+			if (size && !chunkcast && !srt) job.rate.add(previousBytes + Number(size[1]) - job.rate.bytes);
 			const frame = /^frame=\s*(\d+)$/.exec(line);
 			if (frame) {
 				const count = Number(frame[1]);
@@ -1484,7 +1529,7 @@ class VideoRestream {
 		let state = 'streaming', message = 'Streaming';
 		if (job.chunkcast?.reconnecting) { state = 'retrying'; message = 'Reconnecting to Chunkcast'; }
 		else if (now - job.lastProgress >= STALL_MS) { state = 'stalled'; message = 'No upload progress'; }
-		else if (job.chunkcast && !job.chunkcast.connected) { state = 'connecting'; message = 'Connecting'; }
+		else if ((job.chunkcast && !job.chunkcast.connected) || (job.srt && !job.srt.connected)) { state = 'connecting'; message = 'Connecting'; }
 		else if (job.continuity?.gap) { state = 'standby'; message = 'Standby: ' + job.continuity.gap.reason; }
 		else if (job.input.recoveryTimer || now - job.input.rate.last >= STALL_MS) { state = 'waiting'; message = 'Waiting for source'; }
 		else if (job.frames === 0 || (job.lastVideo != null && now - job.lastVideo >= STALL_MS)) { state = 'waiting'; message = 'Waiting for video'; }
@@ -1552,6 +1597,7 @@ class VideoRestream {
 			job.pipe.destroy();
 		}
 		job.whip?.close();
+		job.srt?.close();
 		job.chunkcast?.close();
 		job.input.jobs.delete(job);
 		job.child.kill('SIGKILL');

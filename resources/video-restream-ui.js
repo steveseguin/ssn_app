@@ -922,7 +922,11 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <div class="field-row restream-service-row">
                     <label><span id="restream-service-label">Destination</span>
                         <span class="restream-service-choice"><span data-service-icon></span>
-                            <select name="service" class="modal-input" aria-labelledby="restream-service-label"><option>Twitch</option><option>YouTube</option><option>Kick</option><option>Chunkcast</option><option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option><option value="">Custom RTMP</option></select>
+                            <select name="service" class="modal-input" aria-labelledby="restream-service-label">
+                                <option>Twitch</option><option>YouTube</option><option>Kick</option><option>Chunkcast</option>
+                                <option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option>
+                                <option value="SRT">SRT / MPEG-TS</option><option value="">Custom RTMP</option>
+                            </select>
                         </span>
                     </label>
                     <button type="button" data-dashboard class="btn-secondary" title="Open the broadcaster dashboard in your browser."></button>
@@ -1224,20 +1228,23 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     const dashboard = form.querySelector('[data-dashboard]');
     dashboard.onclick = () => ipcRenderer.invoke('video-feed:destination-dashboard', form.elements.service.value)
         .catch(err => { error.textContent = err.message; });
+    let modeChosen = false;
     function selectService() {
         const { service, name, server, key } = form.elements;
         form.querySelector('[data-service-icon]').replaceChildren(createRestreamIcon(service.value));
         const twitch = service.value === 'Twitch';
         const chunkcast = service.value === 'Chunkcast';
+        const srt = service.value === 'SRT';
+        if (!editing && !modeChosen) form.elements.mode.value = srt ? 'passthrough' : 'auto';
         form.querySelector('[data-storage-help]').hidden = chunkcast || !!videoRestreamStatus?.canSave;
         dashboard.hidden = !['Twitch', 'YouTube', 'Kick'].includes(service.value);
         dashboard.textContent = service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';
         name.placeholder = service.value || 'Destination name';
         const webRtc = service.value === 'WHIP';
-        form.querySelector('[data-server-label]').textContent = webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
+        form.querySelector('[data-server-label]').textContent = srt ? 'SRT listener URL' : webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
             service.value === 'Kick' ? 'Kick server URL' : 'Server URL';
-        form.querySelector('[data-key-label]').textContent = webRtc ? 'Bearer token (optional)' : service.value ? service.value + ' stream key' : 'Stream key';
+        form.querySelector('[data-key-label]').textContent = srt ? 'SRT passphrase (optional)' : webRtc ? 'Bearer token (optional)' : service.value ? service.value + ' stream key' : 'Stream key';
         server.parentElement.classList.toggle('hidden', twitch || chunkcast);
         key.parentElement.classList.toggle('hidden', chunkcast);
         server.disabled = key.disabled = chunkcast;
@@ -1247,8 +1254,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         key.required = twitch && !keepConnection;
         server.required = !chunkcast && !keepConnection;
         key.oninput = () => { server.required = !keepConnection || (!twitch && !!key.value.trim()); };
-        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : webRtc ? 'https://...' : 'rtmps://...';
-        key.placeholder = twitch || webRtc ? '' : 'Optional for a complete publishing URL';
+        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : srt ? 'srt://host:9000?streamid=live' : webRtc ? 'https://...' : 'rtmps://...';
+        key.placeholder = srt ? '10 to 64 characters' : twitch || webRtc ? '' : 'Optional for a complete publishing URL';
         if (keepConnection && twitch) key.placeholder = 'Leave blank to keep the saved key';
         showQuality();
     }
@@ -1266,7 +1273,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             transcode: 'Re-encode video with these limits. If the selected GPU encoder cannot start, SSApp tries the CPU.',
         }[mode.value];
     }
-    form.elements.mode.onchange = showQuality;
+    form.elements.mode.onchange = () => { modeChosen = true; showQuality(); };
     form.elements.resolution.onchange = () => {
         form.elements.bitrate.value = { 1080: 5500, 720: 3000, 480: 1400, 360: 800 }[form.elements.resolution.value];
     };
@@ -1282,6 +1289,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     function finishForm() {
         const id = editing?.id;
         editing = null;
+        modeChosen = false;
         error.textContent = '';
         form.reset();
         selectService();
