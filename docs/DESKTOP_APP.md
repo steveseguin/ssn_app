@@ -178,11 +178,18 @@ To send just one upload from home, follow [Self-host your multistream server](ht
    | Kick | The server URL and stream key from your Kick broadcaster dashboard. |
    | Chunkcast | Leave the defaults for a one-time broadcast. No account, server or key is needed. |
    | TikTok LIVE | The server URL and stream key from TikTok, or the local pair shown by your TikTok relay. |
+   | Meshcast | The RTMP server and key from [Meshcast Studio](https://app.meshcast.io/studio). Choose channels in [Restream](https://app.meshcast.io/restream). |
+   | Cloudflare Stream | The RTMPS key from a live input. Add your channels under **Outputs** in Cloudflare. |
+   | Self-hosted SSN | The forwarded server URL and stream key from **OBS on another computer** on the other SSN. Keep the SSH tunnel open. |
+   | SRT / MPEG-TS | The listener URL, such as `srt://host:9000`, and its passphrase if used. SSN connects as the caller. |
+   | WHIP / WebRTC | The WHIP endpoint and its bearer token if required. |
    | Custom RTMP | A name, an RTMP or RTMPS server URL, and its key. If the service gives you a complete publishing URL, paste it into **Server URL** and leave **Stream key** empty. |
 
 4. If SSApp asks for FFmpeg, click **Choose FFmpeg...** and select the installed executable. Click **Start** beside each destination you want live and look for **Streaming** on its row. **Incoming** shows the feed from OBS. **Outgoing** shows the combined bitrate sent to all running destinations.
 
 Allow upload bandwidth for each destination. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
+
+For [one upload to several channels](https://socialstream.ninja/docs/video-restreaming.html#relays), start just the relay. Check which channels it will publish to first. Meshcast and Cloudflare Stream can also show **Channels** in SSN if you set up **Channel controls** when adding or editing the destination.
 
 ### Choose video quality and hardware encoding
 
