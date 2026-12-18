@@ -654,8 +654,14 @@ function setupCloudChannels(panel) {
         status.textContent = change ? 'Updating channel...' : 'Loading channels...';
         section.scrollIntoView({ block: 'nearest' });
         try {
-            const outputs = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
+            const { outputs, refreshFailed } = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
             if (sequence !== request || !panel.isConnected || section.hidden) return;
+            if (refreshFailed) {
+                const result = change.action === 'disable' ? 'Channel disabled.' :
+                    change.action === 'enable' ? 'Channel enabled. You may be live.' : 'Retry requested. You may be live.';
+                status.textContent = result + ' The channel list could not load. Click Refresh to check it.';
+                return;
+            }
             status.textContent = outputs.length ? (entry.service === 'Meshcast' ? 'Last checked ' + new Date().toLocaleTimeString() :
                 'Enabled channels receive video when this input is live.') : 'Add outputs in ' + entry.service + ' and refresh.';
             for (const output of outputs) {

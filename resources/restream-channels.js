@@ -27,6 +27,7 @@ async function channels(service, options, publishingUrl, change, current) {
 	const path = mesh ? '/restreams' : '/outputs';
 	async function request(route, body) {
 		if (!current()) throw Error('This destination changed. Open Channels again.');
+		const unconfirmed = 'No confirmation from ' + service + '. Check the channel before trying again.';
 		let response;
 		try {
 			response = await fetch(base + route, {
@@ -35,16 +36,18 @@ async function channels(service, options, publishingUrl, change, current) {
 				body: body && JSON.stringify(body),
 			});
 		} catch (_) {
+			if (body) throw Error(unconfirmed);
 			throw Error('Could not reach ' + service + '. Check your connection and refresh.');
 		}
 		if (!response.ok) {
 			response.body?.cancel().catch(() => {});
 			if (response.status === 401 || response.status === 403) throw Error('Check the ' + service + ' token and its permissions.');
 			if (response.status === 409) throw Error('The channel changed. Refresh before trying again.');
+			if (body && response.status >= 500) throw Error(unconfirmed);
 			throw Error(service + ' returned HTTP ' + response.status + '. Check the stream and refresh.');
 		}
 		const data = await response.json().catch(() => null);
-		if (!data || (!mesh && !data.success)) throw Error('Unexpected response from ' + service + '.');
+		if (!data || (!mesh && !data.success)) throw Error(body ? unconfirmed : 'Unexpected response from ' + service + '.');
 		return mesh ? data : data.result;
 	}
 
@@ -67,9 +70,20 @@ async function channels(service, options, publishingUrl, change, current) {
 			await request(path + '/' + id + (mesh ? '/enabled' : ''), { enabled: action === 'enable' });
 		} else throw Error('Choose a channel action.');
 	}
-	const data = await request(path);
-	const outputs = mesh ? data.destinations : data;
-	if (!Array.isArray(outputs)) throw Error('Could not read the channel list.');
+	// A confirmed change stands even if the follow-up read fails. Refresh
+	// only the list so an operator never has to repeat a publishing action.
+	try {
+		const data = await request(path);
+		const outputs = mesh ? data.destinations : data;
+		if (!Array.isArray(outputs)) throw Error('Could not read the channel list.');
+		return { outputs: publicChannels(outputs, mesh) };
+	} catch (error) {
+		if (!change) throw error;
+		return { refreshFailed: true };
+	}
+}
+
+function publicChannels(outputs, mesh) {
 	return outputs.map(item => {
 		if (mesh) {
 			const state = item.status?.fresh ? item.status.state : '';
