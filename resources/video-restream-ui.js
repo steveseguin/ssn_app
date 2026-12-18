@@ -7,6 +7,14 @@ const restreamIconUrls = new Map();
 const encoderProtocols = {
     rtmp: 'RTMP', whip: 'WHIP', srt: 'SRT listener', srtla: 'SRTLA', 'srt-caller': 'SRT caller', rtsp: 'RTSP', udp: 'UDP / MPEG-TS'
 };
+const destinationServers = {
+    YouTube: ['Stream URL from YouTube Studio', 'rtmps://...'],
+    Kick: ['Kick server URL', 'rtmps://...'],
+    Meshcast: ['RTMP server from Meshcast Studio', 'rtmp://host:1935'],
+    'Self-hosted SSN': ['Server URL for OBS', 'rtmp://127.0.0.1:11935/live'],
+    SRT: ['SRT listener URL', 'srt://host:9000?streamid=live'],
+    WHIP: ['WHIP endpoint', 'https://...']
+};
 
 function createRestreamIcon(target) {
     const platform = (target || '').toLowerCase();
@@ -622,6 +630,67 @@ function setupRemoteObs(panel) {
     };
 }
 
+function setupCloudChannels(panel) {
+    const section = panel.querySelector('[data-cloud-channels]');
+    const list = section.querySelector('[data-channel-list]');
+    const status = section.querySelector('[role=status]');
+    const refresh = section.querySelector('[data-refresh-channels]');
+    let request = 0;
+    section.querySelector('[data-close-channels]').onclick = () => {
+        request++;
+        section.hidden = true;
+        list.replaceChildren();
+    };
+    async function show(entry, change) {
+        const sequence = ++request;
+        const { id, revision } = entry;
+        section.dataset.id = id;
+        section.dataset.revision = revision;
+        section.hidden = false;
+        section.querySelector('strong').textContent = entry.name;
+        refresh.onclick = () => show(entry);
+        refresh.disabled = true;
+        list.replaceChildren();
+        status.textContent = change ? 'Updating channel...' : 'Loading channels...';
+        section.scrollIntoView({ block: 'nearest' });
+        try {
+            const outputs = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
+            if (sequence !== request || !panel.isConnected || section.hidden) return;
+            status.textContent = outputs.length ? (entry.service === 'Meshcast' ? 'Last checked ' + new Date().toLocaleTimeString() :
+                'Enabled channels receive video when this input is live.') : 'Add outputs in ' + entry.service + ' and refresh.';
+            for (const output of outputs) {
+                const row = document.createElement('div');
+                row.className = 'field-row';
+                const label = document.createElement('span');
+                const state = output.enabled ? output.state || 'enabled' : 'disabled';
+                label.textContent = output.name + ' · ' + state;
+                row.append(label);
+                function action(name, text) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn-secondary';
+                    button.textContent = text;
+                    button.setAttribute('aria-label', text + ' ' + output.name);
+                    button.onclick = () => {
+                        const warning = name === 'disable' ? 'This can stop a live broadcast.' : 'This can put you on air immediately.';
+                        if (!window.confirm(text + ' ' + output.name + ' on ' + entry.service + '? ' + warning)) return;
+                        show(entry, { id: output.id, action: name, generation: output.generation });
+                    };
+                    row.append(button);
+                }
+                if (['failed', 'stalled', 'retrying'].includes(state)) action('retry', 'Retry');
+                action(output.enabled ? 'disable' : 'enable', output.enabled ? 'Disable' : 'Enable');
+                list.append(row);
+            }
+        } catch (error) {
+            if (sequence === request) status.textContent = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+        } finally {
+            if (sequence === request) refresh.disabled = false;
+        }
+    }
+    return show;
+}
+
 function renderRtmpAutoStart(panel, status) {
     const group = panel.querySelector('[data-rtmp-outputs]');
     const entries = status.destinations.filter(entry => entry.service !== 'Chunkcast');
@@ -683,6 +752,10 @@ function renderVideoDestinations(panel, status) {
         panel.querySelector('[data-obs-instructions]').hidden = receiving;
     }
     const list = panel.querySelector('[data-destinations]');
+    const channels = panel.querySelector('[data-cloud-channels]');
+    if (!status.destinations.some(item => item.id === channels.dataset.id && item.revision === channels.dataset.revision)) {
+        channels.hidden = true;
+    }
     const focused = list.contains(document.activeElement) && document.activeElement;
     list.replaceChildren();
     for (const entry of status.destinations) {
@@ -777,6 +850,14 @@ function renderVideoDestinations(panel, status) {
         else if (!entry.active && direct && !status.rtmp.enabled) action.title = 'Enable RTMP input to start this destination.';
         else if (!entry.active && missingLayer) action.title = 'Choose an available resolution or Auto source.';
         else if (!entry.active && action.disabled) action.title = 'Waiting for source playback.';
+        if (!entry.active && !action.disabled && ['Meshcast', 'Cloudflare Stream', 'Self-hosted SSN'].includes(service)) {
+            action.title = 'Starting this relay can put all its enabled channels on air.';
+        }
+        if (entry.hasChannels) {
+            const channelsButton = actionButton('channels', 'Channels');
+            channelsButton.className = 'btn-secondary';
+            channelsButton.title = 'Check or change the channels receiving this stream on ' + service + '.';
+        }
         if (entry.active && chunkcast && !elsewhere) {
             if (entry.hasViewerLink) {
                 const links = document.createElement('div');
@@ -909,6 +990,15 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <small data-live-count role="status" class="restream-live"></small></div>
             <p data-ffmpeg-help class="restream-instructions" hidden>To enable Start, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">get FFmpeg</a> and select the extracted executable. </p>
             <div data-destinations class="modal-body"></div>
+            <section data-cloud-channels hidden aria-label="Cloud channels">
+                <div class="field-row">
+                    <strong></strong>
+                    <button type="button" class="btn-secondary" data-refresh-channels>Refresh</button>
+                    <button type="button" class="btn-secondary" data-close-channels>Close</button>
+                </div>
+                <div role="status" class="field-hint"></div>
+                <div data-channel-list></div>
+            </section>
             <p data-no-destinations class="restream-instructions" hidden>Add a channel, then choose Start when you're ready to send it video.</p>
             <div class="field-row restream-actions">
                 <div class="field-row" data-destination-actions hidden>
@@ -925,7 +1015,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                             <select name="service" class="modal-input" aria-labelledby="restream-service-label">
                                 <option>Twitch</option><option>YouTube</option><option>Kick</option><option>Chunkcast</option>
                                 <option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option>
-                                <option>Self-hosted SSN</option>
+                                <option>Meshcast</option><option>Cloudflare Stream</option><option>Self-hosted SSN</option>
                                 <option value="SRT">SRT / MPEG-TS</option><option value="">Custom RTMP</option>
                             </select>
                         </span>
@@ -934,8 +1024,19 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 </div>
                 <small data-tiktok-help class="field-hint" hidden>Use the server and key from TikTok or your local TikTok relay. <a href="https://seller-sg.tiktok.com/university/essay?knowledge_id=7996132844783361" target="_blank" rel="noopener noreferrer">TikTok encoder setup</a></small>
                 <small data-host-help class="field-hint" hidden>On the other SSN, open <strong>OBS on another computer</strong>. Run its SSH command here and paste its server URL and stream key. <a href="https://socialstream.ninja/docs/self-host-multistream.html" target="_blank" rel="noopener noreferrer">Setup guide</a></small>
+                <small data-mesh-help class="field-hint" hidden>Copy the RTMP server and key from Meshcast Studio. Choose your channels in <a href="https://app.meshcast.io/restream" target="_blank" rel="noopener noreferrer">Restream</a>.</small>
+                <small data-cloudflare-help class="field-hint" hidden>In Stream, open <strong>Live Inputs</strong>. Copy the RTMPS key and add your channels under <strong>Outputs</strong>.</small>
                 <label><span data-server-label>Server URL</span><input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
                 <label><span data-key-label>Stream key</span><input name="key" type="password" class="modal-input" autocomplete="off"></label>
+                <details data-channel-options hidden>
+                    <summary>Channel controls (optional)</summary>
+                    <small class="field-hint" data-mesh-access>Use a <a href="https://app.meshcast.io/settings/api-tokens" target="_blank" rel="noopener noreferrer">Meshcast token</a> for this stream with credentials:read and restreams:read. Add restreams:control to change channels.</small>
+                    <small class="field-hint" data-cloudflare-access>Use a <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">Cloudflare token</a> with Stream Read to view channels or Stream Write to change them.</small>
+                    <label>Account ID<input name="account" class="modal-input" maxlength="32" autocomplete="off" spellcheck="false"></label>
+                    <label><span data-stream-label></span><input name="stream" class="modal-input" autocomplete="off" spellcheck="false"></label>
+                    <label>API token<input name="token" type="password" class="modal-input" autocomplete="off"></label>
+                    <label class="rtmp-input-toggle" hidden><input name="unlink" type="checkbox"> Remove saved channel controls</label>
+                </details>
                 <label>Name (optional)<input name="name" class="modal-input" maxlength="80"></label>
                 <label>Video output<select name="mode" class="modal-input">
                     <option value="auto">Auto</option><option value="passthrough">Passthrough</option><option value="transcode">Transcode</option>
@@ -1232,36 +1333,62 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         .catch(err => { error.textContent = err.message; });
     let modeChosen = false;
     function selectService() {
-        const { service, name, server, key } = form.elements;
+        const { service, name, server, key, account, stream, token, unlink } = form.elements;
         form.querySelector('[data-service-icon]').replaceChildren(createRestreamIcon(service.value));
         const twitch = service.value === 'Twitch';
         const chunkcast = service.value === 'Chunkcast';
         const srt = service.value === 'SRT';
         const hosted = service.value === 'Self-hosted SSN';
+        const mesh = service.value === 'Meshcast';
+        const cloudflare = service.value === 'Cloudflare Stream';
+        const fixed = twitch || cloudflare;
+        const keepConnection = editing && editing.service === service.value;
+        const linked = keepConnection && editing.hasChannels;
         form.querySelector('[data-host-help]').hidden = !hosted;
-        if (!editing && !modeChosen) form.elements.mode.value = srt || hosted ? 'passthrough' : 'auto';
+        form.querySelector('[data-mesh-help]').hidden = !mesh;
+        form.querySelector('[data-cloudflare-help]').hidden = !cloudflare;
+        const access = form.querySelector('[data-channel-options]');
+        access.hidden = !(mesh || cloudflare);
+        access.open = false;
+        access.querySelector('[data-mesh-access]').hidden = !mesh;
+        access.querySelector('[data-cloudflare-access]').hidden = !cloudflare;
+        account.parentElement.hidden = !cloudflare;
+        access.querySelector('[data-stream-label]').textContent = mesh ? 'Stream ID' : 'Live input UID';
+        unlink.checked = false;
+        unlink.parentElement.hidden = !linked;
+        for (const input of [account, stream, token]) {
+            input.value = '';
+            input.placeholder = linked ? 'Leave blank to keep saved controls' : '';
+        }
+        if (mesh && !linked) stream.placeholder = 'st_...';
+        unlink.onchange = () => {
+            for (const input of [account, stream, token]) input.disabled = unlink.checked;
+        };
+        unlink.onchange();
+        if (!editing && !modeChosen) form.elements.mode.value = srt || hosted || mesh || cloudflare ? 'passthrough' : 'auto';
         form.querySelector('[data-storage-help]').hidden = chunkcast || !!videoRestreamStatus?.canSave;
-        dashboard.hidden = !['Twitch', 'YouTube', 'Kick'].includes(service.value);
-        dashboard.textContent = service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
+        dashboard.hidden = !['Twitch', 'YouTube', 'Kick', 'Meshcast', 'Cloudflare Stream'].includes(service.value);
+        dashboard.textContent = mesh ? 'Open Meshcast Studio' : cloudflare ? 'Open Cloudflare' :
+            service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';
         name.placeholder = service.value || 'Destination name';
         const webRtc = service.value === 'WHIP';
-        form.querySelector('[data-server-label]').textContent = hosted ? 'Server URL for OBS' : srt ? 'SRT listener URL' : webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
-            service.value === 'Kick' ? 'Kick server URL' : 'Server URL';
-        form.querySelector('[data-key-label]').textContent = srt ? 'SRT passphrase (optional)' : webRtc ? 'Bearer token (optional)' : service.value ? service.value + ' stream key' : 'Stream key';
-        server.parentElement.classList.toggle('hidden', twitch || chunkcast);
+        const [serverLabel, example] = destinationServers[service.value] || ['Server URL', 'rtmps://...'];
+        form.querySelector('[data-server-label]').textContent = serverLabel;
+        const keyLabel = cloudflare ? 'RTMPS stream key' : service.value ? service.value + ' stream key' : 'Stream key';
+        form.querySelector('[data-key-label]').textContent = srt ? 'SRT passphrase (optional)' : webRtc ? 'Bearer token (optional)' : keyLabel;
+        server.parentElement.classList.toggle('hidden', fixed || chunkcast);
         key.parentElement.classList.toggle('hidden', chunkcast);
         server.disabled = key.disabled = chunkcast;
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
-        const keepConnection = editing && editing.service === service.value;
-        key.required = (twitch || hosted) && !keepConnection;
-        server.required = !chunkcast && !keepConnection;
-        key.oninput = () => { server.required = !keepConnection || (!twitch && !!key.value.trim()); };
-        server.oninput = () => { if (hosted) key.required = !keepConnection || !!server.value.trim(); };
-        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : hosted ? 'rtmp://127.0.0.1:11935/live' : srt ? 'srt://host:9000?streamid=live' : webRtc ? 'https://...' : 'rtmps://...';
-        key.placeholder = srt ? '10 to 64 characters' : twitch || hosted || webRtc ? '' : 'Optional for a complete publishing URL';
-        if (keepConnection && twitch) key.placeholder = 'Leave blank to keep the saved key';
+        key.required = (fixed || hosted || mesh) && !keepConnection;
+        server.required = !chunkcast && !fixed && !keepConnection;
+        key.oninput = () => { server.required = !fixed && (!keepConnection || !!key.value.trim()); };
+        server.oninput = () => { if (hosted || mesh) key.required = !keepConnection || !!server.value.trim(); };
+        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : example;
+        key.placeholder = srt ? '10 to 64 characters' : fixed || hosted || mesh || webRtc ? '' : 'Optional for a complete publishing URL';
+        if (keepConnection && fixed) key.placeholder = 'Leave blank to keep the saved key';
         showQuality();
     }
     form.elements.service.onchange = selectService;
@@ -1476,9 +1603,15 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             run(enable ? 'enable-rtmp' : 'disable-rtmp', { port: port.valueAsNumber });
         };
     }
+    const showChannels = setupCloudChannels(panel);
     panel.addEventListener('click', async event => {
         const button = event.target.closest('[data-action]');
         if (!button) return;
+        if (button.dataset.action === 'channels') {
+            const entry = videoRestreamStatus.destinations.find(row => row.id === button.dataset.id);
+            if (entry?.hasChannels) return showChannels(entry);
+            return;
+        }
         if (button.dataset.action === 'copy-rtmp-server') {
             if (!panel.querySelector('[data-remote-obs]').open) return run('copy-rtmp-server', { port: panel.querySelector('[data-rtmp-port]').valueAsNumber });
             return copyRemoteObs(panel.querySelector('[data-rtmp-address]'), 'Server URL copied.');
@@ -1520,14 +1653,21 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.querySelector('[type=submit]').textContent = 'Save changes';
             error.textContent = '';
             showForm(true);
-            (entry.service === 'Chunkcast' ? form.elements.name : entry.service === 'Twitch' ? form.elements.key : form.elements.server).focus();
+            (entry.service === 'Chunkcast' ? form.elements.name : form.elements.server.parentElement.classList.contains('hidden') ? form.elements.key : form.elements.server).focus();
             return;
         }
         run(button.dataset.action, { id: button.dataset.id });
     });
     form.addEventListener('submit', event => {
         event.preventDefault();
-        const { name, service, server, key, mode, resolution, bitrate } = form.elements;
+        const { name, service, server, key, mode, resolution, bitrate, account, stream, token, unlink } = form.elements;
+        let channels;
+        if (unlink.checked) channels = null;
+        else if (account.value || stream.value || token.value) {
+            channels = { account: account.value, stream: stream.value, token: token.value };
+        } else if (editing?.hasChannels && (server.value || key.value || editing.service !== service.value)) {
+            if (!window.confirm('Changing the publishing connection removes its saved channel controls. Continue?')) return;
+        }
         const quality = { mode: mode.value };
         if (quality.mode === 'transcode') {
             quality.height = Number(resolution.value);
@@ -1535,7 +1675,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             quality.kbps = bitrate.valueAsNumber;
         }
         const keepTwitchKey = editing?.service === 'Twitch' && service.value === 'Twitch' && !key.value;
-        run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value, service: service.value,
+        run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value, service: service.value, channels,
             server: keepTwitchKey ? '' : server.value, key: key.value, quality, encoder: form.elements.encoder.value });
     });
     return resumePanel();

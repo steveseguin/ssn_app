@@ -3675,6 +3675,17 @@ input:checked + .slider:before {
 #video-restream [data-destination-id] > .restream-identity { flex: 1 1 9rem; }
 #video-restream .restream-viewer-links { display: grid; gap: 6px; }
 #video-restream .restream-viewer-links button { margin: 0; }
+#video-restream [data-channel-options][open], #video-restream [data-cloud-channels] {
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+#video-restream [data-channel-options] .field-hint { display: block; margin: 8px 0; }
+#video-restream [data-channel-options] label { display: block; margin-top: 12px; }
+#video-restream [data-cloud-channels] .field-row { align-items: center; margin: 6px 0; }
+#video-restream [data-cloud-channels] .field-row > :first-child { flex: 1 1 8rem; overflow-wrap: anywhere; }
+#video-restream [data-cloud-channels] button { margin: 0; }
 #video-restream [data-source-name] { min-width: 0; }
 .multistream-tools { margin: 18px 0; color: var(--text-secondary); font-size: 14px; }
 .multistream-tools p { margin: 8px 0; }

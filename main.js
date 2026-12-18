@@ -9967,7 +9967,9 @@ ipcMain.handle('video-feed:destination-dashboard', (event, service) => {
     const dashboards = new Map([
         ['YouTube', 'https://studio.youtube.com/'],
         ['Twitch', 'https://dashboard.twitch.tv/settings/stream'],
-        ['Kick', 'https://dashboard.kick.com/channel/stream']
+        ['Kick', 'https://dashboard.kick.com/channel/stream'],
+        ['Meshcast', 'https://app.meshcast.io/studio'],
+        ['Cloudflare Stream', 'https://dash.cloudflare.com/']
     ]);
     const url = dashboards.get(service);
     if (!url) throw Error('Choose a destination with a broadcaster dashboard.');
@@ -10067,6 +10069,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         case 'copy-log':
             await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logSnapshot()].join('\n'));
             break;
+        case 'cloud-channels': return relay.cloudChannels(data);
         case 'add': relay.saveDestination(data); break;
         case 'edit':
             if (!data.id) throw Error('Destination not found.');

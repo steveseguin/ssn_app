@@ -456,6 +456,7 @@ class VideoRestream {
 					encoder: videoEncoder(encoder), activeEncoder: this.jobs.get(id)?.videoEncoder,
 					...(this.jobs.get(id)?.websiteInput),
 					...(service === 'Chunkcast' && { hasViewerLink: !!this.jobs.get(id)?.chunkcast?.watchUrl }),
+					...(entry.protectedChannels && { hasChannels: true }),
 					...(this.jobs.has(id) && { output: this.jobs.get(id).output, backlog: this.jobs.get(id).backlog,
 						inputFormat: this.jobs.get(id).input.format, audioMode: this.jobs.get(id).audioMode }),
 					active: this.jobs.has(id),
@@ -733,28 +734,53 @@ class VideoRestream {
 		if (!/^rtmp:\/\/127\.0\.0\.1:\d+\/live\/[\w-]+$/.test(url) || Number(target.port) < 1024) {
 			throw Error('Use the forwarded server URL and stream key from the other SSN.');
 		}
-		if (this.rtmp?.server?.listening && Number(target.port) === this.rtmpPort ||
-			target.pathname === '/live/' + this.inputSecret) {
+		if ((this.rtmp?.server?.listening && Number(target.port) === this.rtmpPort) ||
+			(this.inputSecret && target.pathname === '/live/' + this.inputSecret)) {
 			throw Error('This is your own RTMP input. Use the SSH tunnel port and the other SSN stream key.');
 		}
 	}
 
-	saveDestination({ name, service, server, key, quality, encoder }, id) {
+	async cloudChannels({ id, revision, change }) {
+		const entry = this.saved.find(row => row.id === id);
+		if (!entry?.protectedChannels || revision !== this.revision(entry)) throw Error('Open Channels again.');
+		let access;
+		try { access = JSON.parse(safeStorage.decryptString(Buffer.from(entry.protectedChannels, 'base64'))); }
+		catch (_) { throw Error('Unlock secure storage or edit the destination and reconnect.'); }
+		return require('./restream-channels').channels(entry.service, access, this.destinationUrl(entry), change,
+			() => this.saved.includes(entry));
+	}
+
+	saveDestination({ name, service, server, key, quality, encoder, channels }, id) {
 		const current = id === undefined ? null : this.saved.find(entry => entry.id === id);
 		if (id !== undefined && !current) throw Error('Destination not found.');
 		if (current && this.jobs.has(id)) throw Error('Stop this destination before editing its connection.');
 		const settings = outputQuality(quality ?? current?.quality);
 		encoder = settings.mode === 'transcode' ? videoEncoder(encoder ?? current?.encoder) : 'cpu';
-		if (current && !server && !key && (current.service || '') === service) {
+		const keep = current && !server && !key && (current.service || '') === service;
+		let protectedChannels = keep && channels !== null ? current.protectedChannels : null;
+		if (channels) {
+			if (!this.canSaveKeys()) throw Error('Unlock secure storage to save channel controls.');
+			const access = require('./restream-channels').channelAccess(service, channels);
+			protectedChannels = safeStorage.encryptString(JSON.stringify(access)).toString('base64');
+		}
+		if (keep) {
 			const label = String(name || current.name).trim().slice(0, 80);
 			if (!label) throw Error('Enter a destination name.');
-			const next = this.saved.map(item => item === current ? { ...item, name: label, quality: settings, encoder } : item);
+			const updated = { ...current, name: label, quality: settings, encoder };
+			if (protectedChannels) updated.protectedChannels = protectedChannels;
+			else delete updated.protectedChannels;
+			const next = this.saved.map(item => item === current ? updated : item);
 			if (persistentDestination(current)) this.store.set('destinations', next.filter(persistentDestination));
 			this.saved = next;
 			if (videoEncoder(current.encoder) !== encoder || JSON.stringify(outputQuality(current.quality)) !== JSON.stringify(settings)) this.results.delete(id);
 			return;
 		}
 		const chunkcast = service === 'Chunkcast';
+		if (service === 'Cloudflare Stream') {
+			server = 'rtmps://live.cloudflare.com:443/live';
+			if (!/^[a-zA-Z0-9_=-]+$/.test(String(key || '').trim())) throw Error('Paste the RTMPS stream key from Cloudflare Stream.');
+		}
+		if (service === 'Meshcast' && !String(key || '').trim()) throw Error('Paste the RTMP stream key from Meshcast Studio.');
 		let url = null;
 		if (service === 'SRT') url = srtDestination(server, key);
 		else if (service === 'WHIP') url = whipDestination(server, key);
@@ -772,13 +798,14 @@ class VideoRestream {
 			if (urlId === publishingUrlId(existing)) throw Error('This destination is already in the list.');
 		}
 		let label = String(name || current?.name || '').trim().slice(0, 80);
-		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast', 'SRT', 'Self-hosted SSN'].includes(service)) {
+		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast', 'SRT', 'Self-hosted SSN', 'Meshcast', 'Cloudflare Stream'].includes(service)) {
 			const names = new Set(this.saved.map(entry => entry.name));
 			label = service;
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
 		}
 		const entry = { id: current?.id || randomUUID(), name: label || new URL(url.split('\n')[0]).hostname,
 			service: service || '', quality: settings, encoder, sourceHeight: current?.sourceHeight || 0 };
+		if (protectedChannels) entry.protectedChannels = protectedChannels;
 		if (url && this.canSaveKeys()) entry.protectedUrl = safeStorage.encryptString(url).toString('base64');
 		else if (url && current && persistentDestination(current)) throw Error('Secure storage is unavailable. Unlock it to update this saved connection.');
 		const next = current ? this.saved.map(item => item === current ? entry : item) : [...this.saved, entry];
