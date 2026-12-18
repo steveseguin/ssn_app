@@ -13,7 +13,7 @@ function createRestreamIcon(target) {
     const icon = document.createElement('span');
     icon.className = 'restream-icon';
     icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = platform === 'rtmp-input' ? '🖥️' : platform ? '🌐' : '🔗';
+    icon.textContent = platform === 'rtmp-input' || platform === 'self-hosted ssn' ? '🖥️' : platform ? '🌐' : '🔗';
     if (platform === 'chunkcast') {
         const image = document.createElement('img');
         image.alt = '';
@@ -925,6 +925,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                             <select name="service" class="modal-input" aria-labelledby="restream-service-label">
                                 <option>Twitch</option><option>YouTube</option><option>Kick</option><option>Chunkcast</option>
                                 <option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option>
+                                <option>Self-hosted SSN</option>
                                 <option value="SRT">SRT / MPEG-TS</option><option value="">Custom RTMP</option>
                             </select>
                         </span>
@@ -932,6 +933,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <button type="button" data-dashboard class="btn-secondary" title="Open the broadcaster dashboard in your browser."></button>
                 </div>
                 <small data-tiktok-help class="field-hint" hidden>Use the server and key from TikTok or your local TikTok relay. <a href="https://seller-sg.tiktok.com/university/essay?knowledge_id=7996132844783361" target="_blank" rel="noopener noreferrer">TikTok encoder setup</a></small>
+                <small data-host-help class="field-hint" hidden>On the other SSN, open <strong>OBS on another computer</strong>. Run its SSH command here and paste its server URL and stream key. <a href="https://socialstream.ninja/docs/self-host-multistream.html" target="_blank" rel="noopener noreferrer">Setup guide</a></small>
                 <label><span data-server-label>Server URL</span><input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
                 <label><span data-key-label>Stream key</span><input name="key" type="password" class="modal-input" autocomplete="off"></label>
                 <label>Name (optional)<input name="name" class="modal-input" maxlength="80"></label>
@@ -1235,14 +1237,16 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const twitch = service.value === 'Twitch';
         const chunkcast = service.value === 'Chunkcast';
         const srt = service.value === 'SRT';
-        if (!editing && !modeChosen) form.elements.mode.value = srt ? 'passthrough' : 'auto';
+        const hosted = service.value === 'Self-hosted SSN';
+        form.querySelector('[data-host-help]').hidden = !hosted;
+        if (!editing && !modeChosen) form.elements.mode.value = srt || hosted ? 'passthrough' : 'auto';
         form.querySelector('[data-storage-help]').hidden = chunkcast || !!videoRestreamStatus?.canSave;
         dashboard.hidden = !['Twitch', 'YouTube', 'Kick'].includes(service.value);
         dashboard.textContent = service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';
         name.placeholder = service.value || 'Destination name';
         const webRtc = service.value === 'WHIP';
-        form.querySelector('[data-server-label]').textContent = srt ? 'SRT listener URL' : webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
+        form.querySelector('[data-server-label]').textContent = hosted ? 'Server URL for OBS' : srt ? 'SRT listener URL' : webRtc ? 'WHIP endpoint' : service.value === 'YouTube' ? 'Stream URL from YouTube Studio' :
             service.value === 'Kick' ? 'Kick server URL' : 'Server URL';
         form.querySelector('[data-key-label]').textContent = srt ? 'SRT passphrase (optional)' : webRtc ? 'Bearer token (optional)' : service.value ? service.value + ' stream key' : 'Stream key';
         server.parentElement.classList.toggle('hidden', twitch || chunkcast);
@@ -1251,11 +1255,12 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
         const keepConnection = editing && editing.service === service.value;
-        key.required = twitch && !keepConnection;
+        key.required = (twitch || hosted) && !keepConnection;
         server.required = !chunkcast && !keepConnection;
         key.oninput = () => { server.required = !keepConnection || (!twitch && !!key.value.trim()); };
-        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : srt ? 'srt://host:9000?streamid=live' : webRtc ? 'https://...' : 'rtmps://...';
-        key.placeholder = srt ? '10 to 64 characters' : twitch || webRtc ? '' : 'Optional for a complete publishing URL';
+        server.oninput = () => { if (hosted) key.required = !keepConnection || !!server.value.trim(); };
+        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : hosted ? 'rtmp://127.0.0.1:11935/live' : srt ? 'srt://host:9000?streamid=live' : webRtc ? 'https://...' : 'rtmps://...';
+        key.placeholder = srt ? '10 to 64 characters' : twitch || hosted || webRtc ? '' : 'Optional for a complete publishing URL';
         if (keepConnection && twitch) key.placeholder = 'Leave blank to keep the saved key';
         showQuality();
     }

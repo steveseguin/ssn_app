@@ -723,8 +723,20 @@ class VideoRestream {
 			try { url = safeStorage.decryptString(Buffer.from(entry.protectedUrl, 'base64')); }
 			catch (_) { throw Error('Edit this destination and enter its publishing details again.'); }
 		}
+		if (entry.service === 'Self-hosted SSN') this.checkRemoteSsn(url);
 		// Older presets stored only the URL and a user-editable destination name.
 		return entry.service === undefined ? kickPublishingUrl(url) : url;
+	}
+
+	checkRemoteSsn(url) {
+		const target = new URL(url);
+		if (!/^rtmp:\/\/127\.0\.0\.1:\d+\/live\/[\w-]+$/.test(url) || Number(target.port) < 1024) {
+			throw Error('Use the forwarded server URL and stream key from the other SSN.');
+		}
+		if (this.rtmp?.server?.listening && Number(target.port) === this.rtmpPort ||
+			target.pathname === '/live/' + this.inputSecret) {
+			throw Error('This is your own RTMP input. Use the SSH tunnel port and the other SSN stream key.');
+		}
 	}
 
 	saveDestination({ name, service, server, key, quality, encoder }, id) {
@@ -747,6 +759,10 @@ class VideoRestream {
 		if (service === 'SRT') url = srtDestination(server, key);
 		else if (service === 'WHIP') url = whipDestination(server, key);
 		else if (!chunkcast) url = publishingUrl(server, key);
+		if (service === 'Self-hosted SSN') {
+			if (!key) throw Error('Enter the stream key from the other SSN.');
+			this.checkRemoteSsn(url);
+		}
 		if (service === 'Kick') url = kickPublishingUrl(url);
 		const urlId = url && publishingUrlId(url);
 		for (const entry of this.saved) {
@@ -756,7 +772,7 @@ class VideoRestream {
 			if (urlId === publishingUrlId(existing)) throw Error('This destination is already in the list.');
 		}
 		let label = String(name || current?.name || '').trim().slice(0, 80);
-		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast', 'SRT'].includes(service)) {
+		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast', 'SRT', 'Self-hosted SSN'].includes(service)) {
 			const names = new Set(this.saved.map(entry => entry.name));
 			label = service;
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
@@ -1440,6 +1456,7 @@ class VideoRestream {
 			if (!youtubeUpload && ['Connection lost', 'Connection timed out'].includes(child.mediaError) && this.retryUpload(job, child.mediaError)) return;
 			let message = chunkcast ? 'Could not prepare video for Chunkcast. Try Transcode.' :
 				srt ? 'Check the SRT listener, address and passphrase. Use an FFmpeg build with SRT support.' :
+				entry.service === 'Self-hosted SSN' ? 'Check the SSH tunnel and enable RTMP input on the other SSN.' :
 				'Upload failed. Check the server and stream key, then start again.';
 			if (child.mediaError?.includes('libx264')) message = 'Choose another FFmpeg build or use Passthrough.';
 			else if (child.mediaError === TLS_CERTIFICATE_ERROR) message = 'Upload failed. Check the RTMPS server address and its certificate, then start again.';
