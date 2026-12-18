@@ -1,5 +1,7 @@
 # Running Social Stream Ninja headlessly
 
+For video, start with [Self-host your multistream server](https://socialstream.ninja/docs/self-host-multistream.html). Set up the RTMP input and channels in a visible session on the server. Confirm that the service account can unlock the saved keys after a restart before relying on automatic publishing.
+
 SSApp can run on a VPS, home server, or other Linux machine without a monitor. Headless
 mode keeps its Electron windows hidden; it does not turn SSApp into a new HTTP remote-control
 service.
@@ -14,8 +16,8 @@ remote controller
     -> SSApp source controls
 ```
 
-The optional localhost `/api/v1` and MCP adapter are only for an AI tool running on the same
-machine as SSApp. They are not the cloud-control path.
+Keep the optional localhost `/api/v1` and MCP adapter on the SSApp machine.
+For a remote AI client, use the [Ninja MCP bridge](https://steveseguin.github.io/ninjamcp/ssapp-integration.html).
 
 ## Owncast and Rocket.Chat
 

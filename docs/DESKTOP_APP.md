@@ -165,6 +165,8 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 
 ## Restream from OBS
 
+To send just one upload from home, follow [Self-host your multistream server](https://socialstream.ninja/docs/self-host-multistream.html). Run SSApp on the server and expand **OBS on another computer** to copy the private SSH tunnel command and the matching OBS server URL.
+
 1. Open **Multistream > From OBS or an encoder** and turn on **Enable RTMP input**. The default SSApp server URL is `rtmp://127.0.0.1:1935/live`. If the port is in use, choose another under **RTMP input settings**.
 2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Copy the server URL and stream key from SSApp into the matching OBS fields. Use H.264 video and AAC audio, then click **Start Streaming**. SSApp shows **Receiving video** when the feed arrives.
 3. Under **Send to destinations**, click **Add destination...** and choose a platform. For Twitch, YouTube, or Kick, use the dashboard button to get your publishing settings. Click **Save destination**. Repeat for each channel. Give destinations a name if you use several accounts on one platform.
@@ -202,9 +204,11 @@ The card shows the audience and how many peers connect directly to you. Upload c
 
 ### Go live again
 
-After restarting SSApp, enable **RTMP input** again. SSApp remembers the input key and destinations when secure storage is available. If SSApp reports that secure storage is unavailable, copy the new key into OBS and add the destinations again.
+By default, enable **RTMP input** after restarting SSApp. With secure storage available, **RTMP input settings > Enable on launch** reopens the receiver using its saved key. Turning off the input clears this preference. If secure storage is unavailable, copy the new key into OBS and add the destinations again after restarting.
 
-If OBS disconnects, reconnect it, wait for **Receiving video**, then start the destinations you want to resume. If one destination fails, use **Retry** on its row. To replace a server URL or key, choose **Edit**, enter the new publishing details, save, then click **Start**. Other destinations keep streaming.
+Choose **Go live when OBS connects** in RTMP input settings to confirm individual destinations for automatic publishing. Each new connection with H.264 video and AAC audio starts the selected channels, including after a manual stop. Clear a channel to prevent its next automatic start. Use **Stop** to end the current broadcast. Replacing the destination URL or key clears its selection. One-time Chunkcast links start manually.
+
+For other channels, wait for **Receiving video** and click **Start**. If one destination fails, use **Retry** on its row.
 
 ### Restream a live source
 
