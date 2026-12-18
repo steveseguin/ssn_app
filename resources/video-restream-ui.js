@@ -654,7 +654,7 @@ function setupCloudChannels(panel) {
         status.textContent = change ? 'Updating channel...' : 'Loading channels...';
         section.scrollIntoView({ block: 'nearest' });
         try {
-            const { outputs, refreshFailed } = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
+            const { outputs, refreshFailed, readOnly } = await ipcRenderer.invoke('video-feed:restream', 'cloud-channels', panel.dataset.key, { id, revision, change });
             if (sequence !== request || !panel.isConnected || section.hidden) return;
             if (refreshFailed) {
                 const result = change.action === 'disable' ? 'Channel disabled.' :
@@ -664,6 +664,7 @@ function setupCloudChannels(panel) {
             }
             status.textContent = outputs.length ? (entry.service === 'Meshcast' ? 'Last checked ' + new Date().toLocaleTimeString() :
                 'Enabled channels receive video when this input is live.') : 'Add outputs in ' + entry.service + ' and refresh.';
+            if (readOnly) status.textContent = 'Read only · ' + status.textContent;
             for (const output of outputs) {
                 const row = document.createElement('div');
                 row.className = 'field-row';
@@ -671,6 +672,8 @@ function setupCloudChannels(panel) {
                 const state = output.enabled ? output.state || 'enabled' : 'disabled';
                 label.textContent = output.name + ' · ' + state;
                 row.append(label);
+                list.append(row);
+                if (readOnly) continue;
                 function action(name, text) {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -686,7 +689,6 @@ function setupCloudChannels(panel) {
                 }
                 if (['failed', 'stalled', 'retrying'].includes(state)) action('retry', 'Retry');
                 action(output.enabled ? 'disable' : 'enable', output.enabled ? 'Disable' : 'Enable');
-                list.append(row);
             }
         } catch (error) {
             if (sequence === request) status.textContent = error.message.replace(/^Error invoking remote method '[^']+': Error: /, '');

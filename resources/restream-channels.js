@@ -25,6 +25,7 @@ async function channels(service, options, publishingUrl, change, current) {
 	const base = mesh ? 'https://app.meshcast.io/api/v1/streams/' + stream :
 		'https://api.cloudflare.com/client/v4/accounts/' + account + '/stream/live_inputs/' + stream;
 	const path = mesh ? '/restreams' : '/outputs';
+	let readOnly = false;
 	async function request(route, body) {
 		if (!current()) throw Error('This destination changed. Open Channels again.');
 		const unconfirmed = 'No confirmation from ' + service + '. Check the channel before trying again.';
@@ -48,6 +49,8 @@ async function channels(service, options, publishingUrl, change, current) {
 		}
 		const data = await response.json().catch(() => null);
 		if (!data || (!mesh && !data.success)) throw Error(body ? unconfirmed : 'Unexpected response from ' + service + '.');
+		// Older Meshcast servers enforce permissions on writes but omit this header.
+		if (mesh && route === path) readOnly = response.headers.get('X-Meshcast-Restream-Control') === 'false';
 		return mesh ? data : data.result;
 	}
 
@@ -76,7 +79,7 @@ async function channels(service, options, publishingUrl, change, current) {
 		const data = await request(path);
 		const outputs = mesh ? data.destinations : data;
 		if (!Array.isArray(outputs)) throw Error('Could not read the channel list.');
-		return { outputs: publicChannels(outputs, mesh) };
+		return { outputs: publicChannels(outputs, mesh), readOnly };
 	} catch (error) {
 		if (!change) throw error;
 		return { refreshFailed: true };
