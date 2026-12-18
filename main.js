@@ -11015,16 +11015,26 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             });
         }
 
+        wc.once('did-finish-load', () => {
+            if (!localMediaService || !isSourceListUrl(wc.getURL())) return;
+            // Keep FFmpeg discovery and keyring access lazy for ordinary desktop sessions.
+            try {
+                if (!localMediaService.restream) {
+                    const dir = wc.session.storagePath;
+                    if (!dir || !fs.existsSync(path.join(dir, 'video-restream.json'))) return;
+                    const settings = new Store({ cwd: dir, name: 'video-restream' });
+                    if (settings.get('rtmpStartup') !== true) return;
+                }
+                getVideoRestream(wc).restoreRtmp();
+            } catch (_) {
+                console.warn('[Restream] Could not load RTMP startup settings.');
+            }
+        });
         wc.on('did-finish-load', () => {
             mainWindowReadyForInjectorToasts = true;
             flushInjectorToastQueue();
-            if (localMediaService && isSourceListUrl(wc.getURL())) {
-                const dir = wc.session.storagePath;
-                if (localMediaService.restream || (dir && fs.existsSync(path.join(dir, 'video-restream.json')))) {
-                    const relay = getVideoRestream(wc);
-                    relay.restoreRtmp();
-                    wc.send('restream:status', relay.status());
-                }
+            if (localMediaService?.restream && isSourceListUrl(wc.getURL())) {
+                wc.send('restream:status', localMediaService.restream.status());
             }
         });
         wc.on('will-navigate', () => {
