@@ -230,7 +230,9 @@ function readyInput(relay, key) {
 	if (key === 'rtmp-input') return relay.rtmp?.hasMedia && relay.rtmp.publisher;
 	if (key === 'encoder-input') {
 		const input = relay.encoder;
-		return input && !input.closed && input.message === 'Receiving' && (input.child || input);
+		if (!input || input.closed || input.message !== 'Receiving') return null;
+		// The WHIP listener survives a disconnect. Approval belongs to the connected encoder.
+		return input.platform === 'whip' ? input.peer : (input.child || input);
 	}
 	const feed = relay.service.videoFeeds.feeds.get(key);
 	if (!feed) return null;
