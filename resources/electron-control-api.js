@@ -332,7 +332,8 @@ function createControlApiRouter(options = {}) {
 		if (operation) {
 			if (publishing) publishingRequests.set(key, { operation, planId: command.value.planId });
 			storeOperation(operation);
-			publish('operation.started', operation);
+			// Keep the replayed event identical to what live subscribers received.
+			publish('operation.started', { ...operation });
 		}
 		const generation = automationGeneration;
 		const deadline = Date.now() + commandTimeoutMs;
