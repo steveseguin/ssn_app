@@ -86,6 +86,22 @@ Function GetInstallerHint
 FunctionEnd
 
 !macro customHeader
+    !ifndef BUILD_UNINSTALLER
+        ; Override only the installer text. electron-builder supplies the buttons
+        ; and appends the old uninstaller's exit code to uninstallFailed.
+        !pragma warning push
+        !pragma warning disable 6030
+        LangString appRunning ${LANG_ENGLISH} "Social Stream Ninja is running. Can setup close it to continue?$\r$\n$\r$\nSetup may force the app to close. If you're live, choose Cancel to keep it running."
+        LangString appRunning ${LANG_SPANISHINTERNATIONAL} "Social Stream Ninja está en ejecución. ¿Puede el instalador cerrar la aplicación para continuar?$\r$\n$\r$\nEl instalador podría forzar el cierre. Si estás en directo, elige Cancelar para dejarla abierta."
+
+        LangString appCannotBeClosed ${LANG_ENGLISH} "A file may still be in use. If Social Stream Ninja is running, right-click its icon near the clock and choose Exit.$\r$\n$\r$\nIf it won't close, open Task Manager (Ctrl+Shift+Esc) and end ${APP_EXECUTABLE_FILENAME} under Details.$\r$\n$\r$\nThen choose Retry here."
+        LangString appCannotBeClosed ${LANG_SPANISHINTERNATIONAL} "Puede que algún archivo siga en uso. Si Social Stream Ninja sigue abierto, haz clic derecho en su icono junto al reloj y elige Exit.$\r$\n$\r$\nSi no se cierra, abre el Administrador de tareas (Ctrl+Shift+Esc) y finaliza ${APP_EXECUTABLE_FILENAME} en Detalles.$\r$\n$\r$\nLuego vuelve aquí y elige Reintentar."
+
+        LangString uninstallFailed ${LANG_ENGLISH} "Setup couldn't remove the previous version of Social Stream Ninja. A file may still be in use.$\r$\n$\r$\nClose the app and run setup again. If the error returns, restart Windows and run setup before opening Social Stream Ninja.$\r$\n$\r$\nError"
+        LangString uninstallFailed ${LANG_SPANISHINTERNATIONAL} "No se pudo desinstalar la versión anterior de Social Stream Ninja. Puede que algún archivo siga en uso.$\r$\n$\r$\nCierra la aplicación y vuelve a ejecutar el instalador. Si el error se repite, reinicia Windows y ejecuta el instalador antes de abrir Social Stream Ninja.$\r$\n$\r$\nError"
+        !pragma warning pop
+    !endif
+
     ; electron-builder hides the details list. Use that free space for readable
     ; hints while preserving the status line and progress bar above it.
     Function ShowInstallerHints
