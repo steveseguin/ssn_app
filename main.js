@@ -14614,6 +14614,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
                 view.webContents.on('dom-ready', () => {
                     log(`Sign-in window DOM ready`);
+                    if (isKickAdaptiveSignIn && args.kickSignInHelp && /^https:\/\/(?:www\.)?kick\.com\//i.test(view.webContents.getURL())) {
+                        view.webContents.send('kick-signin-help', args.kickSignInHelp);
+                    }
                 });
 
                 // URL loading is already handled above in the setTimeout - DON'T DUPLICATE!
@@ -21431,6 +21434,10 @@ function createMenu() {
                             mainWindow.webContents.send('open-streamdeck-setup');
                         }
                     }
+                },
+                {
+                    label: 'Overlay microphone',
+                    click: () => require('./resources/overlay-microphone').open()
                 },
                 {
                     label: 'Local AI / Automation',

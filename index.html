@@ -13122,6 +13122,14 @@
                 const response = await ipcRenderer.invoke('signIn', {
                     url: signinUrl.trim(),
                     platform: effectivePlatform,
+                    ...(effectivePlatform === 'kick' && getEffectiveConnectionMode(signinSource) !== 'websocket' ? {
+                        kickSignInHelp: {
+                            title: translate('kick.signin.failed'),
+                            message: translate('kick.signin.websocket'),
+                            close: translate('setup.close'),
+                            language: getAppTranslationLanguage()
+                        }
+                    } : {}),
                     muted: true, visible: true, source: false, tab: tabid,
                     userInitiated: true,
                     customSession,
@@ -17098,6 +17106,8 @@
                 "header.connectionmodes": "Tryby połączenia",
                 "source.add": "Dodaj źródło",
                 "source.mode.standard": "📄 Standardowy",
+                "kick.signin.failed": "Logowanie do Kick nie powiodło się",
+                "kick.signin.websocket": "W SSApp otwórz ustawienia źródła Kick i wybierz WebSocket. Aby się zalogować, wybierz \"External browser\".",
                 "source.mode.websocket": "🌐 WebSocket",
                 "source.mode.legacy": "🕰️ Zgodność (WebSocket)",
                 "source.autoactivate": "Włącz automatycznie",
@@ -17372,6 +17382,8 @@
                 "header.connectionmodes": "Mode koneksi",
                 "source.add": "Tambah sumber",
                 "source.mode.standard": "📄 Standar",
+                "kick.signin.failed": "Gagal masuk ke Kick",
+                "kick.signin.websocket": "Di SSApp, buka pengaturan sumber Kick dan pilih WebSocket. Untuk masuk, pilih \"External browser\".",
                 "source.mode.websocket": "🌐 WebSocket",
                 "source.mode.legacy": "🕰️ Kompatibilitas (WebSocket)",
                 "source.autoactivate": "Aktifkan otomatis",
@@ -17646,6 +17658,8 @@
                 "header.connectionmodes": "Chế độ kết nối",
                 "source.add": "Thêm nguồn",
                 "source.mode.standard": "📄 Tiêu chuẩn",
+                "kick.signin.failed": "Không đăng nhập được vào Kick",
+                "kick.signin.websocket": "Trong SSApp, mở phần cài đặt nguồn Kick và chọn WebSocket. Để đăng nhập, chọn \"External browser\".",
                 "source.mode.websocket": "🌐 WebSocket",
                 "source.mode.legacy": "🕰️ Tương thích (WebSocket)",
                 "source.autoactivate": "Tự động bật",
@@ -17920,6 +17934,8 @@
                 'header.connectionmodes': 'Ühendusrežiimid',
                 'source.add': 'Lisa allikas',
                 'source.mode.standard': '📄 Standardne',
+                "kick.signin.failed": "Kicki sisselogimine ebaõnnestus",
+                "kick.signin.websocket": "Ava SSAppis Kicki allika seaded ja vali WebSocket. Sisselogimiseks vali \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Ühilduvus (WebSocket)',
                 'source.autoactivate': 'Aktiveeri automaatselt',
@@ -18312,6 +18328,8 @@
                 // Sources
                 'source.add': 'Add source',
                 'source.mode.standard': '📄 Standard',
+                "kick.signin.failed": "Kick sign-in failed",
+                "kick.signin.websocket": "In SSApp, open your Kick source settings and select WebSocket. Then choose \"External browser\" to sign in.",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Auto-activate',
@@ -18444,6 +18462,8 @@
                 // Sources
                 'source.add': 'Adicionar nova fonte:',
                 'source.mode.standard': '📄 Padrão',
+                "kick.signin.failed": "Falha ao entrar no Kick",
+                "kick.signin.websocket": "No SSApp, abra as configurações da fonte do Kick e selecione WebSocket. Para entrar, escolha \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Ativar automaticamente',
@@ -18574,6 +18594,8 @@
                 // Sources
                 'source.add': 'Añadir nueva fuente:',
                 'source.mode.standard': '📄 Estándar',
+                "kick.signin.failed": "No se pudo iniciar sesión en Kick",
+                "kick.signin.websocket": "En SSApp, abre los ajustes de la fuente de Kick y selecciona WebSocket. Para iniciar sesión, elige \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Activar automáticamente',
@@ -18697,6 +18719,8 @@
                 // Sources
                 'source.add': 'Přidat nový zdroj:',
                 'source.mode.standard': '📄 Standardní',
+                "kick.signin.failed": "Přihlášení ke Kicku se nezdařilo",
+                "kick.signin.websocket": "V SSApp otevřete nastavení zdroje Kick a vyberte WebSocket. Pro přihlášení zvolte \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Automaticky aktivovat',
@@ -18821,6 +18845,8 @@
                 // Sources
                 'source.add': 'Ajouter une nouvelle source:',
                 'source.mode.standard': '📄 Standard',
+                "kick.signin.failed": "Échec de la connexion à Kick",
+                "kick.signin.websocket": "Dans SSApp, ouvrez les paramètres de la source Kick et sélectionnez WebSocket. Pour vous connecter, choisissez \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Activation automatique',
@@ -18944,6 +18970,8 @@
                 // Sources
                 'source.add': 'Neue Quelle hinzufügen:',
                 'source.mode.standard': '📄 Standard',
+                "kick.signin.failed": "Anmeldung bei Kick fehlgeschlagen",
+                "kick.signin.websocket": "Öffne in SSApp die Einstellungen der Kick-Quelle und wähle WebSocket. Wähle dann zum Anmelden \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Automatisch aktivieren',
@@ -19200,6 +19228,8 @@
                 // Sources
                 'source.add': "Aggiungi sorgente",
                 'source.mode.standard': '📄 Standard',
+                "kick.signin.failed": "Accesso a Kick non riuscito",
+                "kick.signin.websocket": "In SSApp, apri le impostazioni della sorgente Kick e seleziona WebSocket. Per accedere, scegli \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': "🕰️ Compatibilità (WebSocket)",
                 'source.autoactivate': 'Attivazione automatica',
@@ -19456,6 +19486,8 @@
                 // Sources
                 'source.add': "ソースを追加",
                 'source.mode.standard': '📄 スタンダード',
+                "kick.signin.failed": "Kick にログインできませんでした",
+                "kick.signin.websocket": "SSApp で Kick ソースの設定を開き、WebSocket を選択します。次に \"External browser\" を選んでログインしてください。",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': "🕰️ 互換モード（WebSocket）",
                 'source.autoactivate': '自動有効化',
@@ -19579,6 +19611,8 @@
                 // Sources
                 'source.add': '添加新来源：',
                 'source.mode.standard': '📄 标准',
+                "kick.signin.failed": "Kick 登录失败",
+                "kick.signin.websocket": "在 SSApp 中打开 Kick 来源设置，选择 WebSocket，然后选择 \"External browser\" 登录。",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ 轮询',
                 'source.autoactivate': '自动启用',
@@ -19702,6 +19736,8 @@
                 // Sources
                 'source.add': '新增來源：',
                 'source.mode.standard': '📄 標準',
+                "kick.signin.failed": "Kick 登入失敗",
+                "kick.signin.websocket": "在 SSApp 中開啟 Kick 來源設定，選取 WebSocket，再選擇 \"External browser\" 登入。",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ 輪詢',
                 'source.autoactivate': '自動啟用',
@@ -19843,6 +19879,8 @@
                 "header.connectionmodes": "연결 모드",
                 "source.add": "소스 추가",
                 "source.mode.standard": "📄 표준",
+                "kick.signin.failed": "Kick 로그인 실패",
+                "kick.signin.websocket": "SSApp에서 Kick 소스 설정을 열고 WebSocket을 선택하세요. 로그인하려면 \"External browser\"를 선택하세요.",
                 "source.mode.websocket": "🌐 WebSocket",
                 "source.mode.legacy": "🕰️ 호환(WebSocket)",
                 "source.autoactivate": "자동 활성화",
@@ -20233,6 +20271,8 @@
                 // Sources
                 'source.add': 'Добавить новый источник:',
                 'source.mode.standard': '📄 Стандартный',
+                "kick.signin.failed": "Не удалось войти в Kick",
+                "kick.signin.websocket": "В SSApp откройте настройки источника Kick и выберите WebSocket. Для входа выберите \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Автоактивация',
@@ -20356,6 +20396,8 @@
                 // Sources
                 'source.add': 'Yeni kaynak ekle:',
                 'source.mode.standard': '📄 Standart',
+                "kick.signin.failed": "Kick oturumu açılamadı",
+                "kick.signin.websocket": "SSApp'te Kick kaynağının ayarlarını açıp WebSocket'i seçin. Oturum açmak için \"External browser\" seçeneğini kullanın.",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Otomatik etkinleştir',
@@ -20487,6 +20529,8 @@
                 // Sources
                 'source.add': 'Додати нове джерело:',
                 'source.mode.standard': '📄 Стандартний',
+                "kick.signin.failed": "Не вдалося ввійти в Kick",
+                "kick.signin.websocket": "У SSApp відкрийте налаштування джерела Kick і виберіть WebSocket. Для входу виберіть \"External browser\".",
                 'source.mode.websocket': '🌐 WebSocket',
                 'source.mode.legacy': '🕰️ Compatibility (WebSocket)',
                 'source.autoactivate': 'Автоактивація',
@@ -22421,6 +22465,8 @@
                 "header.connectionmodes": "أوضاع الاتصال",
                 "source.add": "أضف المصدر",
                 "source.mode.standard": "📄 قياسي",
+                "kick.signin.failed": "تعذر تسجيل الدخول إلى Kick",
+                "kick.signin.websocket": "في SSApp، افتح إعدادات مصدر Kick واختر WebSocket. ثم اختر \"External browser\" لتسجيل الدخول.",
                 "source.mode.websocket": "🌐 WebSocket",
                 "source.mode.legacy": "🕰️ الاقتراع",
                 "source.autoactivate": "التنشيط التلقائي",
@@ -22638,6 +22684,8 @@
                 "header.connectionmodes": "โหมดการเชื่อมต่อ",
                 "source.add": "เพิ่มแหล่งที่มา",
                 "source.mode.standard": "📄 มาตรฐาน",
+                "kick.signin.failed": "เข้าสู่ระบบ Kick ไม่สำเร็จ",
+                "kick.signin.websocket": "ใน SSApp ให้เปิดการตั้งค่าแหล่งที่มา Kick แล้วเลือก WebSocket จากนั้นเลือก \"External browser\" เพื่อเข้าสู่ระบบ",
                 "source.mode.websocket": "🌐 WebSocket",
                 "source.mode.legacy": "🕰️ กำลังลงคะแนน",
                 "source.autoactivate": "เปิดใช้งานอัตโนมัติ",

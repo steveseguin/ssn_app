@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <title>Overlay microphone</title>
+    <style>
+        :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+        body { margin: 18px; }
+        label { font-weight: 600; }
+        button, select { font: inherit; padding: 6px 10px; cursor: pointer; }
+        select, meter { display: block; width: 100%; margin-top: 6px; }
+        meter { height: 18px; }
+        div { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 12px 0; }
+        button { flex: none; }
+        p { margin: 0; font-size: 13px; }
+    </style>
+</head>
+<body>
+    <label for="device">Microphone</label>
+    <select id="device"><option value="">System default</option></select>
+    <meter id="level" aria-label="Input level" value="0"></meter>
+    <div><button type="button" id="start">Start sharing</button><span id="status" role="status">Off</span></div>
+    <p>Choose <b>SSApp microphone</b> as the overlay input. Only sound levels are shared on this computer. Minimize this window to keep sharing or close it to stop.</p>
+</body>
+</html>
