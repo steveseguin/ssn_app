@@ -19494,7 +19494,7 @@ function sendSttStatus(request, status) {
     } catch (_) { }
 }
 
-const isolateWhisper = isMac || process.platform === "win32";
+const isolateWhisper = isMac || process.platform === "win32" || process.platform === "linux";
 
 function stopSttWorker(worker) {
     try {
@@ -19507,8 +19507,8 @@ function createSttWorker() {
     sttWorkerCreateCount += 1;
     const cacheDir = getSttModelCacheDir();
     fs.mkdirSync(cacheDir, { recursive: true });
-    // Whisper and Kokoro can crash on macOS or load conflicting ONNX DLLs on Windows
-    // when Node threads share one process. Start the helper only for transcription.
+    // Whisper and Kokoro load different ONNX runtimes. Sharing a process can
+    // crash macOS or load the wrong native library on Windows and Linux.
     const worker = isolateWhisper
         ? electron.utilityProcess.fork(STT_WORKER_PATH, [], {
             serviceName: 'SSApp Whisper',
@@ -19566,7 +19566,15 @@ function createSttWorker() {
         sttActiveRequest = null;
         if (request) {
             clearTimeout(request.timeoutId);
-            request.reject(createSttError('SSAPP_STT_WORKER', `Whisper worker exited with code ${code}.`));
+            // The Linux helper gets a clone, so the original audio can be retried
+            // once before later speech. Shutdown and timeout detach the worker first.
+            if (process.platform === 'linux' && !app.isQuitting && !request.retried &&
+                request.deadline > performance.now() && !request.sender.isDestroyed()) {
+                request.retried = true;
+                sttQueue.unshift(request);
+            } else {
+                request.reject(createSttError('SSAPP_STT_WORKER', `Whisper worker exited with code ${code}.`));
+            }
         }
         processSttQueue();
     });
@@ -19589,6 +19597,8 @@ function processSttQueue() {
     try {
         worker = getSttWorker();
         sttActiveRequest = request;
+        const now = performance.now();
+        request.deadline ??= now + STT_REQUEST_TIMEOUT_MS;
         request.timeoutId = setTimeout(() => {
             if (sttActiveRequest !== request) return;
             sttActiveRequest = null;
@@ -19596,7 +19606,7 @@ function processSttQueue() {
             if (sttWorker === worker) sttWorker = null;
             stopSttWorker(worker);
             processSttQueue();
-        }, STT_REQUEST_TIMEOUT_MS);
+        }, Math.max(1, request.deadline - now));
         sendSttStatus(request, {
             type: 'status',
             phase: isSttModelCached() ? 'queued' : 'model-download-needed',

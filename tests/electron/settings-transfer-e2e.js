@@ -98,7 +98,7 @@ async function runSettingsExportImportRoundTrip(tempRoot) {
 	};
 }
 
-async function runFullTransferRoundTrip(tempRoot) {
+async function runFullTransferRoundTrip(tempRoot, includeCaches) {
 	const sourceUserData = path.join(tempRoot, 'source-user-data');
 	const targetUserData = path.join(tempRoot, 'target-user-data');
 	const backupFilePath = path.join(tempRoot, 'full-session.ssappbk');
@@ -118,13 +118,17 @@ async function runFullTransferRoundTrip(tempRoot) {
 	});
 	await fsp.mkdir(path.join(sourceUserData, 'nested'), { recursive: true });
 	await fsp.writeFile(path.join(sourceUserData, 'nested', 'marker.txt'), 'restored', 'utf8');
+	const notesPath = path.join('history-notes', 'notes.json');
+	await writeJson(path.join(sourceUserData, notesPath), { rooms: { fixture: 'local only' } });
+	await writeJson(path.join(targetUserData, notesPath), { rooms: { fixture: 'previous profile' } });
+	await writeJson(path.join(sourceUserData, 'Cache', 'marker.json'), { cached: true });
 	await fsp.writeFile(path.join(targetUserData, 'stale.txt'), 'old-data', 'utf8');
 
 	await createTransferBackup({
 		userDataDir: sourceUserData,
 		outputFilePath: backupFilePath,
 		password,
-		includeCaches: false,
+		includeCaches,
 		compressionLevel: 0,
 		appName: 'SSAPP Test',
 		appVersion: '0.0.0-test',
@@ -156,8 +160,12 @@ async function runFullTransferRoundTrip(tempRoot) {
 	assertCondition(restoredState.streamID === 'transfer-session', 'restored savedSync streamID mismatch');
 	assertCondition(restoredState.settings.transferred.setting === true, 'restored savedSync settings mismatch');
 	assertCondition(restoredMarker === 'restored', 'nested restored marker missing');
+	assertCondition(fs.existsSync(path.join(targetUserData, 'Cache', 'marker.json')) === includeCaches, 'wrong cache mode');
+	assertCondition(!fs.existsSync(path.join(targetUserData, notesPath)), 'private viewer notes transferred');
 	assertCondition(!fs.existsSync(path.join(targetUserData, 'stale.txt')), 'old target userData was not swapped out');
 	assertCondition(!!preRestoreDir, 'pre-restore backup directory was not created');
+	const previous = JSON.parse(await fsp.readFile(path.join(tempRoot, preRestoreDir, notesPath), 'utf8'));
+	assertCondition(previous.rooms.fixture === 'previous profile', 'previous profile notes were lost');
 	assertCondition(fs.existsSync(logPath), 'restore runner log was not written');
 
 	return {
@@ -202,7 +210,6 @@ async function main() {
 	try {
 		const codeChecks = runCodePathChecks();
 		const settingsResult = await runSettingsExportImportRoundTrip(tempRoot);
-		const transferResult = await runFullTransferRoundTrip(tempRoot);
 
 		console.log('settings-transfer-e2e');
 		console.log('');
@@ -214,9 +221,13 @@ async function main() {
 		console.log(`- PASS settings keys: ${settingsResult.settingsCount}`);
 		console.log(`- PASS app localStorage keys: ${settingsResult.localStorageCount}`);
 		console.log('');
-		console.log('Full Session Transfer Round Trip:');
-		console.log(`- PASS backup: ${transferResult.backupFilePath}`);
-		console.log(`- PASS pre-restore dir: ${transferResult.preRestoreDir}`);
+		for (const includeCaches of [false, true]) {
+			const directory = path.join(tempRoot, includeCaches ? 'with-caches' : 'without-caches');
+			const transferResult = await runFullTransferRoundTrip(directory, includeCaches);
+			console.log(`Full Session Transfer Round Trip (includeCaches=${includeCaches}):`);
+			console.log(`- PASS backup: ${transferResult.backupFilePath}`);
+			console.log(`- PASS pre-restore dir: ${transferResult.preRestoreDir}`);
+		}
 	} finally {
 		await fsp.rm(tempRoot, { recursive: true, force: true });
 	}

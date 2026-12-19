@@ -7,6 +7,8 @@
 // --device=webgpu or --device=wasm checks the backend actually reported by speech synthesis.
 // Paradee, both Kale models and Nano Edge use a desktop dock and require native CPU synthesis.
 // --stress adds CPU load, speech variations, link stalls, disconnects and hardware encoder failure.
+// --srt uses local SRT listeners, alternating plain and passphrase-protected outputs.
+// With --stress the first two outputs stay on RTMP for the TCP fault tests.
 // Requires FFmpeg on PATH with libx264, SRT, AAC and RTMP. The first speech run downloads model data.
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
@@ -22,6 +24,7 @@ const { pathToFileURL } = require('node:url');
 const { parseArgs } = require('node:util');
 
 const { _electron } = require('playwright-core');
+const { linuxLaunchArgs } = require('./helpers/electron-launch');
 const { MultistreamStress } = require('./helpers/multistream-stress');
 
 const root = path.resolve(__dirname, '../..');
@@ -36,6 +39,7 @@ const { values } = parseArgs({
 		vendor: { type: 'string' },
 		device: { type: 'string' },
 		stress: { type: 'boolean' },
+		srt: { type: 'boolean' },
 	},
 });
 const duration = Number(values.seconds);
@@ -97,8 +101,11 @@ function ffmpeg(args) {
 // Decode every picture and audio block without retaining a multi-hour recording.
 // Preserve millisecond presentation timestamps instead of rounding to the nearest nominal frame.
 function receiver(url) {
+	const input = url.startsWith('srt://')
+		? ['-probesize', '1000000', '-analyzeduration', '1500000']
+		: ['-listen', '1', '-timeout', '20'];
 	const child = ffmpeg([
-		'-listen', '1', '-timeout', '20', '-threads', '2', '-i', url, '-map', '0:v:0', '-map', '0:a:0',
+		...input, '-threads', '2', '-i', url, '-map', '0:v:0', '-map', '0:a:0',
 		'-vf', 'scale=32:18:flags=fast_bilinear,format=gray', '-filter_threads', '1', '-threads:v', '1',
 		'-enc_time_base:v', '1/1000', '-fps_mode', 'passthrough', '-ac', '1', '-f', 'framecrc', '-',
 	]);
@@ -129,14 +136,17 @@ function receiver(url) {
 	return child;
 }
 
-async function addDestination(page, name, server, transcode) {
+async function addDestination(page, name, server, transcode, passphrase) {
 	await page.locator('#video-restream [data-add]').click();
 	const form = page.locator('#restream-new-destination');
 	const field = key => form.locator('[name="' + key + '"]');
-	await field('service').selectOption({ value: '' });
+	const srt = server.startsWith('srt://');
+	await field('service').selectOption({ value: srt ? 'SRT' : '' });
 	await field('name').fill(name);
 	await field('server').fill(server);
-	await field('mode').selectOption(transcode ? 'transcode' : 'auto');
+	if (srt) assert.equal(await field('mode').inputValue(), 'passthrough');
+	if (passphrase) await field('key').fill(passphrase);
+	if (transcode || !srt) await field('mode').selectOption(transcode ? 'transcode' : 'auto');
 	if (transcode) {
 		assert.equal(await field('encoder').inputValue(), 'cpu', 'Transcode must default to CPU');
 		await field('encoder').selectOption(values.encoder);
@@ -273,6 +283,7 @@ async function benchmark() {
 		executablePath: process.env.SSAPP_ELECTRON || require('electron'), cwd: root,
 		env: { ...process.env, SSAPP_USER_DATA_DIR: profile },
 		args: ['.', '--running-from-source', '--multiinstance', '--filesource=' + pathToFileURL(source + path.sep).href,
+			...linuxLaunchArgs(),
 			...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
 			...(values.luid ? ['--use-adapter-luid=' + values.luid] : [])],
 	});
@@ -316,10 +327,13 @@ async function benchmark() {
 		await until(s => s.encoder?.enabled && s.encoder.port === input);
 		const button = (action, i) => page.locator('#video-restream button[data-action="' + action + '"][aria-label$=" Output' + i + '"]');
 		for (let i = 0; i < count; i++) {
-			const url = 'rtmp://127.0.0.1:' + await port() + '/live/check';
+			const srt = values.srt && (!stress || i >= 2);
+			const url = srt ? 'srt://127.0.0.1:' + await port(true) : 'rtmp://127.0.0.1:' + await port() + '/live/check';
 			const endpoint = stress && i < 2 ? await stress.destination(url) : url;
-			await addDestination(page, 'Output' + i, endpoint, count === 1 || i !== 0);
-			receiver(url);
+			const passphrase = srt && i % 2 ? randomUUID() : '';
+			await addDestination(page, 'Output' + i, endpoint, count === 1 || i !== 0, passphrase);
+			const listener = '?mode=listener' + (passphrase ? '&passphrase=' + passphrase : '');
+			receiver(srt ? url + listener : url);
 		}
 		const sender = ffmpeg([
 			'-re', '-stream_loop', '-1', '-i', clip, '-f', 'lavfi', '-i', 'sine=frequency=997:sample_rate=48000',
@@ -431,12 +445,14 @@ async function benchmark() {
 			if (!split || i >= count) assert(Math.abs(video.last - audio.last) < 250, 'Audio drift at output ' + i);
 			console.log('Output', i, 'frames', video.count, 'audio blocks', audio.count, 'max video gap (ms)', video.maxGapMs);
 		}
-		if (count > 2) {
-			const before = results.outputs[2][0].count;
-			await button('stop', 1).click();
-			await until(s => !s.destinations[1].active);
+		if (count > 2 || (values.srt && count === 2)) {
+			const stop = count > 2 ? 1 : 0;
+			const sibling = results.outputs[stop + 1][0];
+			const before = sibling.count;
+			await button('stop', stop).click();
+			await until(s => !s.destinations[stop].active);
 			await delay(2000);
-			assert(results.outputs[2][0].count > before + 30, 'Stopping one upload stalled a sibling');
+			assert(sibling.count > before + 30, 'Stopping one upload stalled a sibling');
 		}
 		await page.locator('[data-toggle-encoder]').click();
 		await until(s => !s.encoder?.enabled && s.destinations.every(d => !d.active));

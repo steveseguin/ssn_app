@@ -14,6 +14,7 @@ function publisher(t, mode = 'auto', platform = 'youtube', service) {
 	};
 	const inputs = new Map([['feed', input]]);
 	const relay = Object.assign(Object.create(VideoRestream.prototype), {
+		inputIds: new WeakMap(), revisions: new WeakMap(), lastRuns: new Map(),
 		inputs, jobs: new Map(), results: new Map(), saved: [{ id: 'out', service, quality: { mode } }],
 		service: { isRunning: () => true, videoFeeds: { feeds: inputs } },
 		appVersion: 'test', logEntries: [], store: { set() {} },

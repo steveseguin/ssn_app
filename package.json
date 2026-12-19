@@ -74,6 +74,7 @@
     "test:system-tts:e2e": "node tests/electron/system-tts-voice-selection-e2e.js",
     "test:cohost-stt": "node tests/electron/cohost-stt-e2e.js",
     "test:cohost-stt:matrix": "node tests/electron/cohost-stt-audio-matrix.js",
+    "test:cohost-stt:linux-recovery": "node tests/electron/linux-whisper-recovery-e2e.js",
     "test:local-media": "node tests/electron/local-media-library-regression.js",
     "test:local-websocket-config": "node tests/electron/local-websocket-config-regression.js",
     "test:local-websocket:e2e": "node tests/electron/local-websocket-port-e2e.js",

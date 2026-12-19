@@ -52,6 +52,9 @@ async function run() {
 	const env = { ...process.env };
 	delete env.DISPLAY;
 	delete env.WAYLAND_DISPLAY;
+	// Verify the local default tool set even on a host configured for publishing.
+	delete env.SSAPP_EXPECTED_INSTANCE_ID;
+	delete env.SSAPP_MCP_PUBLISHING;
 	env.SSAPP_CONTROL_URL = `http://127.0.0.1:${offlinePort}`;
 	const child = spawn(command, args, {
 		cwd: repoRoot,
@@ -114,7 +117,21 @@ async function run() {
 				'ssapp_read_settings_export',
 				'ssapp_release_settings_export',
 				'ssapp_get_human_control_status',
+				'ssapp_get_chrome_chat',
+				'ssapp_stop_chrome_chat_tab',
+				'ssapp_get_desktop_music',
+				'ssapp_control_desktop_music',
+				'ssapp_get_speech_status',
+				'ssapp_get_live_controls',
+				'ssapp_control_live_display',
+				'ssapp_get_overlay_presets',
+				'ssapp_apply_overlay_preset',
+				'ssapp_get_workflow_triggers',
+				'ssapp_trigger_workflow',
+				'ssapp_get_meshcast_status',
 				'ssapp_get_restream_status',
+				'ssapp_get_restream_webhooks',
+				'ssapp_wait_for_restream_events',
 				'ssapp_list_restream_inputs',
 				'ssapp_set_restream_input',
 				'ssapp_add_source',
@@ -160,7 +177,8 @@ async function run() {
 			'Offline MCP discovery did not expose the stable tool set.'
 		);
 		assert.strictEqual(listed.result._meta.ssappVersion, 'unavailable');
-		for (const name of ['ssapp_get_restream_status', 'ssapp_list_restream_inputs']) {
+		for (const name of ['ssapp_get_meshcast_status', 'ssapp_get_restream_status', 'ssapp_list_restream_inputs',
+			'ssapp_get_restream_webhooks', 'ssapp_wait_for_restream_events']) {
 			assert.strictEqual(listed.result.tools.find(tool => tool.name === name).annotations.readOnlyHint, true);
 		}
 		const restreamInput = listed.result.tools.find(tool => tool.name === 'ssapp_set_restream_input');

@@ -77,10 +77,13 @@ async function compareWhisperFeatures() {
 		}
 		const expected = (await original(audio)).input_features;
 		const actual = (await fast(audio)).input_features;
-		assert.deepStrictEqual(actual.dims, expected.dims);
-		assert.deepStrictEqual(actual.data, expected.data, 'Whisper features changed at ' + length + ' samples');
-		expected.dispose();
-		actual.dispose();
+		try {
+			assert.deepStrictEqual(actual.dims, expected.dims);
+			assert.deepStrictEqual(actual.data, expected.data, 'Whisper features changed at ' + length + ' samples');
+		} finally {
+			expected.dispose();
+			actual.dispose();
+		}
 	}
 	console.log('[cohost-stt-matrix] Whisper input features match the full 30-second processor');
 }
@@ -123,7 +126,13 @@ function runE2e(variant) {
 
 async function run() {
 	assert(fs.existsSync(fixturePath), `Missing fixture: ${fixturePath}`);
-	await compareWhisperFeatures();
+	// A feature mismatch must fail the suite without hiding native runtime failures.
+	const failures = [];
+	try {
+		await compareWhisperFeatures();
+	} catch (error) {
+		failures.push(error.stack || error.message);
+	}
 	const source = fs.readFileSync(fixturePath);
 	inspectPcm16Wave(source);
 	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-cohost-stt-audio-'));
@@ -145,7 +154,6 @@ async function run() {
 			{ name: 'background noise without speech', path: noiseOnlyPath, expectSpeech: false, fullLifecycle: false },
 		];
 		// A recognition miss should not hide failures in later speech or noise controls.
-		const failures = [];
 		for (const variant of variants) {
 			try {
 				await runE2e(variant);

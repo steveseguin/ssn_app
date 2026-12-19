@@ -14,6 +14,7 @@ const { linuxLaunchArgs } = require('./helpers/electron-launch');
 const APP_ROOT = path.resolve(__dirname, '../..');
 const HISTORY_URL = pathToFileURL(path.join(APP_ROOT, 'chathistory.html')).href;
 const SOURCE_ROOT = path.resolve(process.env.SOCIAL_STREAM_SOURCE_DIR || path.join(APP_ROOT, '../social_stream'));
+const NOTE = 'Private history fixture, never export';
 
 async function waitFor(check, label) {
 	const deadline = Date.now() + 30000;
@@ -85,6 +86,61 @@ async function verifyBodies(page, records, exported = false) {
 	}
 }
 
+async function downloadHistory(app, history, format) {
+	await app.evaluate(() => { global.__historyDownload = null; });
+	await history.locator('#export-format').selectOption(format);
+	await history.locator('#export-timeframe').selectOption('all');
+	await history.locator('#export-button').click();
+	const download = await waitFor(() => app.evaluate(() => {
+		const download = global.__historyDownload;
+		return download && download.state !== 'started' ? download : null;
+	}), `${format} export download`);
+	assert.strictEqual(download.state, 'completed');
+	const content = fs.readFileSync(download.path, 'utf8');
+	assert.ok(!content.includes(NOTE), `Private note leaked into ${format} export`);
+	return { path: download.path, content };
+}
+
+async function verifyViewerActions(app, history, phase) {
+	async function choose(id, name) {
+		await history.locator(`#message-${id} .ha-trigger`).click();
+		await history.getByRole('menuitem', { name, exact: true }).click();
+	}
+	async function checkRows(ids) {
+		await history.waitForFunction(count => document.querySelectorAll('.message-wrapper').length === count, ids.length);
+		const rows = await history.locator('.message-wrapper').evaluateAll(items => items.map(item => item.id).sort());
+		assert.deepStrictEqual(rows, ids.map(id => `message-${id}`));
+	}
+	const editor = history.locator('#ha-editor');
+	const text = editor.locator('textarea');
+	const action = name => editor.getByRole('button', { name, exact: true }).click();
+	if (phase === 'initial') {
+		await history.locator('#username-filter').fill('@ORIG');
+		await checkRows([1, 3, 4]);
+		await history.locator('#clear-filters').click();
+		await checkRows([1, 2, 3, 4]);
+		await choose(1, 'Private note');
+		await text.fill(NOTE);
+		await action('Save');
+		await editor.waitFor({ state: 'hidden' });
+	}
+	// The same platform ID follows a renamed viewer. Matching handles or IDs on other platforms do not.
+	for (const id of [2, 3, 4]) {
+		await choose(id, 'Private note');
+		assert.strictEqual(await text.inputValue(), id === 2 ? NOTE : '');
+		await action('Cancel');
+	}
+	await choose(1, 'Filter by viewer');
+	await checkRows([1, 2]);
+	const json = await downloadHistory(app, history, 'json');
+	assert.deepStrictEqual(JSON.parse(json.content).map(row => row.id).sort(), [1, 2]);
+	const tsv = await downloadHistory(app, history, 'tsv');
+	const lines = tsv.content.trimEnd().split(/\r?\n/);
+	assert.deepStrictEqual(lines.slice(1).map(line => Number(line.split('\t')[0])).sort(), [1, 2]);
+	await history.locator('#clear-filters').click();
+	await checkRows([1, 2, 3, 4]);
+}
+
 async function run() {
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ssapp-history-rendering-'));
 	const requests = [];
@@ -103,10 +159,10 @@ async function run() {
 		`<a href="javascript:/* inert */" onclick="">Blocked link</a><script></script>` +
 		`<iframe src="${origin}/blocked-frame"></iframe><svg></svg><math></math>`;
 	const records = [
-		{ id: 1, chatname: 'Literal <b>name</b>', chatmessage: literal, textonly: true },
-		{ id: 2, chatname: 'Rich', chatmessage: rich, textonly: false },
-		{ id: 3, chatname: 'Legacy missing flag', chatmessage: rich },
-		{ id: 4, chatname: 'Literal rich-looking body', chatmessage: rich, textonly: true },
+		{ id: 1, type: 'youtube', userid: 101, username: 'original', chatname: 'Literal <b>name</b>', chatmessage: literal, textonly: true },
+		{ id: 2, type: 'youtube', userid: 101, username: 'renamed', chatname: 'Rich', chatmessage: rich, textonly: false },
+		{ id: 3, type: 'twitch', userid: 101, username: 'original', chatname: 'Legacy missing flag', chatmessage: rich },
+		{ id: 4, type: 'youtube', userid: 202, username: 'original', chatname: 'Literal rich-looking body', chatmessage: rich, textonly: true },
 	].map(record => ({ ...record, timestamp: Date.now() - 1000, chatimg: `${origin}/avatar.gif` }));
 	fs.writeFileSync(path.join(profile, 'savedSync.json'), JSON.stringify({
 		streamID: 'history_rendering_fixture', password: 'false', state: false, settings: {},
@@ -160,22 +216,14 @@ async function run() {
 			}
 			await history.waitForFunction(() => document.querySelectorAll('.message-wrapper').length === 4);
 			await verifyBodies(history, records);
+			await verifyViewerActions(app, history, phase);
 			await history.locator('#keyword-filter').fill('Literal tags');
 			await history.waitForFunction(() => document.querySelectorAll('.message-wrapper').length === 1);
 			assert.strictEqual(await history.locator('.message-text').textContent(), literal);
 			await history.locator('#clear-filters').click();
 			await history.waitForFunction(() => document.querySelectorAll('.message-wrapper').length === 4);
 			await verifyBodies(history, records);
-			await history.locator('#export-format').selectOption('html');
-			await history.locator('#export-timeframe').selectOption('all');
-			await history.locator('#export-button').click();
-			const download = await waitFor(() => app.evaluate(() => {
-				const download = global.__historyDownload;
-				return download && download.state !== 'started' ? download : null;
-			}), 'HTML export download');
-			assert.strictEqual(download.state, 'completed');
-			const exportPath = download.path;
-			assert.ok(fs.existsSync(exportPath));
+			const { path: exportPath } = await downloadHistory(app, history, 'html');
 			const exported = await openWindow(app, main, pathToFileURL(exportPath).href);
 			await verifyBodies(exported, records, true);
 			await history.reload();
@@ -190,7 +238,7 @@ async function run() {
 			assert.ok(requests.includes('/emote.gif'), 'Real emote loading must be exercised');
 			assert.ok(requests.every(url => ['/emote.gif', '/avatar.gif'].includes(url)),
 				`Literal or removed markup made a request: ${JSON.stringify(requests)}`);
-			console.log(`Local history ${phase}: literal/rich/legacy display, filtering, HTML download, exported page and reload passed`);
+			console.log(`Local history ${phase}: rendering, viewer filters, notes, JSON, TSV, HTML and reload passed`);
 			await app.close();
 			app = null;
 			await new Promise(resolve => log.end(resolve));

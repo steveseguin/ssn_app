@@ -275,6 +275,10 @@ The menu also lets you change the port. When enabled, SSApp adds the matching `l
 
 Open **Message Browser** from the Social Stream settings panel to search saved chat and download JSON, TSV, or HTML exports. Search accepts names, numeric or text user IDs, message text, and source types.
 
+Use **Username** to search by display name or handle, with or without `@`. To follow one account across name changes, open the three dots beside a message and choose **Filter by viewer**. When a user ID is available, the filter matches that ID on the same platform. **Reset Filters** shows everyone again.
+
+Choose **Private note** from the same menu to save a reminder. If you choose **Use handle**, the note stays with the handle even if someone else claims it. Open **Private notes** (the lock button) to edit or delete notes, even after clearing chat. Anyone using the same local profile and room can read them.
+
 Date filters and custom export dates use your computer's local calendar days, including the full ending day. **Last 24 Hours** exports the preceding 24 hours exactly. Export time ranges replace the on-screen date range; other active filters still apply.
 
 The desktop Message Browser shows a snapshot taken when it opens. Close and reopen it to include newly saved messages. **Delete All History** clears the saved database, including messages outside the current filters.
@@ -303,6 +307,8 @@ The completion dialog shows its path; import that file to undo the most recent i
 - optional Chromium caches.
 
 Automatic transfer backups store their encryption password through the operating system's secure credential storage. They wait for active sources to stop before running so browser state can be flushed consistently.
+
+Private viewer notes stay out of chat exports, settings backups and full-session archives, even when you include caches. After a full restore, any notes from the previous profile remain in its pre-restore copy. They won't appear in the restored Message Browser.
 
 Restoring a full-session archive closes SSApp, replaces the local profile, and restarts the application. The restore runner keeps a `pre-restore-*` copy of the previous data beside the user-data directory. Treat the archive and its password as sensitive: it can contain signed-in browser state.
 

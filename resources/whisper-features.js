@@ -3,10 +3,9 @@
 const isAppleM1 = process.platform === 'darwin' && process.arch === 'arm64' &&
 	require('node:os').cpus()[0]?.model === 'Apple M1';
 
-// The ARM matrix kernel can round the same Mel sums differently when the
-// frame count changes. Keep the full projection width, padding the spectrum
-// before multiplication. Only the FFTs of known padding are redundant.
-async function projectM1Clip(processor, audio, frames) {
+// On M1 and Linux x64, changing the matrix width can change how the CPU
+// rounds Mel sums. Keep the reference width and skip only the silent FFTs.
+async function projectFullWidth(processor, audio, frames) {
 	const extract = processor.feature_extractor;
 	const { n_fft, hop_length, nb_max_frames: width, feature_size: bands, mel_filters } = extract.config;
 	const { spectrogram } = await import('@huggingface/transformers');
@@ -60,7 +59,9 @@ function shortClipProcessor(processor, Tensor) {
 		// zeros that reflection at the shortened right edge is also silent.
 		const frames = Math.ceil((audio.length + n_fft) / hop_length) + 1;
 		if (frames >= width) return processor(audio);
-		if (isAppleM1) return projectM1Clip(processor, audio, frames);
+		if (isAppleM1 || (process.platform === 'linux' && process.arch === 'x64')) {
+			return projectFullWidth(processor, audio, frames);
+		}
 		const { input_features: features } = await extract(audio, { max_length: frames * hop_length });
 		try {
 			if (features.dims[1] !== bands || features.dims[2] !== frames) return processor(audio);

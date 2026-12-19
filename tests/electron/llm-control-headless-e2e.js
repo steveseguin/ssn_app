@@ -17,7 +17,7 @@ const electronPath = packagedApp || require('electron');
 const repoRoot = path.resolve(__dirname, '..', '..');
 const expectedSsappVersion = require(path.join(repoRoot, 'package.json')).version;
 const { CONTROL_API_VERSION: expectedApiVersion } = require('../../resources/electron-control-api');
-const expectedMcpVersion = '1.6.0';
+const expectedMcpVersion = '1.10.0';
 const sourceUrlSecret = 'CONTROL_API_SOURCE_SECRET';
 const socialStreamRoot = path.resolve(repoRoot, '..', 'social_stream');
 const socialStreamUrl = pathToFileURL(socialStreamRoot + path.sep).href;
@@ -149,6 +149,7 @@ async function startApp(port) {
 			SSAPP_USER_DATA_DIR: profileDir,
 			SSAPP_PREFER_LOCAL_ASSETS: packagedApp ? '1' : '0',
 			SSAPP_CONTROL_API: '0',
+			SSAPP_RESTREAM_CONTROL: '0',
 			SSAPP_HEADLESS_CONTROL: '0',
 			SSAPP_CONTROL_PORT: String(port),
 			SSAPP_DIAGNOSTICS_SAFE_GPU: '1',
@@ -271,6 +272,8 @@ function startMcpSession(port) {
 		cwd: repoRoot,
 		env: {
 			...process.env,
+			SSAPP_EXPECTED_INSTANCE_ID: '',
+			SSAPP_MCP_PUBLISHING: '0',
 			SSAPP_CONTROL_URL: `http://127.0.0.1:${port}`,
 		},
 		stdio: ['pipe', 'pipe', 'pipe'],
@@ -324,6 +327,9 @@ async function runMcpChecks(port) {
 		assert.strictEqual(session.responses.size, responseCountBeforeNotification, 'MCP adapter responded to a JSON-RPC notification.');
 		const listed = await session.call(2, 'tools/list');
 		assert.ok(listed.result.tools.some(tool => tool.name === 'ssapp_get_status'));
+		for (const name of ['ssapp_plan_restream', 'ssapp_start_restream', 'ssapp_stop_restream']) {
+			assert.ok(!listed.result.tools.some(tool => tool.name === name), `Unexpected publishing tool: ${name}`);
+		}
 		const addSourceTool = listed.result.tools.find(tool => tool.name === 'ssapp_add_source');
 		assert.ok(addSourceTool);
 		assert.match(addSourceTool.description, /MCP adapter use WebSocket Auto/i);
@@ -331,6 +337,10 @@ async function runMcpChecks(port) {
 		const status = await session.call(3, 'tools/call', { name: 'ssapp_get_status', arguments: {} });
 		assert.strictEqual(status.result.structuredContent.ssappVersion, expectedSsappVersion);
 		assert.strictEqual(status.result.structuredContent.apiVersion, expectedApiVersion);
+		const meshcast = await session.call(4, 'tools/call', {
+			name: 'ssapp_get_meshcast_status', arguments: { destinationId: 'missing-destination' },
+		});
+		assert.strictEqual(meshcast.result.structuredContent.error.code, 'DESTINATION_NOT_FOUND');
 
 		const tikTokModeCases = [
 			{ suffix: 'default', expectedMode: 'tiktok-websocket' },
@@ -338,7 +348,7 @@ async function runMcpChecks(port) {
 			{ suffix: 'websocket', connectionMode: 'tiktok-websocket', expectedMode: 'tiktok-websocket' },
 			{ suffix: 'legacy', connectionMode: 'tiktok-legacy', expectedMode: 'tiktok-legacy' },
 		];
-		let requestId = 4;
+		let requestId = 5;
 		for (const modeCase of tikTokModeCases) {
 			const argumentsValue = {
 				target: 'tiktok',
@@ -438,6 +448,10 @@ async function run() {
 		assert.strictEqual(capabilities.data.ssappVersion, expectedSsappVersion);
 		assert.strictEqual(capabilities.data.apiVersion, expectedApiVersion);
 		assert.ok(capabilities.data.payload.commands.restartSource.confirmationRequired);
+		const commands = capabilities.data.payload.commands;
+		assert.deepStrictEqual(commands.getMeshcastStatus.inputSchema.required, ['destinationId']);
+		assert.strictEqual(commands.getMeshcastStatus.minimumSsappVersion, '0.4.73');
+		assert.ok(!commands.planRestream && !commands.startRestream && !commands.stopRestream);
 		const tokenless = await requestJson(firstPort, '/api/v1/status?token=unused');
 		assert.strictEqual(tokenless.statusCode, 200);
 
