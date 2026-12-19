@@ -3686,6 +3686,13 @@ input:checked + .slider:before {
 #multistream-page [data-cloud-channels] .field-row { align-items: center; margin: 6px 0; }
 #multistream-page [data-cloud-channels] .field-row > :first-child { flex: 1 1 8rem; overflow-wrap: anywhere; }
 #multistream-page [data-cloud-channels] button { margin: 0; }
+.meshcast-review.modal-content { position: fixed; margin: auto; width: min(440px, 94vw); }
+.meshcast-review::backdrop { background: rgb(0 0 0 / 65%); }
+.meshcast-review p { white-space: pre-line; line-height: 1.6; }
+.meshcast-review form { display: flex; justify-content: end; flex-wrap: wrap; }
+#video-restream [data-mesh-summary]:not(:empty) { display: block; margin-top: 10px; }
+#video-restream [data-mesh-error] { color: var(--danger, #ff9b90); }
+#multistream-page [data-cloud-channels] .field-row:has([data-mesh-manage]:not([hidden])) > strong:first-child { flex-basis: 100%; }
 #meshcast-monitor form:not([hidden]), #meshcast-monitor label { display: grid; gap: 8px; }
 #meshcast-monitor form, #meshcast-monitor [data-cloud-channels] { max-width: 620px; }
 #meshcast-monitor details { margin-top: 10px; }

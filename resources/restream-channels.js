@@ -47,16 +47,23 @@ function channels(service, options, publishingUrl, change, current) {
 }
 
 // An independent monitor has no publisher, identity check or write path.
-function monitorMeshcast(options) {
-	return readChannels('Meshcast', options, null);
+function monitorMeshcast(options, connected = false) {
+	return readChannels('Meshcast', options, null, connected);
 }
 
-async function readChannels(service, options, publisher) {
+function connectedChannels(access, change, current) {
+	if (!access.scopes.includes('restreams:read') || (change && !access.scopes.includes('restreams:switch'))) {
+		throw Error('Connect again to allow channel access.');
+	}
+	return readChannels('Meshcast', access, { change, current }, true);
+}
+
+async function readChannels(service, options, publisher, connected = false) {
 	const access = channelAccess(service, options);
 	const tokenId = service === 'Meshcast' && createHash('sha256').update(access.token).digest('hex');
 	if (tokenId && meshCooldowns.get(tokenId) > Date.now()) return { retryAt: meshCooldowns.get(tokenId) };
 	try {
-		return await loadChannels(service, access, publisher);
+		return await loadChannels(service, access, publisher, connected);
 	} catch (error) {
 		if (error.temporary) return { unavailable: true };
 		if (!error.retryAt) throw error;
@@ -68,7 +75,7 @@ async function readChannels(service, options, publisher) {
 	}
 }
 
-async function loadChannels(service, { account, stream, token }, publisher) {
+async function loadChannels(service, { account, stream, token }, publisher, connected) {
 	const mesh = service === 'Meshcast';
 	const change = publisher?.change;
 	const base = mesh ? 'https://app.meshcast.io/api/v1/streams/' + stream :
@@ -116,13 +123,16 @@ async function loadChannels(service, { account, stream, token }, publisher) {
 		const data = await response.json().catch(() => null);
 		if (!data || (!mesh && !data.success)) throw Error(body ? unconfirmed : 'Unexpected response from ' + service + '.');
 		// Older Meshcast servers enforce permissions on writes but omit this header.
-		if (mesh && !body) readOnly = response.headers.get('X-Meshcast-Restream-Control') === 'false';
+		if (mesh && !body) {
+			const permission = response.headers.get('X-Meshcast-Restream-Control');
+			readOnly = connected ? permission !== 'true' : permission === 'false';
+		}
 		return mesh ? data : data.result;
 	}
 
 	// Match the actual publishing key before showing or changing another
 	// service's channels. A stream label alone is not a stable identity.
-	if (publisher) {
+	if (publisher && !connected) {
 		const input = await request(mesh ? '/credentials' : '');
 		const url = new URL(publisher.publishingUrl);
 		const key = mesh ? input?.publish_key : input?.rtmps?.streamKey;
@@ -144,7 +154,7 @@ async function loadChannels(service, { account, stream, token }, publisher) {
 	// A confirmed change stands even if the follow-up read fails. Refresh
 	// only the list so an operator never has to repeat a publishing action.
 	try {
-		const data = await request(mesh && Date.now() >= legacyUntil ? path + '/status' : path);
+		const data = await request(connected ? path + '/diagnostics' : mesh && Date.now() >= legacyUntil ? path + '/status' : path);
 		const outputs = mesh ? data.destinations : data;
 		if (!Array.isArray(outputs)) throw Error('Could not read the channel list.');
 		const channels = publicChannels(outputs, mesh, requestedAt);
@@ -179,7 +189,16 @@ function meshStatus(item, requestedAt) {
 	if (status.lookup === 'stopped') return { state: 'Waiting for source', expiresAt };
 	if (!status.applied) return { state: 'Pending', expiresAt };
 	if (!['forwarding', 'connecting', 'retrying', 'stalled', 'failed', 'stopped', 'pending'].includes(status.state)) return unknown;
-	return { state: status.state, expiresAt };
+	const result = { state: status.state, expiresAt };
+	if (status.state === 'forwarding') {
+		for (const [field, name] of [['output_bps', 'outputBps'], ['connected_seconds', 'connectedSeconds'], ['dropped_frames', 'droppedFrames']]) {
+			if (Number.isFinite(status[field]) && status[field] >= 0) result[name] = status[field];
+		}
+	} else if (['retrying', 'failed', 'stalled'].includes(status.state)) {
+		if (Number.isInteger(status.attempts)) result.attempts = status.attempts;
+		if (Number.isInteger(status.max_attempts)) result.maxAttempts = status.max_attempts;
+	}
+	return result;
 }
 
 function publicChannels(outputs, mesh, requestedAt) {
@@ -194,4 +213,4 @@ function publicChannels(outputs, mesh, requestedAt) {
 	});
 }
 
-module.exports = { channelAccess, channels, monitorMeshcast };
+module.exports = { channelAccess, channels, monitorMeshcast, connectedChannels };

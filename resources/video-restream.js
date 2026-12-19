@@ -333,7 +333,7 @@ function kickPublishingUrl(url) {
 // Chunkcast presets contain no connection details. The room and signing key
 // belong to the running publisher, never to the saved destination.
 function persistentDestination(entry) {
-	return entry.service === 'Chunkcast' || !!entry.protectedUrl;
+	return entry.service === 'Chunkcast' || !!entry.protectedUrl || !!entry.meshcast;
 }
 
 class VideoRestream {
@@ -457,7 +457,8 @@ class VideoRestream {
 					encoder: videoEncoder(encoder), activeEncoder: this.jobs.get(id)?.videoEncoder,
 					...(this.jobs.get(id)?.websiteInput),
 					...(service === 'Chunkcast' && { hasViewerLink: !!this.jobs.get(id)?.chunkcast?.watchUrl }),
-					...(entry.protectedChannels && { hasChannels: true }),
+					...(entry.meshcast && { meshcast: entry.meshcast }),
+					...(entry.protectedChannels && (!entry.meshcast || entry.meshcast.scopes.includes('restreams:read')) && { hasChannels: true }),
 					...(this.jobs.has(id) && { output: this.jobs.get(id).output, backlog: this.jobs.get(id).backlog,
 						inputFormat: this.jobs.get(id).input.format, audioMode: this.jobs.get(id).audioMode }),
 					active: this.jobs.has(id),
@@ -576,7 +577,7 @@ class VideoRestream {
 
 	setRtmpAutoStart({ id, revision, enabled }) {
 		const entry = this.saved.find(item => item.id === id);
-		if (!entry || entry.service === 'Chunkcast' || revision !== this.revision(entry) || typeof enabled !== 'boolean') {
+		if (!entry || entry.meshcast || entry.service === 'Chunkcast' || revision !== this.revision(entry) || typeof enabled !== 'boolean') {
 			throw Error('Check the destination and try again.');
 		}
 		if (enabled) {
@@ -594,7 +595,7 @@ class VideoRestream {
 	startRtmpDestinations(input) {
 		if (input !== this.rtmp || !input.publisher || !input.hasMedia) return;
 		for (const entry of this.saved) {
-			if (entry.rtmpAutoStart !== true || entry.service === 'Chunkcast' || this.jobs.has(entry.id)) continue;
+			if (entry.rtmpAutoStart !== true || entry.meshcast || entry.service === 'Chunkcast' || this.jobs.has(entry.id)) continue;
 			try {
 				this.start(input.key, entry.id);
 			} catch (_) {
@@ -741,25 +742,54 @@ class VideoRestream {
 		}
 	}
 
-	async cloudChannels({ id, revision, change }) {
-		const entry = this.saved.find(row => row.id === id);
-		if (!entry?.protectedChannels || revision !== this.revision(entry)) throw Error('Open Channels again.');
+	channelAccess(entry) {
 		let access;
 		try { access = JSON.parse(safeStorage.decryptString(Buffer.from(entry.protectedChannels, 'base64'))); }
 		catch (_) { throw Error('Unlock secure storage or edit the destination and reconnect.'); }
-		return require('./restream-channels').channels(entry.service, access, this.destinationUrl(entry), change,
-			() => this.saved.includes(entry));
+		if (entry.meshcast && (access.stream !== entry.meshcast.stream || !(access.expiresAt > Date.now()))) {
+			throw Error('Edit this destination and connect to Meshcast again.');
+		}
+		return access;
 	}
 
-	saveDestination({ name, service, server, key, quality, encoder, channels }, id) {
+	async cloudChannels({ id, revision, change }) {
+		const entry = this.saved.find(row => row.id === id);
+		if (!entry?.protectedChannels || revision !== this.revision(entry)) throw Error('Open Channels again.');
+		const access = this.channelAccess(entry);
+		const api = require('./restream-channels');
+		const current = () => this.saved.includes(entry);
+		if (entry.meshcast) return api.connectedChannels(access, change, current);
+		return api.channels(entry.service, access, this.destinationUrl(entry), change, current);
+	}
+
+	async previewMeshcast({ id, revision }) {
+		const entry = this.saved.find(row => row.id === id);
+		if (!entry?.meshcast || revision !== this.revision(entry)) throw Error('Review the Meshcast destination again.');
+		const preview = await require('./meshcast-connect').preview(this.channelAccess(entry));
+		if (!this.saved.includes(entry)) throw Error('Review the Meshcast destination again.');
+		return preview;
+	}
+
+	saveDestination({ name, service, server, key, quality, encoder, channels }, id, grant) {
 		const current = id === undefined ? null : this.saved.find(entry => entry.id === id);
 		if (id !== undefined && !current) throw Error('Destination not found.');
 		if (current && this.jobs.has(id)) throw Error('Stop this destination before editing its connection.');
 		const settings = outputQuality(quality ?? current?.quality);
 		encoder = settings.mode === 'transcode' ? videoEncoder(encoder ?? current?.encoder) : 'cpu';
-		const keep = current && !server && !key && (current.service || '') === service;
+		const keep = !grant && current && !server && !key && (current.service || '') === service;
 		let protectedChannels = keep && channels !== null ? current.protectedChannels : null;
-		if (channels) {
+		if (grant) {
+			if (service !== 'Meshcast' || server || key || channels || !grant.scopes.includes('streams:publish')) {
+				throw Error('Choose one Meshcast publishing connection.');
+			}
+			if (!this.canSaveKeys()) throw Error('Unlock secure storage to connect Meshcast.');
+			if (this.saved.some(row => row !== current && row.meshcast?.stream === grant.stream)) {
+				throw Error('This Meshcast stream is already in the list.');
+			}
+			protectedChannels = safeStorage.encryptString(JSON.stringify(grant)).toString('base64');
+		} else if (keep && current.meshcast && channels !== undefined) {
+			throw Error('Connect again to change Meshcast permissions.');
+		} else if (channels) {
 			if (!this.canSaveKeys()) throw Error('Unlock secure storage to save channel controls.');
 			const access = require('./restream-channels').channelAccess(service, channels);
 			protectedChannels = safeStorage.encryptString(JSON.stringify(access)).toString('base64');
@@ -781,11 +811,11 @@ class VideoRestream {
 			server = 'rtmps://live.cloudflare.com:443/live';
 			if (!/^[a-zA-Z0-9_=-]+$/.test(String(key || '').trim())) throw Error('Paste the RTMPS stream key from Cloudflare Stream.');
 		}
-		if (service === 'Meshcast' && !String(key || '').trim()) throw Error('Paste the RTMP stream key from Meshcast Studio.');
+		if (service === 'Meshcast' && !grant && !String(key || '').trim()) throw Error('Paste the RTMP stream key from Meshcast Studio.');
 		let url = null;
 		if (service === 'SRT') url = srtDestination(server, key);
 		else if (service === 'WHIP') url = whipDestination(server, key);
-		else if (!chunkcast) url = publishingUrl(server, key);
+		else if (!chunkcast && !grant) url = publishingUrl(server, key);
 		if (service === 'Self-hosted SSN') {
 			if (!key) throw Error('Enter the stream key from the other SSN.');
 			this.checkRemoteSsn(url);
@@ -807,6 +837,10 @@ class VideoRestream {
 		const entry = { id: current?.id || randomUUID(), name: label || new URL(url.split('\n')[0]).hostname,
 			service: service || '', quality: settings, encoder, sourceHeight: current?.sourceHeight || 0 };
 		if (protectedChannels) entry.protectedChannels = protectedChannels;
+		if (grant) {
+			const { stream, label, scopes, expiresAt } = grant;
+			entry.meshcast = { stream, label, scopes, expiresAt };
+		}
 		if (url && this.canSaveKeys()) entry.protectedUrl = safeStorage.encryptString(url).toString('base64');
 		else if (url && current && persistentDestination(current)) throw Error('Secure storage is unavailable. Unlock it to update this saved connection.');
 		const next = current ? this.saved.map(item => item === current ? entry : item) : [...this.saved, entry];

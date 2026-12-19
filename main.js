@@ -10016,8 +10016,9 @@ ipcMain.handle('video-feed:meshcast-connect', (event, action, id) => {
 
 ipcMain.handle('video-feed:meshcast-monitor', (event, options) => {
     requireSourceListFrame(event);
-    if (options?.connection) options = require('./resources/meshcast-connect').accessFor(event.sender, 'monitor', options.connection);
-    return require('./resources/restream-channels').monitorMeshcast(options);
+    const connected = !!options?.connection;
+    if (connected) options = require('./resources/meshcast-connect').accessFor(event.sender, 'monitor', options.connection);
+    return require('./resources/restream-channels').monitorMeshcast(options, connected);
 });
 
 ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
@@ -10081,10 +10082,12 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             await clipboard.writeText(['SSApp ' + app.getVersion() + ' | Restream | ' + process.platform, ...relay.logSnapshot()].join('\n'));
             break;
         case 'cloud-channels': return relay.cloudChannels(data);
-        case 'add': relay.saveDestination(data); break;
+        case 'meshcast-preview': return relay.previewMeshcast(data);
+        case 'add':
         case 'edit':
-            if (!data.id) throw Error('Destination not found.');
-            relay.saveDestination(data, data.id);
+            if (action === 'edit' && !data.id) throw Error('Destination not found.');
+            relay.saveDestination(data, action === 'edit' ? data.id : undefined, data.connection ?
+                require('./resources/meshcast-connect').accessFor(event.sender, 'publish', data.connection) : null);
             break;
         case 'rename': relay.rename(data.id, data.name); break;
         case 'remove': relay.remove(data.id); break;

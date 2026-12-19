@@ -91,7 +91,7 @@ async function connect(owner, action, id) {
 		const access = await authorize(owner, action, AbortSignal.any([login.signal, AbortSignal.timeout(300000)]));
 		const handle = randomUUID();
 		session[action] = { id: handle, access };
-		return { connection: handle, label: access.label, scopes: access.scopes, expiresAt: access.expiresAt };
+		return { connection: handle, stream: access.stream, label: access.label, scopes: access.scopes, expiresAt: access.expiresAt };
 	} finally {
 		delete session.login;
 	}
@@ -103,4 +103,43 @@ function accessFor(owner, mode, id) {
 	return entry.access;
 }
 
-module.exports = { connect, accessFor };
+async function request(access, path, body, signal) {
+	const timeout = AbortSignal.timeout(12000);
+	let response;
+	try {
+		response = await fetch(ORIGIN + '/api/v1/streams/' + access.stream + '/' + path, {
+			method: body ? 'POST' : 'GET', redirect: 'error',
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+			headers: { Authorization: 'Bearer ' + access.token, ...(body && { 'Content-Type': 'application/json' }) },
+			body: body && JSON.stringify(body),
+		});
+		if (response.ok) return await response.json();
+		await response.body?.cancel();
+	} catch (_) {
+		throw Error('No confirmation from Meshcast. Check your connection and the stream in Meshcast.');
+	}
+	if ([401, 403, 404].includes(response.status)) throw Error('Edit this destination and connect to Meshcast again.');
+	if (response.status === 409) throw Error('The Meshcast broadcast changed. Review it again.');
+	if (response.status === 429) throw Error('Meshcast request limit reached. Try again later.');
+	throw Error('Meshcast is unavailable. Check your stream in Meshcast.');
+}
+
+async function preview(access) {
+	const data = await request(access, 'preflight?mode=broadcast&codec=h264');
+	if (data.stream_id !== access.stream || data.mode !== 'broadcast' || !data.revision ||
+		!Array.isArray(data.enabled_destinations) || !Array.isArray(data.blocked_destinations)) {
+		throw Error('Meshcast could not verify the stream.');
+	}
+	const outputs = data.enabled_destinations.map(({ id, name, protocol }) => ({
+		id, name, protocol, blocked: data.blocked_destinations.find(row => row.id === id)?.reason || null,
+	}));
+	return {
+		stream: access.stream, revision: data.revision, serverId: data.server_id,
+		server: data.servers?.find(row => row.id === data.server_id)?.name || data.server_id,
+		ready: data.ready === true && !!data.server_id && !data.blocked_destinations.length,
+		errors: data.errors || [], outputs, remainingGB: data.remaining_gb, streamsAvailable: data.streams_available,
+		reconnectProtection: data.reconnect_protection === true,
+	};
+}
+
+module.exports = { connect, accessFor, preview };

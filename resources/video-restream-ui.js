@@ -638,6 +638,8 @@ function cloudChannelsSection(closeLabel = 'Close') {
     return `<section data-cloud-channels hidden aria-label="Cloud channels">
         <div class="field-row">
             <strong></strong>
+            <a data-mesh-manage hidden target="_blank" rel="noopener noreferrer">Manage channels</a>
+            <button type="button" class="btn-secondary" data-mesh-check hidden>Check stream</button>
             <button type="button" class="btn-secondary" data-refresh-channels>Refresh</button>
             <button type="button" class="btn-secondary" data-close-channels>${closeLabel}</button>
         </div>
@@ -646,7 +648,46 @@ function cloudChannelsSection(closeLabel = 'Close') {
     </section>`;
 }
 
-// Keep the monitor separate from destinations so Start all cannot publish to it.
+function reviewMeshcast(title, text, action) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'modal-content meshcast-review';
+    dialog.setAttribute('aria-labelledby', 'meshcast-review-title');
+    dialog.innerHTML = `<h2 id="meshcast-review-title"></h2><p></p>
+        <form method="dialog"><button value="cancel" data-type="cancel" autofocus></button>
+        <button value="approve"></button></form>`;
+    dialog.querySelector('h2').textContent = title;
+    dialog.querySelector('p').textContent = text;
+    dialog.querySelector('[value=cancel]').textContent = action ? 'Cancel' : 'Close';
+    const approve = dialog.querySelector('[value=approve]');
+    if (action) approve.textContent = action;
+    else approve.remove();
+    document.body.append(dialog);
+    return new Promise(resolve => {
+        dialog.onclose = () => {
+            dialog.remove();
+            resolve(dialog.returnValue === 'approve');
+        };
+        dialog.showModal();
+    });
+}
+
+function meshcastSummary(plan) {
+    const lines = ['Meshcast · ' + plan.stream];
+    if (plan.server) lines.push('Server: ' + plan.server);
+    if (Number.isFinite(plan.remainingGB)) lines.push('Bandwidth left: ' + plan.remainingGB + ' GB');
+    if (plan.reconnectProtection) lines.push('Reconnect protection is on. Stopping SSN can leave channels live.');
+    lines.push('', plan.outputs.length ? 'Enabled channels' : 'No channels enabled. Only Meshcast will receive video.');
+    for (const row of plan.outputs) lines.push('• ' + row.name + (row.blocked ? ' (' + row.blocked.replaceAll('_', ' ') + ')' : ''));
+    if (!plan.ready) lines.push('', 'Cannot start. Check Meshcast for ' + (plan.errors.join(', ').replaceAll('_', ' ') || 'stream availability') + '.');
+    return lines.join('\n');
+}
+
+function meshcastManager(link, stream) {
+    link.hidden = !stream;
+    if (stream) link.href = 'https://app.meshcast.io/connect/destinations/' + encodeURIComponent(stream);
+    else link.removeAttribute('href');
+}
+
 function setupMeshcastSignIn(modal, mode, connected, error) {
     const button = modal.querySelector('[data-mesh-connect]');
     const call = action => ipcRenderer.invoke('video-feed:meshcast-connect', action);
@@ -682,6 +723,7 @@ function releaseMeshcast(access) {
     if (access?.connection) ipcRenderer.invoke('video-feed:meshcast-connect', 'disconnect', access.connection).catch(() => {});
 }
 
+// Keep the monitor separate from destinations so Start all cannot publish to it.
 async function openMeshcastMonitor(access) {
     closeOtherSettingsMenus();
     const modal = showRestreamPanel(`
@@ -718,7 +760,7 @@ async function openMeshcastMonitor(access) {
     function monitor() {
         error.hidden = true;
         form.hidden = true;
-        show({ service: 'Meshcast', name: 'Meshcast' });
+        show({ service: 'Meshcast', name: 'Meshcast', meshcast: access.connection && access });
     }
     form.onsubmit = event => {
         event.preventDefault();
@@ -769,6 +811,17 @@ function setupCloudChannels(panel, monitor) {
         }
         section.hidden = false;
         section.querySelector('strong').textContent = entry.name;
+        meshcastManager(section.querySelector('[data-mesh-manage]'), entry.meshcast?.stream);
+        const check = section.querySelector('[data-mesh-check]');
+        check.hidden = !!monitor || !entry.meshcast;
+        check.onclick = async () => {
+            try {
+                const plan = await ipcRenderer.invoke('video-feed:restream', 'meshcast-preview', panel.dataset.key, { id, revision });
+                if (current()) await reviewMeshcast(plan.ready ? 'Ready to stream' : 'Check Meshcast', meshcastSummary(plan));
+            } catch (err) {
+                if (current()) status.textContent = err.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+            }
+        };
         refresh.onclick = () => show(entry);
         refresh.disabled = true;
         if (!automatic) {
@@ -822,6 +875,18 @@ function setupCloudChannels(panel, monitor) {
                     detail.title = 'Meshcast is sending video. Check playback on the receiving channel.';
                 } else if (state === 'failed' || state === 'stalled') detail.className = 'restream-alert';
                 label.append(detail);
+                const metrics = [];
+                if (output.outputBps != null) metrics.push(Math.round(output.outputBps / 1000) + ' kbps');
+                if (output.droppedFrames != null) metrics.push(output.droppedFrames + ' dropped frames');
+                if (output.connectedSeconds != null) metrics.push('Connected ' + Math.floor(output.connectedSeconds / 60) + 'm ' +
+                    Math.floor(output.connectedSeconds % 60) + 's');
+                if (output.attempts != null && output.maxAttempts != null) metrics.push('Attempt ' + output.attempts + ' of ' + output.maxAttempts);
+                if (metrics.length) {
+                    const stats = document.createElement('small');
+                    stats.className = 'field-hint';
+                    stats.textContent = metrics.join(' · ');
+                    label.append(document.createElement('br'), stats);
+                }
                 row.append(label);
                 rows.set(output.id, row);
                 list.append(row);
@@ -883,7 +948,7 @@ function setupCloudChannels(panel, monitor) {
 
 function renderRtmpAutoStart(panel, status) {
     const group = panel.querySelector('[data-rtmp-outputs]');
-    const entries = status.destinations.filter(entry => entry.service !== 'Chunkcast');
+    const entries = status.destinations.filter(entry => entry.service !== 'Chunkcast' && !entry.meshcast);
     group.hidden = !entries.length;
     const checks = group.querySelectorAll('input');
     if (checks.length === entries.length && entries.every((entry, i) => checks[i].dataset.revision === entry.revision &&
@@ -1206,7 +1271,15 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 </div>
                 <small data-tiktok-help class="field-hint" hidden>Use the server and key from TikTok or your local TikTok relay. <a href="https://seller-sg.tiktok.com/university/essay?knowledge_id=7996132844783361" target="_blank" rel="noopener noreferrer">TikTok encoder setup</a></small>
                 <small data-host-help class="field-hint" hidden>On the other SSN, open <strong>OBS on another computer</strong>. Run its SSH command here and paste its server URL and stream key. <a href="https://socialstream.ninja/docs/self-host-multistream.html" target="_blank" rel="noopener noreferrer">Setup guide</a></small>
-                <small data-mesh-help class="field-hint" hidden>Copy the RTMP server and key from Meshcast Studio. Choose your channels in <a href="https://app.meshcast.io/restream" target="_blank" rel="noopener noreferrer">Restream</a>.</small>
+                <div data-mesh-setup hidden>
+                    <div class="field-row">
+                        <button type="button" data-mesh-connect>Connect Meshcast</button>
+                        <a data-mesh-manage hidden target="_blank" rel="noopener noreferrer">Manage channels</a>
+                    </div>
+                    <small data-mesh-summary class="field-hint"></small>
+                    <small data-mesh-error role="alert" hidden></small>
+                </div>
+                <small data-mesh-help class="field-hint" hidden>Or enter the RTMP server and key from Meshcast Studio. Choose your channels in <a href="https://app.meshcast.io/restream" target="_blank" rel="noopener noreferrer">Restream</a>.</small>
                 <small data-cloudflare-help class="field-hint" hidden>In Stream, open <strong>Live Inputs</strong>. Copy the RTMPS key and add your channels under <strong>Outputs</strong>.</small>
                 <label><span data-server-label>Server URL</span><input name="server" type="password" class="modal-input" placeholder="rtmps://..." autocomplete="off" required></label>
                 <label><span data-key-label>Stream key</span><input name="key" type="password" class="modal-input" autocomplete="off"></label>
@@ -1509,6 +1582,19 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         form.elements.encoder.add(new Option('Apple VideoToolbox', 'videotoolbox'), 1);
     }
     let editing = null;
+    let meshGrant = null;
+    const meshError = form.querySelector('[data-mesh-error]');
+    setupMeshcastSignIn(modal, 'publish', grant => {
+        meshGrant = grant;
+        selectService();
+    }, meshError);
+    const cancelSignIn = modal.cancelMeshcast;
+    modal.cancelMeshcast = () => {
+        cancelSignIn();
+        releaseMeshcast(meshGrant);
+        meshGrant = null;
+        meshError.hidden = true;
+    };
     resumePanel.busy = () => busy || signin.disabled || !form.classList.contains('hidden');
     const dashboard = form.querySelector('[data-dashboard]');
     dashboard.onclick = () => ipcRenderer.invoke('video-feed:destination-dashboard', form.elements.service.value)
@@ -1527,10 +1613,16 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const keepConnection = editing && editing.service === service.value;
         const linked = keepConnection && editing.hasChannels;
         form.querySelector('[data-host-help]').hidden = !hosted;
-        form.querySelector('[data-mesh-help]').hidden = !mesh;
+        const connection = mesh && (meshGrant || editing?.meshcast);
+        form.querySelector('[data-mesh-setup]').hidden = !mesh;
+        meshcastManager(form.querySelector('[data-mesh-manage]'), connection?.stream);
+        form.querySelector('[data-mesh-summary]').textContent = connection ?
+            connection.label + ' · WHIP · Access ' + (Date.now() >= connection.expiresAt ? 'expired' :
+                'until ' + new Date(connection.expiresAt).toLocaleString()) : '';
+        form.querySelector('[data-mesh-help]').hidden = !mesh || !!connection;
         form.querySelector('[data-cloudflare-help]').hidden = !cloudflare;
         const access = form.querySelector('[data-channel-options]');
-        access.hidden = !(mesh || cloudflare);
+        access.hidden = !!connection || !(mesh || cloudflare);
         access.open = false;
         access.querySelector('[data-mesh-access]').hidden = !mesh;
         access.querySelector('[data-cloudflare-access]').hidden = !cloudflare;
@@ -1559,9 +1651,9 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         form.querySelector('[data-server-label]').textContent = serverLabel;
         const keyLabel = cloudflare ? 'RTMPS stream key' : service.value ? service.value + ' stream key' : 'Stream key';
         form.querySelector('[data-key-label]').textContent = srt ? 'SRT passphrase (optional)' : webRtc ? 'Bearer token (optional)' : keyLabel;
-        server.parentElement.classList.toggle('hidden', fixed || chunkcast);
-        key.parentElement.classList.toggle('hidden', chunkcast);
-        server.disabled = key.disabled = chunkcast;
+        server.parentElement.classList.toggle('hidden', fixed || chunkcast || !!connection);
+        key.parentElement.classList.toggle('hidden', chunkcast || !!connection);
+        server.disabled = key.disabled = chunkcast || !!connection;
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
         key.required = (fixed || hosted || mesh) && !keepConnection;
@@ -1573,7 +1665,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         if (keepConnection && fixed) key.placeholder = 'Leave blank to keep the saved key';
         showQuality();
     }
-    form.elements.service.onchange = selectService;
+    form.elements.service.onchange = () => {
+        modal.cancelMeshcast();
+        selectService();
+    };
     selectService();
     function showQuality() {
         const { mode, bitrate } = form.elements;
@@ -1601,6 +1696,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         panel.querySelector('[data-no-destinations]').hidden = show || !!videoRestreamStatus?.destinations.length;
     }
     function finishForm() {
+        modal.cancelMeshcast();
         const id = editing?.id;
         editing = null;
         modeChosen = false;
@@ -1819,6 +1915,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         if (button.dataset.action === 'edit') {
             const entry = videoRestreamStatus.destinations.find(item => item.id === button.dataset.id);
             if (!entry || entry.active || busy) return;
+            modal.cancelMeshcast();
             editing = entry;
             form.elements.service.value = entry.service;
             selectService();
@@ -1835,7 +1932,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.querySelector('[type=submit]').textContent = 'Save changes';
             error.textContent = '';
             showForm(true);
-            (entry.service === 'Chunkcast' ? form.elements.name : form.elements.server.parentElement.classList.contains('hidden') ? form.elements.key : form.elements.server).focus();
+            (entry.service === 'Chunkcast' || entry.meshcast ? form.elements.name : form.elements.server.parentElement.classList.contains('hidden') ? form.elements.key : form.elements.server).focus();
             return;
         }
         run(button.dataset.action, { id: button.dataset.id });
@@ -1857,7 +1954,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             quality.kbps = bitrate.valueAsNumber;
         }
         const keepTwitchKey = editing?.service === 'Twitch' && service.value === 'Twitch' && !key.value;
-        run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value, service: service.value, channels,
+        run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value || meshGrant?.label, service: service.value, channels, connection: meshGrant?.connection,
             server: keepTwitchKey ? '' : server.value, key: key.value, quality, encoder: form.elements.encoder.value });
     });
     return resumePanel();
