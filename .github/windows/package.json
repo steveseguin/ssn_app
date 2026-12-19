@@ -7,5 +7,11 @@
     "archiver": "8.0.0",
     "electron-builder": "26.16.1",
     "js-yaml": "4.3.2"
+  },
+  "overrides": {
+    "minimatch@^10": "11.0.18",
+    "semver@^7": "7.8.6",
+    "tar@^7": "8.1.10",
+    "readdir-glob@^3": "4.0.0"
   }
 }
