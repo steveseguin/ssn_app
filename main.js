@@ -9066,9 +9066,13 @@ function createCustomDialog(htmlFile, width, height, options = {}) {
 
 // Reload recreates the form and its masking controls. Only populate the local prompt page.
 function setupPromptWindow(win, data, windowTitle) {
-    const promptUrl = pathToFileURL(path.join(__dirname, 'prompt.html')).href;
+    let promptUrl;
     win.webContents.on('did-finish-load', () => {
-        if (win.isDestroyed() || win.webContents.getURL() !== promptUrl) return;
+        if (win.isDestroyed()) return;
+        // Chromium can spell this file's address differently from Node: drive letter case, or % in a folder name.
+        const url = win.webContents.getURL();
+        if (!promptUrl && url.startsWith('file:') && url.endsWith('/prompt.html')) promptUrl = url;
+        if (url !== promptUrl) return;
         if (windowTitle) win.setTitle(windowTitle);
         win.webContents.send('prompt-data', {
             ...data, hideLinks: !!getCachedSettings().hideyourlinks?.setting
