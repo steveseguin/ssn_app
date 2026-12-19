@@ -3894,7 +3894,85 @@ function deleteUserSessionStoreValue(key, sessionName = currentSessionName) {
     store.delete(getUserSessionStoreKey(key, sessionName));
 }
 
+// Only the packaged history page and snapshots opened by the active Settings
+// frame own a note editor. Never grant access based on a history URL parameter.
+const historySnapshots = new Map();
+const historyEditors = new WeakMap();
+const localHistoryUrl = pathToFileURL(path.join(__dirname, 'chathistory.html')).href;
+let historyNoteStore;
+
+function getHistoryNoteStore() {
+    if (!historyNoteStore) {
+        historyNoteStore = new Store({ cwd: path.join(app.getPath('userData'), 'history-notes'), name: 'notes' });
+    }
+    return historyNoteStore;
+}
+
+ipcMain.handle('history:register', (event, url) => {
+    const frame = event.senderFrame;
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+        || !frame || !event.sender.mainFrame.frames.includes(frame) || !matchesSocialStreamPagePath(frame.url, 'popup')
+        || !(frame.url.startsWith('file:') || isSocialStreamRemoteUrl(frame.url)
+            || (Argv.filesource && frame.url.startsWith(String(Argv.filesource))))
+        || typeof url !== 'string' || !url.startsWith('blob:') || url.length > 512
+        || new URL(url).origin !== new URL(frame.url).origin) return false;
+    historySnapshots.set(url, { room: normalizeStreamIdValue(cachedState.streamID), session: currentSessionName });
+    setTimeout(() => historySnapshots.delete(url), 15000).unref();
+    return true;
+});
+
+ipcMain.handle('history:notes', async (event, request = {}) => {
+    const owner = historyEditors.get(event.sender);
+    if (!owner || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== owner.url
+        || event.sender.session !== session.fromPartition(getUserSessionPartitionName(currentSessionName))
+        || owner.session !== currentSessionName || owner.room !== normalizeStreamIdValue(cachedState.streamID)) return { closed: true };
+
+    if (request.op === 'init') {
+        // The direct desktop page ships separately from the Settings snapshot.
+        // Both use the same actions as the extension and the selected SSN bundle.
+        let script;
+        if (owner.url === localHistoryUrl) {
+            const relative = 'shared/history-actions.js';
+            const asset = app.isPackaged ? await locateBundledSocialStreamFile('main', relative)
+                : { path: path.resolve(__dirname, '../social_stream', relative) };
+            if (asset) script = pathToFileURL(asset.path).href;
+        }
+        const translation = cachedState.settings?.translation?.miscellaneous || {};
+        const labels = Object.fromEntries(Object.entries(translation).filter(([key]) => key.startsWith('history-')));
+        return { script, available: !!owner.room, labels };
+    }
+    if (!owner.room) return { closed: true };
+    if (request.op === 'check') return { ok: true };
+    const room = crypto.createHash('sha256').update(owner.room).digest('hex');
+    const area = getUserSessionStoreKey('rooms.' + room);
+    const store = getHistoryNoteStore();
+    const notes = store.get(area, {});
+    if (request.op === 'list') return Object.values(notes).map(item => item.viewer);
+
+    const viewer = request.viewer;
+    if (!viewer || !['type', 'name', 'handle', 'id'].every(field => typeof viewer[field] === 'string' && viewer[field].length <= 512)
+        || !viewer.type || !(viewer.id || viewer.handle)) return { invalid: true };
+    const key = JSON.stringify([viewer.type, viewer.id ? 'id' : 'handle', viewer.id || viewer.handle.toLowerCase()]);
+    const previous = notes[key];
+    if (request.op === 'read') return { note: previous };
+    if (request.op !== 'write' || typeof request.text !== 'string' || request.text.length > 1000) return { invalid: true };
+    // Synchronous compare and write, including deletion, across history windows.
+    if (request.version !== previous?.version) return { conflict: true, note: previous };
+    if (request.text) notes[key] = { viewer, text: request.text, version: crypto.randomUUID() };
+    else delete notes[key];
+    if (Object.keys(notes).length) store.set(area, notes);
+    else store.delete(area);
+    return { ok: true };
+});
+
 function clearUserSessionPersistence(sessionName) {
+    if (historyNoteStore || fs.existsSync(path.join(app.getPath('userData'), 'history-notes', 'notes.json'))) {
+        try {
+            getHistoryNoteStore().delete(getUserSessionStoreKey('rooms', sessionName));
+        } catch (_) {
+            console.warn('[History] Unable to clear notes for the removed session.');
+        }
+    }
     USER_SESSION_PERSISTED_STORE_KEYS.forEach((key) => {
         try {
             deleteUserSessionStoreValue(key, sessionName);
@@ -11297,6 +11375,13 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     title: sourceDisplayUrl(url).replace("https://", "").split("#")[0].slice(0, 50),
                 };
             }
+            const directHistory = url === localHistoryUrl || url === path.join(__dirname, 'chathistory.html');
+            const historyOwner = directHistory
+                ? { session: currentSessionName, room: normalizeStreamIdValue(cachedState.streamID) }
+                : historySnapshots.get(url);
+            if (historyOwner) {
+                historySnapshots.delete(url);
+            }
             applyPlatformWindowCompatibility(config);
 
             const restoredWindowBounds = resolveWindowBoundsForUrl(url);
@@ -11316,6 +11401,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             }
 
             const view = new BrowserWindow(config);
+            if (historyOwner) historyEditors.set(view.webContents, { ...historyOwner, url: directHistory ? localHistoryUrl : url });
             if (isGameplayChat(url, features)) enableGameplayChat(view, url);
 
             if (process.platform === "win32" && restoredWindowBounds) {

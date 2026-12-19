@@ -208,23 +208,33 @@ function buildCursorConfig(direction) {
     return { cursorDirection: null, range: null };
 }
 
+function matchesHistoryName(message, term) {
+    if (String(message.chatname ?? '').toLowerCase().includes(term)) return true;
+    const login = String(message.username ?? '').trim().toLowerCase();
+    if (!login) return false;
+    return login.includes(term) || (term.length > 1 && term.startsWith('@') && login.startsWith(term.slice(1)));
+}
+
+function historyHandle(message) {
+    const login = String(message.username ?? '').trim().replace(/^@/, '');
+    const name = String(message.chatname ?? '').trim().replace(/^@/, '');
+    return login && login.toLowerCase() !== name.toLowerCase() ? '@' + login : '';
+}
+
 function messageMatchesFilters(message, activeFilters = filters) {
     if (!message) return false;
 
     if (activeFilters.search) {
         const term = activeFilters.search;
-        const matchesGlobal = String(message.chatname == null ? '' : message.chatname).toLowerCase().includes(term) ||
+        const matchesGlobal = matchesHistoryName(message, term) ||
             String(message.userid == null ? '' : message.userid).toLowerCase().includes(term) ||
             String(message.type == null ? '' : message.type).toLowerCase().includes(term) ||
             String(message.chatmessage == null ? '' : message.chatmessage).toLowerCase().includes(term);
         if (!matchesGlobal) return false;
     }
 
-    if (activeFilters.username) {
-        if (!String(message.chatname == null ? '' : message.chatname).toLowerCase().includes(activeFilters.username)) {
-            return false;
-        }
-    }
+    if (activeFilters.viewer && !HistoryActions.matches(message, activeFilters.viewer)) return false;
+    if (activeFilters.username && !matchesHistoryName(message, activeFilters.username)) return false;
 
     if (activeFilters.keyword) {
         if (!String(message.chatmessage == null ? '' : message.chatmessage).toLowerCase().includes(activeFilters.keyword)) {
@@ -557,6 +567,7 @@ function sanitizeRichMessageHtml(value) {
 }
 
 function renderMessages(fresh, direction) {
+    if (window.HistoryActions) HistoryActions.dismiss();
     if (direction === 'initial' || !messagesContainer.firstElementChild?.classList.contains('message-wrapper')) {
         messagesContainer.replaceChildren();
     }
@@ -606,6 +617,14 @@ function renderMessages(fresh, direction) {
         userName.textContent = message.chatname || 'Anonymous';
         header.appendChild(userName);
 
+        const handle = historyHandle(message);
+        if (handle) {
+            const login = document.createElement('bdi');
+            login.className = 'user-handle';
+            login.textContent = handle;
+            header.appendChild(login);
+        }
+
         const sourceType = normalizeSourceType(message.type);
         if (sourceType) {
             appendImage(
@@ -649,6 +668,7 @@ function renderMessages(fresh, direction) {
             content.appendChild(membership);
         }
 
+        if (window.HistoryActions) HistoryActions.decorate(wrapper, message);
         fragment.appendChild(wrapper);
     });
 
@@ -732,6 +752,13 @@ async function loadMoreMessages(direction) {
 
 function handleImageError(event) {
     const img = event.target;
+    if (img.classList.contains('type-image') && img.alt) {
+        const source = document.createElement('span');
+        source.className = 'source-name';
+        source.textContent = img.alt;
+        img.replaceWith(source);
+        return;
+    }
     img.style.display = 'none';
     if (img.classList.contains('avatar') && img.src !== 'https://cache.socialstream.ninja/sources/images/unknown.png') {
         img.src = 'https://cache.socialstream.ninja/sources/images/unknown.png';
@@ -919,6 +946,7 @@ function setDefaultExportDates() {
 
 function clearFilters() {
     filters.search = '';
+    filters.viewer = null;
     filters.username = '';
     filters.keyword = '';
     filters.type = '';
@@ -946,11 +974,16 @@ searchInput.addEventListener('input', () => {
 });
 
 typeFilter.addEventListener('change', () => {
+    if (filters.viewer) {
+        filters.viewer = null;
+        filters.username = usernameFilter.value.trim().toLowerCase();
+    }
     filters.type = typeFilter.value.trim().toLowerCase();
     debounceFilters();
 });
 
 usernameFilter.addEventListener('input', () => {
+    filters.viewer = null;
     filters.username = usernameFilter.value.trim().toLowerCase();
     debounceFilters();
 });
@@ -1012,3 +1045,13 @@ initDatabase()
         return resetAndLoadMessages();
     })
     .catch(error => console.error('Error initializing app:', error));
+
+if (window.ssappHistoryNotes) {
+    window.ssappHistoryNotes({ op: 'init' }).then(config => {
+        if (!config.script) return;
+        const script = document.createElement('script');
+        script.onload = () => HistoryActions.mount(config);
+        script.src = config.script;
+        document.head.appendChild(script);
+    }).catch(() => {});
+}

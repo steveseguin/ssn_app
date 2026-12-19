@@ -888,6 +888,12 @@ const xLiveBridge = process.argv.includes('--ssapp-x-live') && process.isMainFra
 	xLiveSignIn: (action, url) => ipcRenderer.invoke('x-live-sign-in', action, url)
 } : {};
 
+if (process.isMainFrame && process.contextIsolated &&
+    ((location.protocol === 'blob:' && location.hash === '#ssapp-history') ||
+     (location.protocol === 'file:' && location.pathname.endsWith('/chathistory.html')))) {
+    contextBridge.exposeInMainWorld('ssappHistoryNotes', request => ipcRenderer.invoke('history:notes', request));
+}
+
 function configureContextBridge(){
 	try {
 		console.log('[Preload] Configuring contextBridge with ninjafy (including OAuth methods)');

@@ -57,6 +57,7 @@ function createUInt32BE(value) {
 
 function getDefaultIgnoreGlobs({ includeCaches = false } = {}) {
     const ignore = [
+        'history-notes/**',
         '**/SingletonLock',
         '**/SingletonSocket',
         '**/SingletonCookie',
