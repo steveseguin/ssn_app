@@ -52,17 +52,19 @@ async function checkRecovery() {
 		});
 		const pts = 1200000000;
 		const headers = [packet(0), packet(4096)];
-		const key = timed(256, pts, true), sent = timed(257, pts), next = timed(257, pts + 1920);
+		// The input can have a longer keyframe interval than the shared output.
+		const key = timed(256, pts - 4 * 90000, true), prior = timed(256, pts);
+		const sent = timed(257, pts), next = timed(257, pts + 1920);
 		const video = timed(256, pts + 3000);
-		const source = Buffer.concat([...headers, key, sent, next, video]);
+		const source = Buffer.concat([...headers, key, prior, sent, next, video]);
 		const [reader, hardware] = children;
 		reader.stdout.emit('data', source.subarray(0, 511));
 		reader.stdout.emit('data', source.subarray(511));
-		hardware.stdout.emit('data', Buffer.concat([...headers, key, sent]));
+		hardware.stdout.emit('data', Buffer.concat([...headers, timed(256, pts, true), sent]));
 		hardware.emit('close', 1);
 		const m1 = process.platform === 'darwin' && process.arch === 'arm64' && require('os').cpus()[0]?.model === 'Apple M1';
 		assert.deepEqual(attempts[1], ['cpu', m1 ? pts / 90000 : undefined]);
-		assert.deepEqual(children[2].written, m1 ? [Buffer.concat([...headers, key, next, video])] : []);
+		assert.deepEqual(children[2].written, m1 ? [Buffer.concat([...headers, key, prior, next, video])] : []);
 		// A failed buffered start gets just the original live CPU attempt.
 		children[2].emit('close', 1);
 		if (m1) {

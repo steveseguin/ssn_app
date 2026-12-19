@@ -213,7 +213,7 @@ function recoveryPoint(history) {
 		if (pid === PMT_PID) pmt = source.subarray(i, i + TS_PACKET);
 		if (pid === VIDEO_PID && (source[i + 3] & 0x20) && source[i + 4] && (source[i + 5] & 0x40)) {
 			const pts = packetPts(source, i);
-			if (pat && pmt && pts <= video && video - pts < 3 * TS_CLOCK && (lastAudio == null || lastAudio < audio)) {
+			if (pat && pmt && pts <= video && video - pts < 5 * TS_CLOCK && (lastAudio == null || lastAudio < audio)) {
 				key = { pat, pmt, i, pts };
 			}
 		}
@@ -246,10 +246,11 @@ class SharedTranscode {
 	}
 
 	start(encoder, recovery) {
-		// Bound history to 4.4 MiB per eligible shared transcode on the tested Mac.
+		// Allow five seconds at typical streaming bitrates. Bound the two
+		// histories together to less than 6.25 MiB per eligible transcode.
 		this.history = encoder === 'videotoolbox' && this.input.audio === 'aac' && this.input.video === 'h264' &&
 			process.platform === 'darwin' && process.arch === 'arm64' && require('os').cpus()[0]?.model === 'Apple M1' ?
-			{ input: new TransportTail(22528), output: new TransportTail(2048) } : null;
+			{ input: new TransportTail(32768), output: new TransportTail(2048) } : null;
 		this.encoder = encoder;
 		this.tsJoin = recovery ? null : undefined;
 		this.offset = 0;
@@ -258,7 +259,9 @@ class SharedTranscode {
 		// replacement at zero makes the still-live uploaders repeat timestamps.
 		const child = this.child = this.input.relay.run([
 			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning', '-threads', '1',
-			'-copyts', '-analyzeduration', recovery?.probe || '300000', '-f', 'mpegts', '-i', 'pipe:0',
+			'-copyts', '-analyzeduration', recovery?.probe || '300000',
+			// Let the probe read past the buffered video to the first AAC packet.
+			...(recovery ? ['-probesize', String(7 * 1024 * 1024)] : []), '-f', 'mpegts', '-i', 'pipe:0',
 			'-map', '0:v:0', '-map', '0:a:0',
 			...this.args(encoder, recovery?.after), '-c:a', 'copy', '-f', 'mpegts', '-mpegts_copyts', '1',
 			'-mpegts_start_pid', String(VIDEO_PID),
