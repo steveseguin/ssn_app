@@ -178,7 +178,7 @@ To send just one upload from home, follow [Self-host your multistream server](ht
    | Kick | The server URL and stream key from your Kick broadcaster dashboard. |
    | Chunkcast | Leave the defaults for a one-time broadcast. No account, server or key is needed. |
    | TikTok LIVE | The server URL and stream key from TikTok, or the local pair shown by your TikTok relay. |
-   | Meshcast | The RTMP server and key from [Meshcast Studio](https://app.meshcast.io/studio). Choose channels in [Restream](https://app.meshcast.io/restream). |
+   | Meshcast | Click **Connect Meshcast** and choose a stream in your browser. For manual RTMP, paste the server and key from [Meshcast Studio](https://app.meshcast.io/studio). |
    | Cloudflare Stream | The RTMPS key from a live input. Add your channels under **Outputs** in Cloudflare. |
    | Self-hosted SSN | The forwarded server URL and stream key from **OBS on another computer** on the other SSN. Keep the SSH tunnel open. |
    | SRT / MPEG-TS | The listener URL, such as `srt://host:9000`, and its passphrase if used. SSN connects as the caller. |
@@ -189,9 +189,18 @@ To send just one upload from home, follow [Self-host your multistream server](ht
 
 Allow upload bandwidth for each destination. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
 
-For [one upload to several channels](https://socialstream.ninja/docs/video-restreaming.html#relays), start just the relay. Check which channels it will publish to first. Meshcast and Cloudflare Stream can also show **Channels** in SSN if you set up **Channel controls** when adding or editing the destination.
+For [one upload to several channels](https://socialstream.ninja/docs/video-restreaming.html#relays), start just the relay. Check which channels it will publish to first. For manual Meshcast and Cloudflare Stream destinations, set up **Channel controls** to show **Channels** in SSN.
 
-Already sending video to Meshcast from OBS or VDO.Ninja? Open **Multistream > Monitor Meshcast**. Enter the stream ID and a [Meshcast token](https://app.meshcast.io/settings/api-tokens) restricted to that stream with `restreams:read`. This view checks channels about every 10 seconds while open. It needs no publishing key and sends no video. **Disconnect** clears the monitor without stopping the broadcast.
+### Connect Meshcast
+
+1. Choose **Add destination... > Meshcast > Connect Meshcast**. In your browser, select a stream and allow monitoring and publishing.
+2. To add or edit channels, click **Manage channels**. In SSApp, click **Save destination**.
+3. Click **Start**. Review the enabled channels and choose **Start broadcast**. SSApp sends one WHIP upload to Meshcast. With Passthrough it copies H.264 video and converts audio to Opus if needed.
+4. **Stop** ends the local upload. If reconnect protection keeps the channels live, use **End broadcast** to close them all. To add this permission or renew access, choose **Edit > Reconnect**.
+
+Already sending video to Meshcast from OBS or VDO.Ninja? Choose **Multistream > Monitor Meshcast > Connect Meshcast**. You can also choose **Use an API token** with a [token](https://app.meshcast.io/settings/api-tokens) restricted to your stream and `restreams:read`. **Disconnect** closes the monitor and leaves the broadcast running.
+
+[See the illustrated Meshcast guide](https://socialstream.ninja/docs/video-restreaming.html#meshcast).
 
 **Forwarding** means Meshcast is sending video. Check playback on the receiving platform. After disabling a channel, wait for **Off** to confirm the stop. If the status is unavailable or unconfirmed, check [Meshcast Restream](https://app.meshcast.io/restream).
 

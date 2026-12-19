@@ -37,6 +37,8 @@ class WhipOutput {
 
 	async connect(profile) {
 		if (typeof this.endpoint === 'function') {
+			if (this.preparing) return;
+			this.preparing = true;
 			try {
 				this.endpoint = await this.endpoint(this.controller.signal);
 			} catch (error) {

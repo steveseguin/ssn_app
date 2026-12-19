@@ -9962,8 +9962,14 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     return { message, signedIn };
 });
 
-ipcMain.handle('video-feed:destination-dashboard', (event, service) => {
+ipcMain.handle('video-feed:destination-dashboard', (event, service, stream) => {
     requireSourceListFrame(event);
+    if (service === 'Meshcast' && stream !== undefined) {
+        if (typeof stream !== 'string' || !/^[\w-]{1,128}$/.test(stream) || /^(pk_|mcapi_)/.test(stream)) {
+            throw Error('Choose a Meshcast stream.');
+        }
+        return shell.openExternal('https://app.meshcast.io/connect/destinations/' + stream);
+    }
     const dashboards = new Map([
         ['YouTube', 'https://studio.youtube.com/'],
         ['Twitch', 'https://dashboard.twitch.tv/settings/stream'],

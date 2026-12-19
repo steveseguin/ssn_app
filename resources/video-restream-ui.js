@@ -638,7 +638,7 @@ function cloudChannelsSection(closeLabel = 'Close') {
     return `<section data-cloud-channels hidden aria-label="Cloud channels">
         <div class="field-row">
             <strong></strong>
-            <a data-mesh-manage hidden target="_blank" rel="noopener noreferrer">Manage channels</a>
+            <button type="button" class="btn-secondary" data-mesh-manage hidden>Manage channels</button>
             <button type="button" class="btn-secondary" data-mesh-check hidden>Check stream</button>
             <button type="button" class="btn-secondary" data-refresh-channels>Refresh</button>
             <button type="button" class="btn-secondary" data-close-channels>${closeLabel}</button>
@@ -684,8 +684,8 @@ function meshcastSummary(plan) {
 
 function meshcastManager(link, stream) {
     link.hidden = !stream;
-    if (stream) link.href = 'https://app.meshcast.io/connect/destinations/' + encodeURIComponent(stream);
-    else link.removeAttribute('href');
+    link.onclick = stream ? () => ipcRenderer.invoke('video-feed:destination-dashboard', 'Meshcast', stream)
+        .catch(() => Toast.error('Meshcast', 'Could not open your browser.')) : null;
 }
 
 function setupMeshcastSignIn(modal, mode, connected, error) {
@@ -714,7 +714,7 @@ function setupMeshcastSignIn(modal, mode, connected, error) {
             }
         } finally {
             button.disabled = pending = false;
-            button.textContent = 'Connect Meshcast';
+            button.textContent = button.dataset.connected ? 'Reconnect' : 'Connect Meshcast';
         }
     };
 }
@@ -811,7 +811,7 @@ function setupCloudChannels(panel, monitor) {
         }
         section.hidden = false;
         section.querySelector('strong').textContent = entry.name;
-        meshcastManager(section.querySelector('[data-mesh-manage]'), entry.meshcast?.stream);
+        meshcastManager(section.querySelector('[data-mesh-manage]'), !monitor && entry.meshcast?.stream);
         const check = section.querySelector('[data-mesh-check]');
         check.hidden = !!monitor || !entry.meshcast;
         check.onclick = async () => {
@@ -902,7 +902,10 @@ function setupCloudChannels(panel, monitor) {
                         const warning = name === 'disable' ? 'This can stop a live broadcast.' : 'This can put you on air immediately.';
                         const question = text + ' ' + output.name + ' on ' + entry.service + '?';
                         if (entry.meshcast) {
-                            if (!await reviewMeshcast(question, warning, text) || !current()) return;
+                            clearTimeout(poll);
+                            const approved = await reviewMeshcast(question, warning, text);
+                            if (!current()) return;
+                            if (!approved || !button.isConnected) return show(entry);
                         } else if (!window.confirm(question + ' ' + warning)) return;
                         show(entry, { id: output.id, action: name, generation: output.generation });
                     };
@@ -1026,6 +1029,7 @@ function renderVideoDestinations(panel, status) {
         label.title = 'Restream log ID ' + entry.id.slice(0, 8);
         const service = entry.service || 'RTMP';
         const chunkcast = service === 'Chunkcast';
+        if (entry.meshcast) row.classList.add('restream-meshcast');
         const showService = !label.textContent.toLowerCase().includes(service.toLowerCase());
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label', showService ? entry.name + ' (' + service + ')' : entry.name);
@@ -1045,6 +1049,7 @@ function renderVideoDestinations(panel, status) {
             mode.title = 'Each start creates a new viewer link.';
         }
         if (direct && entry.rtmpAutoStart) mode.textContent += ' · Starts with OBS';
+        if (entry.meshcast) mode.textContent += ' · WHIP';
         label.append(mode);
         if (effective.mode === 'transcode') {
             const encoder = entry.active ? entry.activeEncoder : entry.encoder;
@@ -1282,7 +1287,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <div data-mesh-setup hidden>
                     <div class="field-row">
                         <button type="button" data-mesh-connect>Connect Meshcast</button>
-                        <a data-mesh-manage hidden target="_blank" rel="noopener noreferrer">Manage channels</a>
+                        <button type="button" class="btn-secondary" data-mesh-manage hidden>Manage channels</button>
                     </div>
                     <small data-mesh-summary class="field-hint"></small>
                     <small data-mesh-error role="alert" hidden></small>
@@ -1624,6 +1629,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const connection = mesh && (meshGrant || editing?.meshcast);
         form.querySelector('[data-mesh-setup]').hidden = !mesh;
         meshcastManager(form.querySelector('[data-mesh-manage]'), connection?.stream);
+        const connect = form.querySelector('[data-mesh-connect]');
+        connect.dataset.connected = connection ? 'yes' : '';
+        connect.textContent = connection ? 'Reconnect' : 'Connect Meshcast';
+        connect.classList.toggle('btn-secondary', !!connection);
         form.querySelector('[data-mesh-summary]').textContent = connection ?
             connection.label + ' · WHIP · Access ' + (Date.now() >= connection.expiresAt ? 'expired' :
                 'until ' + new Date(connection.expiresAt).toLocaleString()) : '';
@@ -1649,7 +1658,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         unlink.onchange();
         if (!editing && !modeChosen) form.elements.mode.value = srt || hosted || mesh || cloudflare ? 'passthrough' : 'auto';
         form.querySelector('[data-storage-help]').hidden = chunkcast || !!videoRestreamStatus?.canSave;
-        dashboard.hidden = !['Twitch', 'YouTube', 'Kick', 'Meshcast', 'Cloudflare Stream'].includes(service.value);
+        dashboard.hidden = !!connection || !['Twitch', 'YouTube', 'Kick', 'Meshcast', 'Cloudflare Stream'].includes(service.value);
         dashboard.textContent = mesh ? 'Open Meshcast Studio' : cloudflare ? 'Open Cloudflare' :
             service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';

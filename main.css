@@ -3673,6 +3673,8 @@ input:checked + .slider:before {
 }
 #multistream-page .restream-icon img { width: 100%; height: 100%; object-fit: contain; }
 #video-restream [data-destination-id] > .restream-identity { flex: 1 1 9rem; }
+#video-restream [data-destination-id].restream-meshcast > .restream-identity { flex-basis: 100%; }
+#video-restream [data-destination-id].restream-meshcast > button { margin: 0; }
 #video-restream .restream-viewer-links { display: grid; gap: 6px; }
 #video-restream .restream-viewer-links button { margin: 0; }
 #video-restream [data-channel-options][open], #multistream-page [data-cloud-channels] {
@@ -3727,7 +3729,7 @@ input:checked + .slider:before {
   #multistream-page .restream-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 24px; }
   #multistream-page #video-restream .restream-outputs { margin: 0; padding: 0 0 0 24px; border: 0; border-left: 1px solid var(--border-subtle); }
 }
-#video-restream [hidden], #restream-picker [hidden] { display: none !important; }
+#video-restream [hidden], #restream-picker [hidden], #meshcast-monitor [hidden] { display: none !important; }
 #restream-picker form, #restream-picker label { display: grid; gap: 6px; }
 #restream-picker form button, #restream-picker [data-refresh] { justify-self: start; }
 #restream-picker .modal-body { display: grid; gap: 14px; }
