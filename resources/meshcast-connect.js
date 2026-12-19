@@ -124,14 +124,14 @@ async function request(access, path, body, signal) {
 	throw Error('Meshcast is unavailable. Check your stream in Meshcast.');
 }
 
-async function preview(access) {
-	const data = await request(access, 'preflight?mode=broadcast&codec=h264');
+async function preview(access, signal) {
+	const data = await request(access, 'preflight?mode=broadcast&codec=h264', null, signal);
 	if (data.stream_id !== access.stream || data.mode !== 'broadcast' || !data.revision ||
 		!Array.isArray(data.enabled_destinations) || !Array.isArray(data.blocked_destinations)) {
 		throw Error('Meshcast could not verify the stream.');
 	}
-	const outputs = data.enabled_destinations.map(({ id, name, protocol }) => ({
-		id, name, protocol, blocked: data.blocked_destinations.find(row => row.id === id)?.reason || null,
+	const outputs = data.enabled_destinations.map(({ id, name, protocol, retry_generation }) => ({
+		id, name, protocol, generation: retry_generation, blocked: data.blocked_destinations.find(row => row.id === id)?.reason || null,
 	}));
 	return {
 		stream: access.stream, revision: data.revision, serverId: data.server_id,
@@ -142,4 +142,40 @@ async function preview(access) {
 	};
 }
 
-module.exports = { connect, accessFor, preview };
+async function broadcast(access, signal) {
+	const { broadcast } = await request(access, 'broadcast', null, signal);
+	if (broadcast === null) return null;
+	if (!broadcast?.lease_id || !['live', 'holding', 'stopping', 'ended'].includes(broadcast.phase)) {
+		throw Error('Check broadcast status in Meshcast.');
+	}
+	return { leaseId: broadcast.lease_id, phase: broadcast.phase, deadline: broadcast.deadline };
+}
+
+async function endBroadcast(access, leaseId) {
+	if (!access.scopes.includes('broadcasts:end') || !leaseId) throw Error('Check broadcast permissions in Meshcast.');
+	const result = await request(access, 'broadcast/stop', { lease_id: leaseId });
+	if (!result?.stopping) throw Error('Check broadcast status in Meshcast.');
+}
+
+// Ask for a one-use URL only when the encoder has a video header. Meshcast
+// revalidates the approved revision, server and codec when issuing each URL.
+async function ticket(access, plan, signal) {
+	let revision = plan.revision;
+	if (plan.leaseId) {
+		const lease = await broadcast(access, signal);
+		if (lease?.leaseId !== plan.leaseId || lease.phase !== 'holding') throw Error('Review the Meshcast broadcast again.');
+		const latest = await preview(access, signal);
+		if (!latest.ready || latest.serverId !== plan.serverId || !latest.reconnectProtection ||
+			JSON.stringify(latest.outputs) !== JSON.stringify(plan.outputs)) throw Error('Review the Meshcast channels again.');
+		revision = latest.revision;
+	}
+	const result = await request(access, 'whip', { revision, server_id: plan.serverId, codec: 'h264' }, signal);
+	const prefix = ORIGIN + '/api/gateway/whip/wt_';
+	if (result?.stream_id !== access.stream || result.server_id !== plan.serverId ||
+		!result.whip_url?.startsWith(prefix) || !/^[\w-]{43}$/.test(result.whip_url.slice(prefix.length))) {
+		throw Error('Meshcast did not return a valid publishing address.');
+	}
+	return result.whip_url;
+}
+
+module.exports = { connect, accessFor, preview, ticket, broadcast, endBroadcast };

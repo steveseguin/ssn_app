@@ -10083,6 +10083,8 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             break;
         case 'cloud-channels': return relay.cloudChannels(data);
         case 'meshcast-preview': return relay.previewMeshcast(data);
+        case 'meshcast-review': return relay.reviewMeshcast(key, data);
+        case 'meshcast-broadcast': return relay.meshcastBroadcast(data);
         case 'add':
         case 'edit':
             if (action === 'edit' && !data.id) throw Error('Destination not found.');
@@ -10094,7 +10096,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
         case 'choose-ffmpeg': await relay.chooseFFmpeg(mainWindow); break;
         case 'start':
             if (service.videoFeeds.feeds.get(key)?.session && !service.isRunning()) await service.start();
-            relay.start(key, data.id);
+            relay.start(key, data.id, undefined, relay.takeMeshcastReview(key, data));
             break;
         case 'stop': relay.stop(key, data.id); break;
         default: throw new Error('Unknown restream action.');

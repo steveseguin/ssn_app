@@ -770,6 +770,37 @@ class VideoRestream {
 		return preview;
 	}
 
+	async reviewMeshcast(key, data) {
+		const plan = await this.previewMeshcast(data);
+		if (!plan.ready) return plan;
+		this.meshcastReviews ??= new Map();
+		const approval = randomUUID();
+		this.meshcastReviews.set(data.id, { approval, key, revision: data.revision, plan, expires: Date.now() + 60000 });
+		return { ...plan, approval };
+	}
+
+	takeMeshcastReview(key, { id, approval }) {
+		if (!approval) return;
+		const review = this.meshcastReviews?.get(id);
+		const entry = this.saved.find(row => row.id === id);
+		if (!entry?.meshcast || review?.approval !== approval || review.key !== key ||
+			review.revision !== this.revision(entry) || review.expires <= Date.now()) throw Error('Review the Meshcast stream again.');
+		this.meshcastReviews.delete(id);
+		return review.plan;
+	}
+
+	async meshcastBroadcast({ id, revision, leaseId }) {
+		const entry = this.saved.find(row => row.id === id);
+		if (!entry?.meshcast || revision !== this.revision(entry)) throw Error('Review the Meshcast destination again.');
+		const access = this.channelAccess(entry);
+		const api = require('./meshcast-connect');
+		if (leaseId === undefined) return api.broadcast(access);
+		const job = this.jobs.get(id);
+		await api.endBroadcast(access, leaseId);
+		if (job && this.jobs.get(id)?.runId === job.runId) this.stop(job.key, id);
+		return { phase: 'stopping' };
+	}
+
 	saveDestination({ name, service, server, key, quality, encoder, channels }, id, grant) {
 		const current = id === undefined ? null : this.saved.find(entry => entry.id === id);
 		if (id !== undefined && !current) throw Error('Destination not found.');
@@ -1174,7 +1205,16 @@ class VideoRestream {
 		const error = job.child.mediaError;
 		let delay = 0;
 		let action = '';
-		if (job.youtubeUpload) {
+		if (job.meshcast && reason === 'Connection lost') {
+			if (!job.whip?.connected || job.input.recoveryTimer) return false;
+			if (job.seconds - job.startSeconds >= 60) job.retryStep = 0;
+			if (job.retryStep >= 3) return false;
+			delay = [2, 5, 10][job.retryStep++];
+			job.retryReason = reason;
+			job.retrySince ??= performance.now();
+			this.results.set(job.id, { key: job.key, message: 'Reconnecting to Meshcast' });
+			this.notify();
+		} else if (job.youtubeUpload) {
 			if (job.rejected || (error && !transientUploadError(error))) return false;
 			if (job.seconds - job.startSeconds >= 60) job.retryStep = 0;
 			// An ingest server may disconnect before our queue fills. A burst of
@@ -1318,8 +1358,8 @@ class VideoRestream {
 		const owner = web && !feed.session ? this.service.videoFeeds.getSourceOwner?.(feed) : null;
 		if (web && !feed.session && feed.platform && (!owner || owner.isDestroyed())) throw Error('Activate this source before restreaming.');
 		const chunkcast = entry.service === 'Chunkcast';
-		const url = chunkcast ? null : this.destinationUrl(entry);
-		const urlId = chunkcast ? id : publishingUrlId(url);
+		const url = chunkcast || entry.meshcast ? null : this.destinationUrl(entry);
+		const urlId = entry.meshcast ? 'meshcast:' + entry.meshcast.stream : chunkcast ? id : publishingUrlId(url);
 		// Older lists can contain the same publishing URL under different destination IDs.
 		for (const job of this.jobs.values()) {
 			if (job !== previousJob && job.urlId === urlId) throw Error('This destination is already in use.');
@@ -1328,10 +1368,13 @@ class VideoRestream {
 		return { entry, direct, encoder, web, feed, owner, chunkcast, url, urlId, quality };
 	}
 
-	start(key, id, previousJob) {
+	start(key, id, previousJob, meshcast = previousJob?.meshcast) {
 		const { entry, direct, encoder, web, feed, owner, chunkcast, url, urlId, quality } = this.checkStart(key, id, previousJob);
+		if (entry.meshcast && (!meshcast?.ready || meshcast.stream !== entry.meshcast.stream)) {
+			throw Error('Review the Meshcast channels before starting.');
+		}
 		const auto = quality.mode === 'auto';
-		const whip = entry.service === 'WHIP';
+		const whip = entry.service === 'WHIP' || !!entry.meshcast;
 		const srt = entry.service === 'SRT';
 		const WhipOutput = whip && require('./whip-output').WhipOutput;
 		const ChunkcastOutput = chunkcast && require('./chunkcast-output').ChunkcastOutput;
@@ -1377,7 +1420,7 @@ class VideoRestream {
 			] : [
 				'-flvflags', 'no_duration_filesize',
 				...(whip ? ['-flush_packets', '1'] : ['-rw_timeout', String(UPLOAD_TIMEOUT_SECONDS * 1000000)]),
-				...(url.toLowerCase().startsWith('rtmps:') ? ['-tls_verify', '1'] : []), '-f', 'flv', whip ? 'pipe:1' : url,
+				...(url?.toLowerCase().startsWith('rtmps:') ? ['-tls_verify', '1'] : []), '-f', 'flv', whip ? 'pipe:1' : url,
 			]),
 		], 'pipe', reason => {
 			// A broken pipe during shutdown must not mask a credential, TLS or codec rejection.
@@ -1408,7 +1451,7 @@ class VideoRestream {
 			id, key, urlId, input, child, audioMode, pinned: !!entry.sourceHeight, videoEncoder: selected,
 			// Audio and hardware encoder fallbacks can happen in either order.
 			...(chunkcast && { forceAac, useCpu: previousJob?.useCpu }),
-			youtubeUpload, pipe: child.stdin,
+			youtubeUpload, meshcast, pipe: child.stdin,
 			retryStep: previousJob?.retryStep || 0, retrySince: previousJob?.retrySince, retryReason: previousJob?.retryReason,
 			service: entry.service, ingestKbps: INGEST_KBPS.get(entry.service),
 			transport: chunkcast ? 'Chunkcast' : whip ? 'WHIP' : srt ? 'SRT' : new URL(url).protocol.slice(0, -1).toUpperCase(),
@@ -1478,8 +1521,14 @@ class VideoRestream {
 				this.finish(job, message, true);
 			});
 		} else if (whip) {
-			const [endpoint, token] = url.split('\n');
+			const api = meshcast && require('./meshcast-connect');
+			const [endpoint, token] = meshcast ? [signal => api.ticket(this.channelAccess(entry), meshcast, signal)] : url.split('\n');
 			job.whip = new WhipOutput(child.stdout, endpoint, token, () => {
+				if (meshcast?.reconnectProtection && entry.meshcast.scopes.includes('restreams:read')) {
+					api.broadcast(this.channelAccess(entry), job.whip.controller.signal).then(current => {
+						if (this.jobs.get(id) === job && current?.phase === 'live') meshcast.leaseId = current.leaseId;
+					}).catch(() => {});
+				}
 				if (job.monitor) this.checkProgress(job);
 			}, message => {
 				if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
@@ -1648,7 +1697,7 @@ class VideoRestream {
 	stop(key, id) {
 		const job = this.jobs.get(id);
 		if (!job || job.key !== key || job.stopping) return;
-		if (job.waitingToReconnect || job.chunkcast) return this.finish(job, 'Stopped');
+		if (job.waitingToReconnect || job.chunkcast || job.meshcast) return this.finish(job, 'Stopped');
 		// An EOF lets FFmpeg finish the RTMP publish. A stuck socket still has
 		// a deadline, and the destination remains occupied until it stops.
 		job.stopping = true;

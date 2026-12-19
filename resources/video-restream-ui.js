@@ -898,9 +898,12 @@ function setupCloudChannels(panel, monitor) {
                     button.dataset.channelAction = name;
                     button.textContent = text;
                     button.setAttribute('aria-label', text + ' ' + output.name);
-                    button.onclick = () => {
+                    button.onclick = async () => {
                         const warning = name === 'disable' ? 'This can stop a live broadcast.' : 'This can put you on air immediately.';
-                        if (!window.confirm(text + ' ' + output.name + ' on ' + entry.service + '? ' + warning)) return;
+                        const question = text + ' ' + output.name + ' on ' + entry.service + '?';
+                        if (entry.meshcast) {
+                            if (!await reviewMeshcast(question, warning, text) || !current()) return;
+                        } else if (!window.confirm(question + ' ' + warning)) return;
                         show(entry, { id: output.id, action: name, generation: output.generation });
                     };
                     row.append(button);
@@ -1112,6 +1115,11 @@ function renderVideoDestinations(panel, status) {
             const channelsButton = actionButton('channels', 'Channels');
             channelsButton.className = 'btn-secondary';
             channelsButton.title = 'Check or change the channels receiving this stream on ' + service + '.';
+        }
+        if (entry.meshcast?.scopes.includes('broadcasts:end')) {
+            const end = actionButton('meshcast-end', 'End broadcast');
+            end.className = 'btn-secondary';
+            end.title = 'End the whole Meshcast broadcast, including reconnect protection.';
         }
         if (entry.active && chunkcast && !elsewhere) {
             if (entry.hasViewerLink) {
@@ -1718,21 +1726,61 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     function actionError(err) {
         return String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '');
     }
+    async function reviewStarts(ids) {
+        const approved = new Map();
+        for (const id of ids) {
+            const entry = videoRestreamStatus.destinations.find(item => item.id === id);
+            if (!entry?.meshcast) continue;
+            const plan = await ipcRenderer.invoke('video-feed:restream', 'meshcast-review', key, { id, revision: entry.revision });
+            if (!panel.isConnected || !await reviewMeshcast(plan.ready ? 'Start ' + entry.name + '?' : 'Check Meshcast',
+                meshcastSummary(plan), plan.ready && 'Start broadcast') || !panel.isConnected) return null;
+            approved.set(id, plan.approval);
+        }
+        return approved;
+    }
+    async function endBroadcast(id) {
+        const entry = videoRestreamStatus.destinations.find(item => item.id === id);
+        if (!entry?.meshcast) return;
+        const call = leaseId => ipcRenderer.invoke('video-feed:restream', 'meshcast-broadcast', key, { id, revision: entry.revision, leaseId });
+        const current = await call();
+        if (!panel.isConnected) return;
+        if (!current || current.phase === 'ended') return Toast.success('Meshcast', 'No active broadcast reported.');
+        if (current.phase !== 'stopping') {
+            if (!await reviewMeshcast('End broadcast on Meshcast?', entry.name + ' · ' + entry.meshcast.stream +
+                '\nThis ends every channel and cancels reconnect protection, even if another app is sending video.', 'End broadcast')) return;
+            await call(current.leaseId);
+        }
+        for (let i = 0; i < 5 && panel.isConnected; i++) {
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            const latest = await call();
+            if (!latest || latest.phase === 'ended') return Toast.success('Meshcast', 'Broadcast ended.');
+            if (latest.leaseId !== current.leaseId) throw Error('A different broadcast is running. Check Meshcast.');
+        }
+        throw Error('Stop requested. Check Meshcast to confirm the broadcast ended.');
+    }
     async function run(action, data) {
         if (busy) return;
         busy = true;
         panel.updateSessionChoice?.();
         error.textContent = '';
         try {
+            if (action === 'meshcast-end') return await endBroadcast(data.id);
+            if (action === 'start') {
+                const approvals = await reviewStarts([data.id]);
+                if (!approvals) return;
+                data.approval = approvals.get(data.id);
+            }
             if (action === 'start-all' || action === 'stop-all') {
                 // Snapshot eligible rows before the first status update rebuilds the list.
                 const single = action === 'start-all' ? 'start' : 'stop';
                 const buttons = panel.querySelectorAll('[data-destinations] [data-action="' + single + '"]:enabled');
+                const approvals = single === 'start' ? await reviewStarts(Array.from(buttons, button => button.dataset.id)) : new Map();
+                if (!approvals) return;
                 const failures = [];
                 for (const button of buttons) {
                     const id = button.dataset.id;
                     try {
-                        const status = await ipcRenderer.invoke('video-feed:restream', single, key, { id });
+                        const status = await ipcRenderer.invoke('video-feed:restream', single, key, { id, approval: approvals.get(id) });
                         updateVideoRestreamStatus(status);
                     } catch (err) {
                         const name = videoRestreamStatus.destinations.find(entry => entry.id === id)?.name || 'Destination';

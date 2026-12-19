@@ -12,6 +12,7 @@ class WhipOutput {
 	constructor(stream, endpoint, token, ready, fail) {
 		this.stream = stream;
 		this.endpoint = endpoint;
+		this.managed = typeof endpoint === 'function';
 		this.headers = token ? { Authorization: 'Bearer ' + token } : {};
 		this.controller = new AbortController();
 		this.ready = ready;
@@ -35,6 +36,15 @@ class WhipOutput {
 	}
 
 	async connect(profile) {
+		if (typeof this.endpoint === 'function') {
+			try {
+				this.endpoint = await this.endpoint(this.controller.signal);
+			} catch (error) {
+				if (!this.closed) this.fail(error.message);
+				return;
+			}
+			if (this.closed) return;
+		}
 		this.timer = setTimeout(() => this.fail('WHIP connection timed out.'), 20000);
 		const local = ['127.0.0.1', 'localhost'].includes(new URL(this.endpoint).hostname);
 		const peer = this.peer = new RTCPeerConnection({
@@ -70,6 +80,7 @@ class WhipOutput {
 		});
 		if (!res.ok) {
 			await res.body?.cancel();
+			if (this.managed) return this.fail('Meshcast declined this start. Review the stream and try again.');
 			return this.fail('WHIP server returned HTTP ' + res.status + '. Check the endpoint and bearer token.');
 		}
 		const location = res.headers.get('location');
