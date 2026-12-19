@@ -5063,6 +5063,9 @@ ipcMain.handle('ssapp:apply-chat-preset', async (event, preset, design) => {
         JSON.stringify(preset) + ',' + JSON.stringify(design) + ')');
 });
 
+const isBaseM1 = process.platform === 'darwin' && process.arch === 'arm64' &&
+    os.cpus()[0]?.model === 'Apple M1';
+
 ipcMain.handle('ssapp:get-environment', async () => {
     let hasFallback = false;
     try {
@@ -5075,6 +5078,7 @@ ipcMain.handle('ssapp:get-environment', async () => {
         isPackaged: app.isPackaged,
         preferLocalAssets: !!(preferLocalAssetsFlag && hasFallback),
         hasFallbackBundle: hasFallback,
+        ...(isBaseM1 ? { prepareKokoro: true, kokoroPrepareLimit: 192 } : {}),
         localWebSocketEnabled: !!wsServer.server,
         localWebSocketPort: wsServer.port,
         localWebSocketHost: wsServer.host,
@@ -19703,7 +19707,34 @@ ipcMain.handle('stt:get-diagnostics', async (event) => {
     };
 });
 
+// Keep longer preparations off the shared worker when another speech window
+// is open. Only count windows that have actually used this worker.
+const m1SpeechClients = isBaseM1 ? new Set() : null;
+function trackM1SpeechClient(sender) {
+    const id = sender.id;
+    if (m1SpeechClients.has(id)) return;
+    m1SpeechClients.add(id);
+    sender.once('destroyed', () => m1SpeechClients.delete(id));
+}
+
 ipcMain.handle("tts", async (event, data) => {
+    if (isBaseM1) {
+        trackM1SpeechClient(event.sender);
+        // Preparations may only borrow an already warm, idle worker.
+        if (data?.settings?.prepareIfIdle === true) {
+            if (!ttsWorker || !ttsWorkerModelLoadCount || ttsActiveRequest || ttsQueue.length ||
+                (data.text?.length > 96 && m1SpeechClients.size > 1)) return null;
+            return enqueueTtsRequest(data, false, event.sender.id);
+        }
+        // Only supersede speculative work for this same dock. A matching line
+        // can use the result, and other clients keep their place in the queue.
+        const active = ttsActiveRequest;
+        if (active?.preparingFor === event.sender.id && !ttsQueue.length && !sameKokoroLine(active.data, data)) {
+            try {
+                ttsWorker.postMessage({ cancelPreparation: active.id });
+            } catch (_) { } // A worker shutting down must not prevent enqueueing the new line.
+        }
+    }
     return enqueueTtsRequest(data);
 });
 
@@ -19731,6 +19762,7 @@ function isTrustedSystemTtsSender(event) {
 ipcMain.handle('tts:inference', (event, data) => {
     if (!isTrustedSystemTtsSender(event) || ttsQueue.length >= 8) return null;
     const request = require('./resources/tts-inference').parseRequest(data);
+    if (isBaseM1 && request?.ids) trackM1SpeechClient(event.sender);
     return request ? enqueueTtsRequest(request, true) : null;
 });
 
@@ -19836,6 +19868,7 @@ function createTtsWorker() {
     });
 
     ttsWorker = worker;
+    if (isBaseM1) ttsWorkerModelLoadCount = 0;
 
     worker.on('message', (result) => {
         handleTtsWorkerMessage(worker, result);
@@ -19856,7 +19889,7 @@ function createTtsWorker() {
 
         const error = new Error(code === 0 ? 'TTS worker exited unexpectedly' : `TTS worker exited with code ${code}`);
         console.error("TTS Worker Error:", error);
-        failActiveTtsRequest(error);
+        recoverInterruptedTtsRequest(error);
         scheduleNextTtsRequest();
     });
 
@@ -19894,6 +19927,11 @@ function handleTtsWorkerMessage(worker, result) {
     }
 
     ttsActiveRequest = null;
+    if (result.cancelled && request.preparingFor) {
+        request.resolve(null);
+        scheduleNextTtsRequest();
+        return;
+    }
     if (!request.inference || result.inference?.samples) ttsCompletedRequestCount += 1;
     if (result && Number.isFinite(result.modelLoadCount)) {
         ttsWorkerModelLoadCount = result.modelLoadCount;
@@ -19922,13 +19960,27 @@ function handleTtsWorkerCrash(worker, error) {
     ttsWorker = null;
     const normalizedError = normalizeTtsError(error, 'TTS worker crashed');
     console.error("TTS Worker Error:", normalizedError);
-    failActiveTtsRequest(normalizedError);
+    recoverInterruptedTtsRequest(normalizedError);
 
     try {
         worker.terminate();
     } catch (_) { }
 
     scheduleNextTtsRequest();
+}
+
+// A bundled line reaches the dock only when the worker returns its complete
+// WAV. Preserve its place on one unexpected worker loss. Speculative lines
+// already have a dock fallback and inference uploads may have been transferred.
+function recoverInterruptedTtsRequest(error) {
+    const request = ttsActiveRequest;
+    if (!isBaseM1 || ttsWorkerShuttingDown || !request || request.inference || request.preparingFor || request.retried) {
+        failActiveTtsRequest(error);
+        return;
+    }
+    ttsActiveRequest = null;
+    request.retried = true;
+    ttsQueue.unshift(request);
 }
 
 function failActiveTtsRequest(error) {
@@ -19946,6 +19998,7 @@ function scheduleNextTtsRequest() {
 }
 
 function processTtsQueue() {
+    if (ttsWorkerShuttingDown && isBaseM1) return;
     if (ttsActiveRequest || ttsQueue.length === 0) return;
 
     const request = ttsQueue.shift();
@@ -19973,11 +20026,12 @@ function processTtsQueue() {
     }
 }
 
-function enqueueTtsRequest(data, inference = false) {
+function enqueueTtsRequest(data, inference = false, preparingFor = null) {
     return new Promise((resolve, reject) => {
         ttsQueue.push({
             id: ++ttsRequestId,
             inference,
+            preparingFor,
             data,
             resolve,
             reject
@@ -19995,6 +20049,25 @@ function getTtsDiagnosticsSnapshot() {
         completedRequestCount: ttsCompletedRequestCount,
         workerModelLoadCount: ttsWorkerModelLoadCount
     };
+}
+
+// Terminating a worker inside ONNX Runtime can abort Electron on the M1.
+// Let the active call return after closing windows. Never drain queued speech
+// or keep Quit waiting indefinitely for an unresponsive worker.
+function waitForTtsOnQuit(worker) {
+    return new Promise(resolve => {
+        const done = () => {
+            clearTimeout(timer);
+            worker.off('message', done);
+            worker.off('error', done);
+            worker.off('exit', done);
+            resolve();
+        };
+        const timer = setTimeout(done, 15000);
+        worker.once('message', done);
+        worker.once('error', done);
+        worker.once('exit', done);
+    });
 }
 
 function shutdownTtsWorker() {
@@ -20162,6 +20235,7 @@ async function prepareAppQuit() {
     if (desktopUpdater?.closing) return;
     const installUpdate = desktopUpdater?.beginQuit();
     app.isQuitting = true;
+    if (isBaseM1) ttsWorkerShuttingDown = true;
     markStabilitySessionGraceful('quitApp');
     const skipUserSessionPersistence = shouldSuppressCurrentUserSessionPersistence();
 
@@ -20318,6 +20392,9 @@ async function prepareAppQuit() {
         try {
             tray.destroy();
         } catch (e) { }
+    }
+    if (isBaseM1 && ttsActiveRequest && ttsWorker) {
+        await waitForTtsOnQuit(ttsWorker);
     }
     const restartUpdatedMac = installUpdate && await installUpdate();
     if (isMac) macQuitReady = true;

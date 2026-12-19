@@ -83,10 +83,52 @@ function node(type, inputs, output, attribute, values) {
 	return bytes(1, join(parts));
 }
 
-function rewriteGraph(graph, mode) {
+// On the pinned desktop M1 graph, fold the fixed uint8 weight transpose once.
+// The Flatten below still receives [out, kernel, channels]. Preserve the original
+// tensor's name and all non-shape fields. No floating-point work or re-quantization.
+function prepareKokoroWeight(field, pending) {
+	const params = Array.from(fields(field.value));
+	const name = decoder.decode(params.find(p => p.id === 8)?.value);
+	if (!pending.delete(name)) return field.raw;
+
+	const shape = params.filter(p => p.id === 1);
+	const [out, channels, kernel] = shape.map(p => p.value);
+	const data = params.find(p => p.id === 9)?.value;
+	if (shape.length !== 3 || params.find(p => p.id === 2)?.value !== 2 ||
+		!data || out * channels * kernel !== data.length) throw Error('Unexpected Kokoro convolution weight');
+
+	// The two dimension varints can have different lengths, but together
+	// occupy exactly the same bytes after swapping.
+	const offset = shape[1].raw.byteOffset - field.raw.byteOffset;
+	if (shape[1].raw.byteOffset + shape[1].raw.length !== shape[2].raw.byteOffset) {
+		throw Error('Unexpected Kokoro dimension layout');
+	}
+	// Write directly into the final graph. Holding a second copy of all
+	// transposed tensors until assembly would cost about 48 MiB on the M1.
+	const start = data.byteOffset - field.raw.byteOffset;
+	return {
+		length: field.raw.length,
+		writeWeight(result) {
+			result.set(field.raw.subarray(0, start));
+			result.set(field.raw.subarray(start + data.length), start + data.length);
+			result.set(shape[2].raw, offset);
+			result.set(shape[1].raw, offset + shape[2].raw.length);
+			let dst = start;
+			for (let row = 0; row < data.length; row += channels * kernel) {
+				for (let k = 0; k < kernel; k++) {
+					for (let i = row + k; i < row + channels * kernel; i += kernel) result[dst++] = data[i];
+				}
+			}
+		}
+	};
+}
+
+function rewriteGraph(graph, mode, nativeStft) {
 	const parts = [], constants = new Map();
 	let count = 0;
-	let reuseCenter = mode === 'kokoro';
+	let transforms = 0;
+	const pending = mode === 'kokoro-m1' ? new Set() : null;
+	let reuseCenter = mode === 'kokoro' || !!pending;
 	function constant(...values) {
 		const key = values.join(',');
 		if (!constants.has(key)) {
@@ -97,9 +139,19 @@ function rewriteGraph(graph, mode) {
 		return constants.get(key);
 	}
 	for (const field of fields(graph)) {
-		if (field.id !== 1) { parts.push(field.raw); continue; }
+		if (field.id !== 1) {
+			parts.push(pending?.size && field.id === 5 ? prepareKokoroWeight(field, pending) : field.raw);
+			continue;
+		}
 		const info = Array.from(fields(field.value));
 		const type = decoder.decode(info.find(f => f.id === 4)?.value);
+		if (nativeStft && type === 'STFT') {
+			// The isolated M1 helper registers this operator only for the pinned graph.
+			const body = info.map(f => f.id === 4 ? bytes(4, 'KokoroSTFT') : f.raw);
+			parts.push(bytes(1, join([...body, bytes(7, 'ssapp.kokoro')])));
+			transforms++;
+			continue;
+		}
 		// The pinned Kitten 0.8 graphs seed both noise operators by node
 		// index. Only remove slices after the last one.
 		if (type === 'RandomNormalLike') reuseCenter = true;
@@ -138,11 +190,14 @@ function rewriteGraph(graph, mode) {
 			windows.push(name);
 		}
 		parts.push(node('Concat', windows, prefix + 'x', 'axis', 1));
-		// ORT constant-folds [out, channels, kernel] to [out, kernel*channels].
-		parts.push(node('Transpose', [w], prefix + 'wt', 'perm', [0, 2, 1]));
-		parts.push(node('Flatten', [prefix + 'wt'], prefix + 'w'));
+		// ORT normally folds the transpose. Only the M1 loader does this directly.
+		if (pending) pending.add(decoder.decode(w));
+		else parts.push(node('Transpose', [w], prefix + 'wt', 'perm', [0, 2, 1]));
+		parts.push(node('Flatten', [pending ? w : prefix + 'wt'], prefix + 'w'));
 		parts.push(node('MatMulInteger', [prefix + 'w', prefix + 'x', wZero, xZero], output));
 	}
+	if (nativeStft && transforms !== 1) throw Error('Unexpected Kokoro STFT layout');
+	if (pending?.size) throw Error('Missing Kokoro convolution weight');
 	if (!count) throw Error('No matching speech convolutions');
 	return parts;
 }
@@ -188,15 +243,25 @@ function shareEncoderWeights(graph, mode) {
 	return parts;
 }
 
-function optimizeSpeechGraph(input, mode) {
+function optimizeSpeechGraph(input, mode, nativeStft = false) {
+	if (nativeStft && mode !== 'kokoro-m1') throw Error('Unexpected native speech model');
 	const parts = [];
 	for (const field of fields(input)) {
 		if (field.id !== 7) { parts.push(field.raw); continue; }
 		const graph = mode === 'kitten2' || mode === 'paradee' ?
-			shareEncoderWeights(field.value, mode) : rewriteGraph(field.value, mode);
+			shareEncoderWeights(field.value, mode) : rewriteGraph(field.value, mode, nativeStft);
 		parts.push([58, ...varint(graph.reduce((n, b) => n + b.length, 0))], ...graph);
 	}
-	return join(parts);
+	if (mode !== 'kokoro-m1') return join(parts);
+	if (nativeStft) parts.push(bytes(8, join([bytes(1, 'ssapp.kokoro'), [16, 1]])));
+	const result = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	let offset = 0;
+	for (const p of parts) {
+		if (p.writeWeight) p.writeWeight(result.subarray(offset, offset + p.length));
+		else result.set(p, offset);
+		offset += p.length;
+	}
+	return result;
 }
 
 module.exports = { optimizeSpeechGraph };

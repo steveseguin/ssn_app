@@ -144,7 +144,16 @@ async function run() {
 			{ name: 'speech with steady background noise', path: noisyPath, expectSpeech: true, fullLifecycle: false },
 			{ name: 'background noise without speech', path: noiseOnlyPath, expectSpeech: false, fullLifecycle: false },
 		];
-		for (const variant of variants) await runE2e(variant);
+		// A recognition miss should not hide failures in later speech or noise controls.
+		const failures = [];
+		for (const variant of variants) {
+			try {
+				await runE2e(variant);
+			} catch (error) {
+				failures.push(error.message);
+			}
+		}
+		if (failures.length) throw new Error(failures.join('\n'));
 		console.log('\n[cohost-stt-matrix] PASS all audio fixtures');
 	} finally {
 		const resolvedTempRoot = path.resolve(os.tmpdir()) + path.sep;

@@ -10,6 +10,15 @@ const modelPath = workerData.appPath;
 const MODEL_SHA256 = '0d55b15d4b735d61a21b0105136bc81b8768c4db94753193c19354fa863cd556';
 let ttsModelPromise = null;
 let ttsModelLoadCount = 0;
+let nativeHelper = null;
+let nativeDisabled = false;
+let preparing = null;
+
+function inferNative(feeds) {
+	// A cancellation can arrive during phonemization, before the helper is busy.
+	if (preparing?.cancelled) throw new Error('Preparation cancelled');
+	return nativeHelper.infer(feeds);
+}
 
 async function loadKokoro() {
 	const { KokoroTTS } = require('kokoro-js');
@@ -20,18 +29,43 @@ async function loadKokoro() {
 		const kokoro = createRequire(require.resolve('kokoro-js'));
 		const { AutoConfig, AutoTokenizer, StyleTextToSpeech2Model } = kokoro('@huggingface/transformers');
 		const ort = createRequire(kokoro.resolve('@huggingface/transformers'))('onnxruntime-node');
-		const bytes = await fs.readFile(path.join(modelPath, 'onnx', 'model_quantized.onnx'));
+		const isM1 = process.platform === 'darwin' && process.arch === 'arm64' &&
+			ort.env?.versions?.node === '1.21.0' && require('node:os').cpus()[0]?.model === 'Apple M1';
+		const file = path.join(modelPath, 'onnx', 'model_quantized.onnx');
+		// This dedicated worker handles one request at a time.
+		const bytes = isM1 ? require('node:fs').readFileSync(file) : await fs.readFile(file);
 		if (createHash('sha256').update(bytes).digest('hex') === MODEL_SHA256) {
 			const { optimizeSpeechGraph } = require('./resources/tts-cpu-graph');
 			const [config, tokenizer] = await Promise.all([
 				AutoConfig.from_pretrained(modelPath),
 				AutoTokenizer.from_pretrained(modelPath),
 			]);
-			session = await ort.InferenceSession.create(optimizeSpeechGraph(bytes, 'kokoro'), {
+			const createSession = mode => ort.InferenceSession.create(optimizeSpeechGraph(bytes, mode), {
 				executionProviders: ['cpu'],
-				graphOptimizationLevel: 'all',
+				graphOptimizationLevel: mode === 'kokoro-m1' ? 'disabled' : 'all',
 				extra: { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } },
 			});
+			// Avoid the costly graph optimization pass only for this verified graph.
+			if (isM1) {
+				if (!nativeDisabled) {
+					try {
+						const helper = await require('./resources/kokoro-m1').open(bytes);
+						if (helper) {
+							nativeHelper = helper;
+							return new KokoroTTS(inferNative, tokenizer);
+						}
+					} catch (error) {
+						nativeDisabled = true;
+						console.warn('[TTS] M1 helper unavailable, using the existing CPU session:', error.message);
+					}
+				}
+				try {
+					session = await createSession('kokoro-m1');
+				} catch (error) {
+					console.warn('[TTS] Retrying with the standard Kokoro graph:', error.message);
+				}
+			}
+			if (!session) session = await createSession('kokoro');
 			return new KokoroTTS(new StyleTextToSpeech2Model(config, { model: session }, {}), tokenizer);
 		}
 	} catch (error) {
@@ -50,6 +84,21 @@ function getTtsModel() {
 		});
 	}
 	return ttsModelPromise;
+}
+
+async function generateNative(tts, text, options) {
+	try {
+		return await tts.generate(text, options);
+	} catch (error) {
+		if (preparing?.cancelled) return;
+		if (!nativeHelper.failure) throw error;
+		// Retry the whole line once. No partial audio has been sent to the dock.
+		console.warn('[TTS] M1 helper failed, retrying on CPU:', nativeHelper.failure.message);
+		nativeHelper = null;
+		nativeDisabled = true;
+		ttsModelPromise = null;
+		return (await getTtsModel()).generate(text, options);
+	}
 }
 
 // Function to convert to WAV format
@@ -90,6 +139,13 @@ function convertToWav(samples, sampleRate = 44100) {
 }
 
 parentPort.on('message', async (message) => {
+	if (message?.cancelPreparation != null) {
+		if (nativeHelper && preparing?.id === message.cancelPreparation) {
+			preparing.cancelled = true;
+			nativeHelper.cancel();
+		}
+		return;
+	}
 	const id = message?.id;
 	const data = message?.data || message;
 	try {
@@ -100,14 +156,22 @@ parentPort.on('message', async (message) => {
 		}
 		const tts = await getTtsModel();
 		const settings = data.settings || {};
-		const audio = await tts.generate(data.text, {
+		const options = {
 			voice: settings.voice || settings.voiceName || 'af_aoede',
 			speed: settings.speed || settings.rate || 1,
-		});
+		};
+		if (nativeHelper && settings.prepareIfIdle) preparing = { id, cancelled: false };
+		const audio = nativeHelper ? await generateNative(tts, data.text, options) : await tts.generate(data.text, options);
+		if (preparing?.cancelled) {
+			parentPort.postMessage({ id, cancelled: true });
+			return;
+		}
 		const wavBuffer = convertToWav(audio.audio, audio.sampling_rate);
 		parentPort.postMessage({ id, wavBuffer, modelLoadCount: ttsModelLoadCount }, [wavBuffer.buffer]);
 	} catch (error) {
 		console.error('[TTS] Worker error:', error);
 		parentPort.postMessage({ id, error: error?.message || String(error), modelLoadCount: ttsModelLoadCount });
+	} finally {
+		preparing = null;
 	}
 });
