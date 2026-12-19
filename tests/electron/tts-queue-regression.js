@@ -103,7 +103,7 @@ test('M1 recovery stops after one retry and lets the next line play', async () =
 	const wavBuffer = Buffer.alloc(50);
 	const q = queue(['exit', 'crash', { wavBuffer }], true);
 	const [, following] = await Promise.all([
-		assert.rejects(q.speak(first), /worker failure/),
+		assert.rejects(q.speak(first), /\[SSAPP_TTS_INTERRUPTED\] worker failure/),
 		q.speak(next),
 	]);
 	assert.equal(following, wavBuffer);

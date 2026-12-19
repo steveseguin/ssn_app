@@ -19974,8 +19974,13 @@ function handleTtsWorkerCrash(worker, error) {
 // already have a dock fallback and inference uploads may have been transferred.
 function recoverInterruptedTtsRequest(error) {
     const request = ttsActiveRequest;
-    if (!isBaseM1 || ttsWorkerShuttingDown || !request || request.inference || request.preparingFor || request.retried) {
+    if (!isBaseM1 || ttsWorkerShuttingDown || !request || request.inference || request.preparingFor) {
         failActiveTtsRequest(error);
+        return;
+    }
+    if (request.retried) {
+        // Electron IPC preserves the message but not custom Error properties.
+        failActiveTtsRequest(new Error(`[SSAPP_TTS_INTERRUPTED] ${error.message}`));
         return;
     }
     ttsActiveRequest = null;
