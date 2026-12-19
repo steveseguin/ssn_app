@@ -16,12 +16,15 @@ const electronPath = executableOverride ? path.resolve(executableOverride) : pro
 const electronAppArgs = executableOverride ? [] : ['.'];
 const socialStreamRootPath = path.resolve(repoRoot, '..', 'social_stream');
 const socialStreamRoot = pathToFileURL(socialStreamRootPath + path.sep).href;
-const cohostUrl = `${pathToFileURL(path.join(socialStreamRootPath, 'cohost.html')).href}?session=desktop-whisper-e2e`;
+// Live chat and overlay frames can keep Electron waiting for a network load
+// before it runs the first control check. This fixture only tests local speech.
+const cohostUrl = `${pathToFileURL(path.join(socialStreamRootPath, 'cohost.html')).href}?session=desktop-whisper-e2e&nochat&nooverlay`;
 const audioFixture = path.resolve(process.env.SSAPP_STT_AUDIO_FIXTURE || path.join(__dirname, 'fixtures', 'cohost-stt.wav'));
 const expectSpeech = process.env.SSAPP_STT_EXPECT_SPEECH !== '0';
 const runFullLifecycle = process.env.SSAPP_STT_FULL_LIFECYCLE !== '0';
 const testTtsLifecycle = process.env.SSAPP_STT_TEST_TTS === '1';
 const testActualQwen = process.env.SSAPP_STT_ACTUAL_QWEN === '1';
+const useWebAudioFixture = process.platform === 'darwin' && !testActualQwen;
 const qwenProvider = String(process.env.SSAPP_STT_QWEN_PROVIDER || 'localqwen').trim();
 if (!/^localqwen(?:2b)?$/.test(qwenProvider)) throw new Error(`Unsupported Qwen test provider: ${qwenProvider}`);
 const modelCacheDir = path.resolve(process.env.SSAPP_STT_MODEL_CACHE_DIR || path.join(repoRoot, '.codex-tmp', 'whisper-cache'));
@@ -143,6 +146,55 @@ async function waitForStablePromptCount(port, cohostWindowId, waitMs) {
 	return baseline;
 }
 
+// Chromium's sandboxed Mac audio service can return silence when it can't
+// read the fake-device WAV. Play the same recording into a MediaStream in
+// the cohost renderer, upstream of its normal capture and voice detector.
+function installAudioFixture(filename, repeat) {
+	const input = { blocks: 0, signal: false, expectsSignal: null, ended: false, idleSince: 0 };
+	window.__desktopFixture = input;
+	let pendingSource;
+	const handle = DesktopWhisperRecognition.prototype.handleAudioChunk;
+	DesktopWhisperRecognition.prototype.handleAudioChunk = function (samples) {
+		if (this.capturing && pendingSource) {
+			pendingSource.start();
+			pendingSource = null;
+		}
+		input.blocks++;
+		if (!input.signal) input.signal = samples.some(sample => sample !== 0);
+		const result = handle.call(this, samples);
+		// A one-shot input cannot produce another result after the detector
+		// and model have drained. Allow time for the final prompt to arrive.
+		if (input.ended) {
+			if (this.speaking || this.pendingTranscriptions) input.idleSince = 0;
+			else if (!input.idleSince) input.idleSince = performance.now();
+		}
+		return result;
+	};
+	const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+	navigator.mediaDevices.getUserMedia = async constraints => {
+		const stream = await getMedia(constraints);
+		if (!constraints.audio || constraints.video) return stream;
+		const track = stream.getAudioTracks()[0];
+		track.stop();
+		if (!/fake/i.test(track.label)) throw new Error('Expected a fake microphone');
+		const context = new AudioContext();
+		const bytes = require('fs').readFileSync(filename);
+		const source = context.createBufferSource();
+		source.buffer = await context.decodeAudioData(Uint8Array.from(bytes).buffer);
+		input.expectsSignal = source.buffer.getChannelData(0).some(sample => sample !== 0);
+		const output = context.createMediaStreamDestination();
+		source.connect(output);
+		source.loop = repeat;
+		if (!repeat) source.onended = () => { input.ended = true; };
+		await context.resume();
+		// Device selection precedes capture. Start the recording with the
+		// first captured block so setup time cannot consume the fixture.
+		pendingSource = source;
+		window.addEventListener('pagehide', () => context.close(), { once: true });
+		return output.stream;
+	};
+}
+
 async function run() {
 	assert(fs.existsSync(audioFixture), `Missing fake microphone fixture: ${audioFixture}`);
 	fs.mkdirSync(modelCacheDir, { recursive: true });
@@ -150,7 +202,7 @@ async function run() {
 	const child = spawn(electronPath, [
 		'--use-fake-device-for-media-stream',
 		'--use-fake-ui-for-media-stream',
-		`--use-file-for-fake-audio-capture=${audioFixture}`,
+		...(useWebAudioFixture ? ['--use-mock-keychain'] : [`--use-file-for-fake-audio-capture=${audioFixture}`]),
 		...electronAppArgs,
 		'--running-from-source',
 		'--multiinstance',
@@ -323,6 +375,13 @@ async function run() {
 			return { audioLabel: selected.text, audioValue: selected.value, videoValue: video.value };
 		})()`, 'configure cohost');
 		assert(setup && setup.audioValue !== 'none', `No fake microphone selected: ${JSON.stringify(setup)}`);
+		if (useWebAudioFixture) {
+			// Keep sound available after unmuting and throughout noise-only tests.
+			// Ordinary recognition checks must hear both phrases on the first play.
+			const repeat = runFullLifecycle || !expectSpeech;
+			const script = `(${installAudioFixture})(${JSON.stringify(audioFixture)}, ${repeat})`;
+			await execInWindow(port, cohostWindow.id, script, 'install Web Audio input');
+		}
 		const desktopUx = await execInWindow(port, cohostWindow.id, `({
 			inputMode: document.getElementById('voiceInputMode')?.textContent || '',
 			deviceNotice: document.getElementById('realtime-device-notice')?.textContent || ''
@@ -388,7 +447,11 @@ async function run() {
 				})`};
 				const firstSegment = userMessages.find(message => /cobalt/i.test(message) && /lantern/i.test(message));
 				const secondSegment = userMessages.find(message => /microphone/i.test(message) && /working/i.test(message));
-				if (!firstSegment || (${testTtsLifecycle ? 'false' : 'true'} && !secondSegment)) return null;
+				if (!firstSegment || (${testTtsLifecycle ? 'false' : 'true'} && !secondSegment)) {
+					const idleSince = window.__desktopFixture?.idleSince;
+					if (idleSince && performance.now() - idleSince > 5000) return { missed: userMessages };
+					return null;
+				}
 				return {
 					heard,
 					speechPrompt: firstSegment + (${testTtsLifecycle ? "' / TTS pause-resume verified'" : "' / ' + secondSegment"}),
@@ -397,6 +460,7 @@ async function run() {
 					inputState: document.getElementById('voiceInputState')?.textContent || ''
 				};
 			})()`, 'wait for real Whisper transcript', 180000);
+			assert(!recognized.missed, `Expected phrases missing after audio drained. Heard ${JSON.stringify(recognized.missed)}`);
 			assert(/Desktop Whisper/i.test(recognized.inputMode), `Wrong input mode: ${recognized.inputMode}`);
 
 			diagnostics = await execInWindow(port, cohostWindow.id, 'window.ninjafy.getSttDiagnostics()', 'read STT diagnostics');
@@ -497,6 +561,12 @@ async function run() {
 		await waitForExecResult(port, cohostWindow.id, `document.getElementById('startButton').dataset.started === 'false'`, 'wait for cohost stop', 30000);
 		await waitForStablePromptCount(port, cohostWindow.id, runFullLifecycle ? 9000 : 3000);
 
+		if (useWebAudioFixture) {
+			const input = await execInWindow(port, cohostWindow.id, 'window.__desktopFixture', 'read captured audio');
+			console.log('[cohost-stt-e2e] Web Audio input:', input);
+			assert(input.blocks > 0, 'The cohost received no audio blocks');
+			assert.strictEqual(input.signal, input.expectsSignal, 'Captured silence did not match the input fixture');
+		}
 		console.log('[cohost-stt-e2e] Fixture:', path.basename(audioFixture));
 		console.log('[cohost-stt-e2e] Result:', recognized ? recognized.speechPrompt : 'silence correctly ignored');
 		console.log('[cohost-stt-e2e] Diagnostics:', JSON.stringify(diagnostics));

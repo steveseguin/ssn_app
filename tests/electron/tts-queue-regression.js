@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -52,26 +53,76 @@ function request(model = compact, overrides = {}) {
 
 // Run the desktop queue with a deferred worker so all callers arrive during
 // the first synthesis. Each worker call returns a different sample for tracking.
-function queue(replies = []) {
+function queue(replies = [], isBaseM1 = false) {
 	const sent = [];
-	const worker = {
+	class Worker extends EventEmitter {
 		postMessage({ id, data }) {
 			sent.push(data);
 			const response = replies.shift() || { inference: { samples: Float32Array.of(sent.length), threads: 4 } };
-			setImmediate(() => context.handleTtsWorkerMessage(worker, { id, ...response }));
-		},
-	};
+			setImmediate(() => {
+				if (response === 'exit') return this.emit('exit', 1);
+				if (response === 'crash') return this.emit('error', new Error('worker failure'));
+				this.emit('message', { id, ...response });
+			});
+		}
+		terminate() {
+			setImmediate(() => this.emit('exit', 1));
+		}
+	}
 	const context = vm.createContext({
-		__dirname: path.dirname(main), path, require: appRequire, setImmediate, worker, Float32Array,
+		__dirname: path.dirname(main), path, require: appRequire, setImmediate, Worker, Float32Array,
+		app: { isPackaged: false }, log() {}, isBaseM1,
 	});
-	vm.runInContext(source.slice(start, end) + '\nttsWorker = worker;', context);
+	vm.runInContext(source.slice(start, end), context);
 	return {
 		sent,
 		enqueue: data => context.enqueueTtsRequest(data, true),
 		speak: data => context.enqueueTtsRequest(data),
+		prepare: data => context.enqueueTtsRequest(data, false, 1),
 		completed: () => vm.runInContext('ttsCompletedRequestCount', context),
 	};
 }
+
+test('an interrupted M1 line keeps its place and can still serve two docks', async () => {
+	const first = { text: 'First' };
+	const next = { text: 'Next' };
+	const a = Buffer.alloc(50, 1);
+	const b = Buffer.alloc(50, 2);
+	for (const failure of ['exit', 'crash']) {
+		const q = queue([failure, { wavBuffer: a }, { wavBuffer: b }], true);
+		const replies = await Promise.all([q.speak(first), q.speak({ ...first }), q.speak(next)]);
+		assert.deepEqual(q.sent, [first, first, next]);
+		assert.deepEqual(replies, [a, a, b]);
+		assert.equal(q.completed(), 3);
+	}
+});
+
+test('M1 recovery stops after one retry and lets the next line play', async () => {
+	const first = { text: 'First' };
+	const next = { text: 'Next' };
+	const wavBuffer = Buffer.alloc(50);
+	const q = queue(['exit', 'crash', { wavBuffer }], true);
+	const [, following] = await Promise.all([
+		assert.rejects(q.speak(first), /worker failure/),
+		q.speak(next),
+	]);
+	assert.equal(following, wavBuffer);
+	assert.deepEqual(q.sent, [first, first, next]);
+	assert.equal(q.completed(), 1);
+});
+
+test('no worker retry for other machines, preparation, inference uploads or synthesis errors', async () => {
+	const line = { text: 'Hello' };
+	const upload = { model: compact, offset: 0, bytes: new ArrayBuffer(10) };
+	for (const [m1, method, input] of [[false, 'speak', line], [true, 'prepare', line], [true, 'enqueue', upload]]) {
+		const q = queue(['exit'], m1);
+		await assert.rejects(q[method](input), /exited with code 1/);
+		assert.deepEqual(q.sent, [input]);
+	}
+	const q = queue([{ error: 'synthesis failed' }], true);
+	await assert.rejects(q.speak(line), /synthesis failed/);
+	assert.deepEqual(q.sent, [line]);
+});
 
 for (const model of [compact, full]) {
 	test('concurrent Kokoro requests share only the current result for ' + model.slice(0, 8), async () => {

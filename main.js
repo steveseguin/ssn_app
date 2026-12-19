@@ -19638,7 +19638,7 @@ function createTtsWorker() {
 
         const error = new Error(code === 0 ? 'TTS worker exited unexpectedly' : `TTS worker exited with code ${code}`);
         console.error("TTS Worker Error:", error);
-        failActiveTtsRequest(error);
+        recoverInterruptedTtsRequest(error);
         scheduleNextTtsRequest();
     });
 
@@ -19709,13 +19709,27 @@ function handleTtsWorkerCrash(worker, error) {
     ttsWorker = null;
     const normalizedError = normalizeTtsError(error, 'TTS worker crashed');
     console.error("TTS Worker Error:", normalizedError);
-    failActiveTtsRequest(normalizedError);
+    recoverInterruptedTtsRequest(normalizedError);
 
     try {
         worker.terminate();
     } catch (_) { }
 
     scheduleNextTtsRequest();
+}
+
+// A bundled line reaches the dock only when the worker returns its complete
+// WAV. Preserve its place on one unexpected worker loss. Speculative lines
+// already have a dock fallback and inference uploads may have been transferred.
+function recoverInterruptedTtsRequest(error) {
+    const request = ttsActiveRequest;
+    if (!isBaseM1 || ttsWorkerShuttingDown || !request || request.inference || request.preparingFor || request.retried) {
+        failActiveTtsRequest(error);
+        return;
+    }
+    ttsActiveRequest = null;
+    request.retried = true;
+    ttsQueue.unshift(request);
 }
 
 function failActiveTtsRequest(error) {
