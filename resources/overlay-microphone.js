@@ -1,7 +1,6 @@
 'use strict';
 
 const { BrowserWindow } = require('electron');
-const { pathToFileURL } = require('url');
 const path = require('path');
 const WebSocket = require('ws');
 
@@ -23,7 +22,10 @@ exports.open = function () {
         }
     });
     const web = win.webContents;
-    const trusted = event => event.senderFrame === web.mainFrame && event.senderFrame.url === pathToFileURL(page).href;
+    // Chromium can spell this file's address differently from Node: drive letter case, or # and % in a folder name.
+    let address;
+    web.once('did-finish-load', () => { address = web.getURL(); });
+    const trusted = event => !!address && event.senderFrame === web.mainFrame && event.senderFrame.url === address;
     web.setWindowOpenHandler(() => ({ action: 'deny' }));
     web.on('will-navigate', event => event.preventDefault());
 
@@ -39,8 +41,8 @@ exports.open = function () {
         if (!trusted(event) || server) return false;
         return new Promise(resolve => {
             const listener = server = new WebSocket.Server({
-                host: '127.0.0.1', port: 49217, path: '/overlay-mic', maxPayload: 64,
-                verifyClient: ({ origin, req }) => req.headers.host === '127.0.0.1:49217' &&
+                host: '127.0.0.1', port: 17779, path: '/overlay-mic', maxPayload: 64,
+                verifyClient: ({ origin, req }) => req.headers.host === '127.0.0.1:17779' &&
                     ['https://socialstream.ninja', 'https://beta.socialstream.ninja'].includes(origin)
             });
             listener.on('error', () => {

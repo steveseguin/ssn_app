@@ -55,7 +55,7 @@ window.addEventListener('DOMContentLoaded', () => {
             if (current !== input) return;
             const ready = await ipcRenderer.invoke('overlay-mic:start');
             if (current !== input) return;
-            if (!ready) return stop('Port 49217 unavailable');
+            if (!ready) return stop('Port 17779 unavailable');
             const node = ctx.createAnalyser();
             node.fftSize = 2048;
             node.smoothingTimeConstant = .35;
@@ -94,7 +94,7 @@ window.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.on('overlay-mic:count', (event, number) => {
         if (current) status.textContent = 'Sharing · ' + (number === 1 ? '1 connection' : number + ' connections');
     });
-    ipcRenderer.on('overlay-mic:offline', () => stop('Port 49217 unavailable'));
+    ipcRenderer.on('overlay-mic:offline', () => stop('Port 17779 unavailable'));
     button.onclick = () => current ? stop() : start();
     device.onchange = () => {
         localStorage.setItem(key, device.value);
