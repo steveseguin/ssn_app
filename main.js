@@ -9997,6 +9997,7 @@ function getVideoRestream(sender) {
             if (multistreamConfig) {
                 for (const hook of multistreamConfig.hooks.values()) hook.enqueue(type, data);
             }
+            if (type === 'restream.meshcastChannel') return;
             try {
                 const frame = getAutomationBackground();
                 if (!frame) return;
@@ -10004,6 +10005,13 @@ function getVideoRestream(sender) {
                 frame.postMessage('ssapp:restream-event', { type, data, name: row?.name, service: row?.service });
             } catch (_) {} // The background can reload independently during a broadcast.
         });
+        if (multistreamConfig) {
+            for (const hook of multistreamConfig.hooks.values()) {
+                if (!hook.disabled && hook.events.includes('restream.meshcastChannel')) {
+                    for (const id of hook.destinations) service.restream.meshcastSubscriptions.add(id);
+                }
+            }
+        }
         process.once('exit', () => service.restream.stopAll());
     }
     return service.restream;

@@ -10,7 +10,7 @@ const { RESTREAM_COMMANDS } = require('./restream-control');
 const { DESKTOP_COMMANDS } = require('./desktop-controls');
 const { HUMAN_COMMANDS } = require('./human-control-service');
 
-const MCP_SERVER_VERSION = '1.9.0';
+const MCP_SERVER_VERSION = '1.10.0';
 // A bridge must explicitly support per-controller publishing grants. Older workers bind an
 // instance but do not supply this flag. Local adapters also require an explicit opt-in.
 const allowPublishing = process.env.SSAPP_EXPECTED_INSTANCE_ID

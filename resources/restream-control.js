@@ -10,6 +10,11 @@ const applyPlan = {
 };
 const publishing = { publishing: true, minimumSsappVersion: '0.4.73' };
 const RESTREAM_COMMANDS = {
+	getMeshcastStatus: {
+		readOnly: true, minimumSsappVersion: '0.4.73', name: 'ssapp_get_meshcast_status', title: 'Meshcast broadcast and channels',
+		description: 'Read a saved Connect Meshcast destination by SSApp destinationId. Check broadcast phase, enabled channels and fresh delivery reports. Forwarding does not confirm viewer playback.',
+		schema: { type: 'object', additionalProperties: false, required: ['destinationId'], properties: { destinationId: identifier } },
+	},
 	getRestreamWebhooks: {
 		readOnly: true, minimumSsappVersion: '0.4.73', name: 'ssapp_get_restream_webhooks', title: 'Multistream webhook delivery',
 		description: 'Read local subscription IDs, last success, failure code, pending deliveries and event IDs. No webhook URLs or keys.',
@@ -23,9 +28,11 @@ const RESTREAM_COMMANDS = {
 	},
 	planRestream: {
 		...publishing, readOnly: true, name: 'ssapp_plan_restream', title: 'Preview Multistream changes',
-		description: 'Preview a start or stop for one inputId from status. Supply destinationIds or all:true. Check eligible and blocked rows before asking for approval. Does not publish.',
-		schema: { type: 'object', additionalProperties: false, required: ['inputId', 'operation'], properties: {
+		description: 'Preview a start or stop for one inputId from status. Supply destinationIds or all:true. Review eligible rows and Meshcast channels before asking for approval. For a cloud-only change omit inputId and specify one destinationIds entry, meshcastAction and channelId (except endBroadcast). Use start for enable/retry, stop for disable/endBroadcast.',
+		schema: { type: 'object', additionalProperties: false, required: ['operation'], properties: {
 			inputId: identifier, operation: { type: 'string', enum: ['start', 'stop'] }, all: { type: 'boolean', const: true },
+			meshcastAction: { type: 'string', enum: ['enable', 'disable', 'retry', 'endBroadcast'] },
+			channelId: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
 			destinationIds: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: identifier },
 		} },
 	},
@@ -209,6 +216,7 @@ async function restreamStatus(relay, logLimit, inspect) {
 			id, name, service, active, message, failed: !!failed, transfer, backlog, quality, output, sourceHeight, inputFormat, audioMode,
 			encoder, state: failed ? 'failed' : 'stopped', lastRun: relay.lastRuns.get(id) || null,
 			revision: relay.revision(saved), bindingId: bindingId(saved), rtmpAutoStart: saved.rtmpAutoStart === true,
+			...(saved.meshcast && { meshcast: meshcastPermissions(saved) }),
 			...(job && {
 				...relay.health(job, now),
 				rate: job.rate.read(now), seconds: job.seconds, frames: job.frames ?? null,
@@ -249,8 +257,68 @@ function findInput(relay, id) {
 	return ['rtmp-input', 'encoder-input', ...relay.service.videoFeeds.feeds.keys()].find(key => relay.inputId(key) === id);
 }
 
-function planRestream(relay, value, generation) {
+function meshcastPermissions(entry) {
+	const { scopes, expiresAt } = entry.meshcast;
+	return { expiresAt, monitor: scopes.includes('restreams:read'),
+		switchChannels: scopes.includes('restreams:read') && scopes.includes('restreams:switch'),
+		endBroadcast: scopes.includes('broadcasts:end') };
+}
+
+async function meshcastStatus(relay, id) {
+	const entry = relay.saved.find(row => row.id === id);
+	if (!entry?.meshcast) return rejected('DESTINATION_NOT_FOUND', 'Choose a saved Connect Meshcast destination.');
+	const permissions = meshcastPermissions(entry);
+	const args = { id, revision: relay.revision(entry) };
+	const [channels, broadcast] = await Promise.all([
+		permissions.monitor && relay.cloudChannels(args),
+		(permissions.monitor || permissions.endBroadcast) && relay.meshcastBroadcast(args),
+	]);
+	if (!relay.saved.includes(entry)) return rejected('DESTINATION_CHANGED', 'Refresh Multistream status.');
+	return { ok: true, payload: { destinationId: id, permissions,
+		...(permissions.monitor && { channels }),
+		...(broadcast !== false && { broadcast: broadcast && { phase: broadcast.phase, deadline: broadcast.deadline } }),
+	} };
+}
+
+async function planMeshcast(relay, value, generation) {
+	const { destinationIds, operation, meshcastAction: action, channelId } = value;
+	const end = action === 'endBroadcast';
+	if (destinationIds?.length !== 1 || value.all || value.inputId || end !== (channelId === undefined) ||
+		(operation === 'stop') !== (end || action === 'disable')) {
+		return rejected('INVALID_REQUEST', 'Choose one Meshcast destination and the matching operation.');
+	}
+	const id = destinationIds[0];
+	const entry = relay.saved.find(row => row.id === id);
+	const permissions = entry?.meshcast && meshcastPermissions(entry);
+	if (!(end ? permissions?.endBroadcast : permissions?.switchChannels)) {
+		return rejected('PERMISSION_REQUIRED', 'Reconnect with the requested Meshcast permission.');
+	}
+	const args = { id, revision: relay.revision(entry) };
+	const details = { action };
+	if (end) {
+		const lease = await relay.meshcastBroadcast(args);
+		if (!['live', 'holding'].includes(lease?.phase)) return rejected('BROADCAST_UNAVAILABLE', 'No active broadcast to end.');
+		args.leaseId = lease.leaseId;
+		details.phase = lease.phase;
+	} else {
+		const result = await relay.cloudChannels(args);
+		const output = result.outputs?.find(row => row.id === channelId);
+		if (result.readOnly || !output || (action === 'enable' ? output.enabled : !output.enabled) ||
+			(action === 'retry' && !['failed', 'stalled', 'retrying'].includes(output.state))) {
+			return rejected('CHANNEL_UNAVAILABLE', 'Read the current Meshcast channels and permissions.');
+		}
+		details.channel = output;
+		args.change = { id: channelId, action, generation: output.generation, name: output.name };
+	}
+	const targets = [{ id, entry, runId: relay.jobs.get(id)?.runId, last: relay.lastRuns.get(id) }];
+	return savePlan(relay, { operation, generation, targets, cloud: args },
+		[{ destinationId: id, name: entry.name, service: entry.service, meshcast: details }]);
+}
+
+async function planRestream(relay, value, generation) {
 	const { operation, inputId, destinationIds, all } = value;
+	if (value.meshcastAction) return planMeshcast(relay, value, generation);
+	if (!inputId || value.channelId !== undefined) return rejected('INVALID_REQUEST', 'Choose an inputId for a local run.');
 	if (!!all === !!destinationIds) return rejected('INVALID_REQUEST', 'Choose destinationIds or all: true.');
 	const key = findInput(relay, inputId);
 	if (!key) return rejected('INPUT_CHANGED', 'Refresh Multistream status and choose an input.');
@@ -279,16 +347,30 @@ function planRestream(relay, value, generation) {
 		}
 		const row = { destinationId: id, name: entry?.name, service: entry?.service, quality: entry?.quality,
 			runId: job?.runId, blocked };
+		let meshcast;
+		if (start && entry?.meshcast && !blocked) {
+			try {
+				meshcast = await relay.previewMeshcast({ id, revision: relay.revision(entry) });
+				const { server, outputs, errors, ready, remainingGB, reconnectProtection } = meshcast;
+				row.meshcast = { server, outputs, errors, ready, remainingGB, reconnectProtection };
+				if (!ready) row.blocked = 'MESHCAST_NOT_READY';
+			} catch (_) { row.blocked = 'MESHCAST_UNAVAILABLE'; }
+		}
 		rows.push(row);
-		if (!blocked) targets.push({ id, entry, runId: job?.runId, last: relay.lastRuns.get(id) });
+		if (!row.blocked) targets.push({ id, entry, runId: job?.runId, last: relay.lastRuns.get(id), meshcast });
 	}
+	return savePlan(relay, { key, inputId, operation, publisher, targets, generation }, rows);
+}
+
+function savePlan(relay, plan, rows) {
+	const { targets, operation, inputId } = plan;
 	const planId = targets.length ? randomUUID() : null;
 	const expiresAt = Date.now() + 60000;
 	if (planId) {
 		relay.plans ??= new Map();
 		for (const [id, plan] of relay.plans) if (plan.expiresAt <= Date.now()) relay.plans.delete(id);
 		if (relay.plans.size >= 64) relay.plans.delete(relay.plans.keys().next().value);
-		relay.plans.set(planId, { key, inputId, operation, publisher, targets, expiresAt, generation });
+		relay.plans.set(planId, { ...plan, expiresAt });
 	}
 	return { ok: true, payload: { planId, operation, inputId, destinations: rows,
 		expiresAt: planId ? new Date(expiresAt).toISOString() : null } };
@@ -302,17 +384,31 @@ async function applyPlanOnce(relay, action, value, approval) {
 	relay.plans.delete(value.planId);
 	const { key, targets } = plan;
 	const valid = () => approval.current() && approval.generation === plan.generation && Date.now() < plan.expiresAt &&
-		relay.inputId(key) === plan.inputId && (!start || readyInput(relay, key) === plan.publisher) &&
+		(plan.cloud || (relay.inputId(key) === plan.inputId && (!start || readyInput(relay, key) === plan.publisher))) &&
 		targets.every(t => relay.saved.includes(t.entry) && relay.lastRuns.get(t.id) === t.last &&
 			relay.jobs.get(t.id)?.runId === t.runId && !relay.jobs.get(t.id)?.stopping);
 	if (!valid()) return stale();
+	if (plan.cloud) {
+		const { id, change } = plan.cloud;
+		if (change) {
+			const status = await relay.cloudChannels({ id, revision: plan.cloud.revision });
+			const row = status.outputs?.find(item => item.id === change.id);
+			if (!valid() || status.readOnly || !row || row.name !== change.name || row.generation !== change.generation ||
+				row.enabled === (change.action === 'enable') ||
+				(change.action === 'retry' && !['failed', 'stalled', 'retrying'].includes(row.state))) return stale();
+		}
+		const result = await (change ? relay.cloudChannels(plan.cloud) : relay.meshcastBroadcast(plan.cloud));
+		const accepted = !result.unavailable && (!result.retryAt || result.refreshFailed === true);
+		return { ok: true, payload: { accepted, destinations: [{ destinationId: id, accepted,
+			state: accepted ? 'requested' : 'unavailable', channelId: change?.id, retryAt: result.retryAt }] } };
+	}
 	if (start && relay.service.videoFeeds.feeds.get(key)?.session && !relay.service.isRunning()) {
 		await relay.service.start();
 		if (!valid()) return stale();
 	}
-	const destinations = targets.map(({ id, runId }) => {
+	const destinations = targets.map(({ id, runId, meshcast }) => {
 		try {
-			if (start) relay.start(key, id);
+			if (start) relay.start(key, id, undefined, meshcast);
 			else relay.stop(key, id);
 			const job = relay.jobs.get(id);
 			return { destinationId: id, runId: job?.runId || runId, accepted: true, state: job?.state || 'stopped' };
@@ -357,7 +453,7 @@ async function executeRestreamCommand(action, value = {}, wc, getRelay, approval
 		if (RESTREAM_COMMANDS[action].publishing) {
 			if (!approval?.current()) return rejected('CONTROL_UNAVAILABLE', 'Publishing control is unavailable.');
 			const relay = getRelay();
-			if (action === 'planRestream') return planRestream(relay, value, approval.generation);
+			if (action === 'planRestream') return await planRestream(relay, value, approval.generation);
 			if (action === 'updateRestreamOutput') return updateOutput(relay, value);
 			if (action === 'disableRestreamInput') {
 				const key = findInput(relay, value.inputId);
@@ -369,6 +465,7 @@ async function executeRestreamCommand(action, value = {}, wc, getRelay, approval
 			}
 			return await applyPlanOnce(relay, action, value, approval);
 		}
+		if (action === 'getMeshcastStatus') return await meshcastStatus(getRelay(), value.destinationId);
 		if (action === 'getRestreamStatus') {
 			if (value.diagnostics !== undefined && typeof value.diagnostics !== 'boolean') return invalid;
 			return { ok: true, payload: await restreamStatus(getRelay(), value.logLimit ?? 10, value.diagnostics !== false) };
@@ -397,7 +494,7 @@ async function runRestreamPreset(relay, preset, value, approval) {
 	const inputId = relay.inputId(keys[0]);
 	const { operation, planId } = value;
 	if (!planId) {
-		const preview = planRestream(relay, { operation, inputId, destinationIds }, approval.generation);
+		const preview = await planRestream(relay, { operation, inputId, destinationIds }, approval.generation);
 		if (!preview.ok) return preview;
 		const plan = relay.plans?.get(preview.payload.planId);
 		if (!plan || plan.targets.length !== destinationIds.length) {

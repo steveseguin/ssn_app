@@ -350,6 +350,8 @@ class VideoRestream {
 		this.lastRuns = new Map();
 		this.inputIds = new WeakMap();
 		this.revisions = new WeakMap();
+		this.meshcastSubscriptions = new Set();
+		this.meshcastReports = new WeakMap();
 		this.publish = publish;
 		this.appVersion = app.getVersion();
 		this.logEntries = this.store.get('activity', []);
@@ -758,8 +760,43 @@ class VideoRestream {
 		const access = this.channelAccess(entry);
 		const api = require('./restream-channels');
 		const current = () => this.saved.includes(entry);
-		if (entry.meshcast) return api.connectedChannels(access, change, current);
+		if (entry.meshcast) {
+			const last = this.meshcastReports.get(entry);
+			if (!change && last?.pending) return last.pending;
+			const report = { states: last?.states || new Map() };
+			this.meshcastReports.set(entry, report);
+			report.pending = api.connectedChannels(access, change, current);
+			try {
+				const result = await report.pending;
+				if (current() && this.meshcastReports.get(entry) === report && result.outputs) {
+					const next = new Map();
+					for (const { id: channelId, enabled, state, expiresAt } of result.outputs) {
+						const value = enabled + ':' + state;
+						next.set(channelId, value);
+						if (report.states.get(channelId) === value) continue;
+						this.publish?.('restream.meshcastChannel', { eventId: randomUUID(), destinationId: id,
+							channelId, enabled, state, expiresAt, runId: this.jobs.get(id)?.runId || null });
+					}
+					report.states = next;
+				}
+				return result;
+			} finally {
+				delete report.pending;
+			}
+		}
 		return api.channels(entry.service, access, this.destinationUrl(entry), change, current);
+	}
+
+	async watchMeshcast(job) {
+		const entry = this.saved.find(row => row.id === job.id);
+		if (this.jobs.get(job.id) !== job || job.waitingToReconnect ||
+			!this.meshcastSubscriptions.has(job.id) || !entry?.meshcast?.scopes.includes('restreams:read')) return;
+		let result;
+		try { result = await this.cloudChannels({ id: job.id, revision: this.revision(entry) }); }
+		catch (_) { return; }
+		if (this.jobs.get(job.id) !== job || job.waitingToReconnect) return;
+		const delay = Math.max(10000, (result.retryAt || 0) - Date.now());
+		job.meshcastTimer = setTimeout(() => this.watchMeshcast(job), delay);
 	}
 
 	async previewMeshcast({ id, revision }) {
@@ -1477,6 +1514,7 @@ class VideoRestream {
 			previousJob.input.jobs.delete(previousJob);
 			previousJob.continuity?.close();
 			previousJob.whip?.close();
+			clearTimeout(previousJob.meshcastTimer);
 			previousJob.srt?.close();
 			previousJob.chunkcast?.close();
 		}
@@ -1524,6 +1562,7 @@ class VideoRestream {
 			const api = meshcast && require('./meshcast-connect');
 			const [endpoint, token] = meshcast ? [signal => api.ticket(this.channelAccess(entry), meshcast, signal)] : url.split('\n');
 			job.whip = new WhipOutput(child.stdout, endpoint, token, () => {
+				if (meshcast) this.watchMeshcast(job);
 				if (meshcast?.reconnectProtection && entry.meshcast.scopes.includes('restreams:read')) {
 					api.broadcast(this.channelAccess(entry), job.whip.controller.signal).then(current => {
 						if (this.jobs.get(id) === job && current?.phase === 'live') meshcast.leaseId = current.leaseId;
@@ -1720,6 +1759,7 @@ class VideoRestream {
 		clearTimeout(job.pipeDeadline);
 		clearInterval(job.monitor);
 		this.jobs.delete(job.id);
+		clearTimeout(job.meshcastTimer);
 		job.transcode?.remove(job);
 		clearTimeout(job.encoderDeadline);
 		job.continuity?.close();

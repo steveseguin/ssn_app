@@ -7,7 +7,7 @@ const { RESTREAM_COMMANDS } = require('./restream-control');
 const { DESKTOP_COMMANDS, validDesktopRequest } = require('./desktop-controls');
 const { HumanControlService, HUMAN_COMMANDS, HUMAN_CONTROL_CAPABILITY } = require('./human-control-service');
 
-const CONTROL_API_VERSION = '1.10.0';
+const CONTROL_API_VERSION = '1.11.0';
 const DEFAULT_COMMAND_TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_OPERATIONS = 200;
