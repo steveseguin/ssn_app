@@ -40,7 +40,7 @@ function checkAssets(dir, stable, preview, key) {
 async function checkPublished(dir, release, key, port) {
 	const folder = path.join(dir, release.tag_name);
 	const version = release.tag_name.slice(1);
-	const build = { ...checkWindowsUpdate(folder, version, key), version, channel: 'stable', percent: 100 };
+	const build = { ...checkWindowsUpdate(folder, version, key), version, channel: 'stable' };
 	const download = url => fetch('http://127.0.0.1:' + port + '/' + url.split('/download/')[1]);
 	const check = (data, options) => verifyRelease(folder, build, data, { key, download, ...options });
 	await check({ ...release, draft: true, immutable: false }, { draft: true });

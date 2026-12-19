@@ -14,10 +14,9 @@ const REPO = 'steveseguin/social_stream';
 
 function verifyPolicy(build, body, key) {
 	const policy = readPolicy({ ...build, body, prerelease: build.channel === 'prerelease' }, key);
-	assert(policy && !policy.expired, 'Missing or expired desktop rollout policy');
+	assert(policy && !policy.expired && !policy.withdrawn, 'Missing, withdrawn or expired desktop update approval');
 	if (build.macArch) assert.equal(policy.minimumSystemVersion, build.minimumSystemVersion, 'Minimum macOS differs');
-	assert.equal(policy.percent, build.percent, 'Unexpected rollout percentage');
-	assert.equal(policy.sha512, build.sha512, 'Rollout checksum differs from the package');
+	assert.equal(policy.sha512, build.sha512, 'Approved checksum differs from the package');
 }
 
 async function verifyRelease(dir, build, release, { draft = false, key, download = fetch } = {}) {
@@ -64,21 +63,21 @@ function loadDraft(tag) {
 		assets: data.assets.map(asset => ({ ...asset, state: asset.state.toLowerCase() })) };
 }
 
-async function main([mode, folder, channel, percentage, option, ...extra]) {
+async function main([mode, folder, channel, option, ...extra]) {
 	assert(['sign', 'verify'].includes(mode) && folder && ['stable', 'prerelease'].includes(channel) &&
-		/^(?:100|[1-9]?\d)$/.test(percentage) && !extra.length &&
+		!extra.length &&
 		(!option || (mode === 'verify' && option === '--draft')),
-		'Expected sign|verify DIRECTORY stable|prerelease PERCENT [--draft]');
+		'Expected sign|verify DIRECTORY stable|prerelease [--draft]');
 	const dir = path.resolve(folder);
 	const manifest = require('js-yaml').load(fs.readFileSync(path.join(dir, 'latest.yml'), 'utf8'));
 	const version = manifest.version;
 	const { checkWindowsUpdate } = require('./check-windows-update');
-	const build = { ...checkWindowsUpdate(dir, version), version, channel, percent: Number(percentage) };
+	const build = { ...checkWindowsUpdate(dir, version), version, channel };
 	await runRelease(mode, dir, build, option);
 }
 
 async function runRelease(mode, dir, build, option) {
-	const { version, channel, percent } = build;
+	const { version, channel } = build;
 	if (mode === 'sign') {
 		const line = await require('../customSign').signPolicy(build);
 		verifyPolicy(build, line);
@@ -96,7 +95,7 @@ async function runRelease(mode, dir, build, option) {
 		release = await response.json();
 	}
 	await verifyRelease(dir, build, release, { draft });
-	console.log('Verified', tag, channel, percent + '%', draft ? 'draft digests' : 'immutable release and public downloads');
+	console.log('Verified', tag, channel, 'update approval and', draft ? 'draft digests' : 'immutable release and public downloads');
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => {

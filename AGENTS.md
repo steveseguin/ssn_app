@@ -70,6 +70,7 @@ Electron desktop application for aggregating social media live stream chat. Comm
 ## Release Rules
 
 - Read `RELEASE.md` before any release, deploy, tag, or artifact-upload work.
+- Steve wants every approved desktop update available to all eligible installations immediately. Never introduce staged rollouts, percentage controls or user groups. Keep signed approval, platform and channel eligibility, opt-in downloads and live-stream safeguards.
 - Critical rule: never create git tags or GitHub releases in `ssapp` / `ssn_app`; app release tags and artifacts belong in `steveseguin/social_stream`.
 - Local Windows builds are expected to use a self-signed/untrusted development certificate. Do not report that local trust-chain status as an issue by itself; only flag an actual signing failure or an unexpected signing result on an official release artifact.
 - GitHub release notes should follow the existing Social Stream style, including the heading `### What's new in this version:`.

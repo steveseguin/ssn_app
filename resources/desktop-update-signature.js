@@ -46,8 +46,14 @@ function validMacVersion(value) {
 	return typeof value === 'string' && /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/.test(value);
 }
 
-function policyFields({ version, digest, sha512, channel, percent, issued = Date.now(), macArch, minimumSystemVersion }) {
-	const fields = [version, digest, sha512, channel, percent, issued, issued + POLICY_LIFETIME];
+// Installed Windows v1 and Mac v2 clients require this literal in the signed
+// message. Every new approval is for all eligible installations.
+const APPROVED = '100';
+
+function policyFields(details) {
+	if (Object.hasOwn(details, 'percent')) throw Error('Update approvals do not accept a percentage');
+	const { version, digest, sha512, channel, issued = Date.now(), macArch, minimumSystemVersion } = details;
+	const fields = [version, digest, sha512, channel, APPROVED, issued, issued + POLICY_LIFETIME];
 	if (macArch) {
 		if (!validMacVersion(minimumSystemVersion)) throw Error('Invalid minimum macOS version');
 		fields.push(minimumSystemVersion);
@@ -59,8 +65,8 @@ function formatPolicy(fields, signature, macArch) {
 	return policyPrefix(macArch) + fields.join(' ') + ' ' + signature.toString('base64') + ' -->';
 }
 
-// Release assets may be immutable. A separate signed line in the editable
-// release notes can promote, pause or extend a rollout without rebuilding.
+// A separate signed line in the release notes authorizes the immutable package.
+// Remember legacy withdrawals for replay protection. Never expand a partial grant.
 function readPolicy(release, key, now = Date.now()) {
 	const body = release.body;
 	const prefix = policyPrefix(release.macArch);
@@ -71,17 +77,17 @@ function readPolicy(release, key, now = Date.now()) {
 	if (end < 0 || end > 1024) throw Error('Invalid update policy length');
 	const fields = parts[1].slice(0, end).split(' ');
 	const signature = Buffer.from(fields.pop(), 'base64');
-	const [version, digest, sha512, channel, percent, issued, expires, minimumSystemVersion] = fields;
+	const [version, digest, sha512, channel, approval, issued, expires, minimumSystemVersion] = fields;
 	if (fields.length !== (release.macArch ? 8 : 7) ||
 		(release.macArch && !validMacVersion(minimumSystemVersion)) || version !== release.version || digest !== release.digest ||
 		!/^([A-Za-z0-9+/]{86})==$/.test(sha512) ||
 		channel !== (release.prerelease ? 'prerelease' : 'stable') ||
-		!/^(?:100|[1-9]?\d)$/.test(percent) || !/^\d{13}$/.test(issued) || !/^\d{13}$/.test(expires) ||
+		(approval !== APPROVED && approval !== '0') || !/^\d{13}$/.test(issued) || !/^\d{13}$/.test(expires) ||
 		Number(expires) !== Number(issued) + POLICY_LIFETIME || Number(issued) > now + 300000 ||
 		!verifyMessage(policyMessage(fields, release.macArch), signature, key)) {
 		throw Error('Invalid signed update policy');
 	}
-	return { sha512, minimumSystemVersion, percent: Number(percent), issued: Number(issued), expired: Number(expires) <= now };
+	return { sha512, minimumSystemVersion, withdrawn: approval === '0', issued: Number(issued), expired: Number(expires) <= now };
 }
 
 module.exports = { signedMessage, verifySignature, policyFields, policyMessage, policyPrefix, formatPolicy, readPolicy };

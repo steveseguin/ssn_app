@@ -306,27 +306,19 @@ class DesktopUpdater {
 		if (!policy) return 'paused';
 		const recent = this.store.get(STATUS + 'policies', []);
 		const previous = recent.find(item => item.version === release.version);
-		if (previous && previous.issued > policy.issued) throw Error('Outdated rollout policy');
+		if (previous && previous.issued > policy.issued) throw Error('Outdated update approval');
 		if (!previous || previous.issued < policy.issued) {
 			const others = recent.filter(item => item.version !== release.version);
 			this.store.set(STATUS + 'policies', [
 				{ version: release.version, issued: policy.issued }, ...others.slice(0, 15),
 			]);
 		}
-		if (policy.expired || !policy.percent) return 'paused';
+		if (policy.expired || policy.withdrawn) return 'paused';
 		if (mac) {
 			release.minimumSystemVersion = policy.minimumSystemVersion;
 			const required = semver.coerce(policy.minimumSystemVersion);
 			const running = semver.coerce(process.getSystemVersion());
 			if (!required || !running || semver.lt(running, required)) return 'incompatible';
-		}
-		if (policy.percent < 100) {
-			let cohort = this.store.get(STATUS + 'cohort');
-			if (!Number.isInteger(cohort) || cohort < 0 || cohort > 99) {
-				cohort = crypto.randomInt(100);
-				this.store.set(STATUS + 'cohort', cohort);
-			}
-			if (cohort >= policy.percent) return 'staged';
 		}
 		release.sha512 = policy.sha512;
 		return 'available';
@@ -498,7 +490,6 @@ class DesktopUpdater {
 			} else if (phase === 'incompatible') message = label + ' requires macOS ' + this.release.minimumSystemVersion + ' or later.';
 			else if (phase === 'manual') message = label + ' is available as a manual download.';
 			else if (phase === 'paused') message = 'Automatic installation of ' + label + ' is paused.';
-			else if (phase === 'staged') message = label + ' is rolling out gradually. Check again later.';
 			else if (phase === 'error') {
 				const retry = this.store.get(STATUS + 'retryAfter', 0);
 				if (retry > Date.now()) message = 'GitHub is limiting update checks. Try again after ' +
@@ -546,7 +537,7 @@ class DesktopUpdater {
 
 	// The GitHub release can be paused, withdrawn or moved to a different
 	// channel while a verified installer is waiting for the user to quit.
-	async confirmRollout(release) {
+	async confirmApproval(release) {
 		const live = await fetchReleases('/tags/' + release.tag, this.store, 4000);
 		const current = selectRelease([live], app.getVersion(), this.prereleases);
 		if (!current?.supported || current.tag !== release.tag || current.digest !== release.digest ||
@@ -561,7 +552,7 @@ class DesktopUpdater {
 		this.setPhase('verifying');
 		try {
 			await checkSpace(pending.release.size, false);
-			await this.confirmRollout(pending.release);
+			await this.confirmApproval(pending.release);
 			if (generation !== this.generation) return;
 			if (this.busy()) return this.setPhase('ready');
 			pending.confirmed = Date.now();
@@ -600,11 +591,11 @@ class DesktopUpdater {
 			try {
 				const { release } = pending;
 				await checkSpace(release.size, false);
-				if (!mac && (!pending.confirmed || Date.now() - pending.confirmed > 5000)) await this.confirmRollout(release);
+				if (!mac && (!pending.confirmed || Date.now() - pending.confirmed > 5000)) await this.confirmApproval(release);
 				phase = 'verify';
 				await verifyDigest(pending.installer, release);
 				phase = 'approval';
-				if (mac) await this.confirmRollout(release);
+				if (mac) await this.confirmApproval(release);
 				if (this.sessionEnding || this.busy()) return;
 				this.store.set(STATUS + 'attempt', { version: release.version });
 				if (mac) {

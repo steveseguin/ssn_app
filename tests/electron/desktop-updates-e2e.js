@@ -97,18 +97,18 @@ async function makePolicies(dir, releases, key) {
 		const details = { version, digest: 'sha256:' + hash(installer),
 			sha512: crypto.createHash('sha512').update(installer).digest('base64'),
 			channel: release.prerelease ? 'prerelease' : 'stable' };
-		const sign = (percent, issued) => signPolicy({ ...details, percent, issued }, key.file, key.password);
-		release.body = await sign(100, now);
+		const sign = issued => signPolicy({ ...details, issued }, key.file, key.password);
+		release.body = await sign(now);
 		if (version === stable) {
-			variants.expired = await sign(100, now - 181 * 86400000);
-			variants.small = await sign(5, now - 2000);
-			variants.larger = await sign(25, now - 1000);
-			variants.pause = await sign(0, now + 1000);
-			variants.resume = await sign(100, now + 2000);
+			variants.expired = await sign(now - 181 * 86400000);
+			variants.older = await sign(now - 1000);
+			variants.resume = await sign(now + 2000);
+			await assert.rejects(signPolicy({ ...details, percent: 5 }, key.file, key.password), /percentage/);
+			assert(release.body.includes(' stable 100 '), 'Installed clients must accept every new approval');
 			const check = { ...release, ...details };
 			assert.throws(() => readPolicy(check));
 			assert.equal(readPolicy(check, [crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey,
-				key.publicKey]).percent, 100);
+				key.publicKey]).sha512, details.sha512);
 			assert.throws(() => readPolicy({ ...check, prerelease: true }, key.publicKey));
 		}
 	}
@@ -213,7 +213,8 @@ async function exercise(dir) {
 	const marker = version => path.join(dir, version + '.installed');
 	const config = path.join(dir, 'profile', 'config.json');
 	fs.mkdirSync(path.dirname(config), { recursive: true });
-	fs.writeFileSync(config, JSON.stringify({ desktopUpdateState: { cohort: 16 } }));
+	// A profile assigned to the last group by an older build must still be eligible.
+	fs.writeFileSync(config, JSON.stringify({ desktopUpdateState: { cohort: 99 } }));
 	const cache = path.join(dir, 'cache', 'ssapp-updater-qa-updater');
 	const context = { dir, releases, cache, requests, menu, state, until, phase, setHandler: fn => { intercept = fn; } };
 	try {
@@ -229,8 +230,8 @@ async function exercise(dir) {
 		await click('Close');
 		const original = releases[0].body;
 		for (const [body, expected] of [
-			['', 'paused'], [policies.expired, 'paused'], [policies.small, 'staged'],
-			[policies.larger, 'available'], [policies.small, 'error'],
+			['', 'paused'], [policies.expired, 'paused'],
+			[original, 'available'], [policies.older, 'error'],
 			[original.replace(' stable 100 ', ' stable 50 '), 'error'],
 		]) {
 			releases[0].body = body;
@@ -239,7 +240,7 @@ async function exercise(dir) {
 			await until(async () => requests.length > before && (await state()).phase === expected);
 			assert(!(await state()).onQuit);
 		}
-		console.log('Signed 5% and 25% rollouts, stale policy, expiry and altered rollout checks passed.');
+		console.log('Older profile eligible. Stale, expired and altered approvals rejected.');
 		releases[0].body = original;
 		await menu('Check for updates');
 		await phase('available');
@@ -296,7 +297,7 @@ async function exercise(dir) {
 		await menu('Include', false);
 		await phase('ready');
 		assert.equal((await state()).version, stable);
-		releases[0].body = policies.pause;
+		releases[0].body = ''; // Withdraw approval after the download but before quit.
 		await quit();
 		await delay(900);
 		assert(!fs.existsSync(marker(stable)));

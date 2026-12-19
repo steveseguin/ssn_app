@@ -135,8 +135,8 @@ jobs:
             node .github/windows/update.cjs
             if ($LASTEXITCODE) { throw 'Installer update signing failed' }
             if ((node -p "require('./package.json').version") -ne '0.0.0') {
-              $policy = node scripts/windows-update-release.js sign dist prerelease 100
-              if ($LASTEXITCODE) { throw 'Rollout signing failed' }
+              $policy = node scripts/windows-update-release.js sign dist prerelease
+              if ($LASTEXITCODE) { throw 'Update approval signing failed' }
               $policy | Set-Content dist/windows-rollout.txt -Encoding utf8NoBOM
             }
           } finally {

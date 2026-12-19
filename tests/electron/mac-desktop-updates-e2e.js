@@ -173,8 +173,9 @@ async function test(folder) {
 		archive = fs.readFileSync(zip);
 		const digest = 'sha256:' + crypto.createHash('sha256').update(archive).digest('hex');
 		const sha512 = crypto.createHash('sha512').update(archive).digest('base64');
-		const policy = (percent, arch = process.arch, issued = Date.now(), channel = 'stable', minimumSystemVersion = '13.0') => {
-			const fields = policyFields({ version: next, digest, sha512, percent, issued, channel, macArch: arch, minimumSystemVersion });
+		const policy = ({ arch = process.arch, issued, channel = 'stable', minimumSystemVersion = '13.0', legacy } = {}) => {
+			const fields = policyFields({ version: next, digest, sha512, issued, channel, macArch: arch, minimumSystemVersion });
+			if (legacy !== undefined) fields[4] = legacy;
 			return formatPolicy(fields, crypto.sign('sha256', policyMessage(fields, arch), privateKey), arch);
 		};
 		const asset = {
@@ -182,17 +183,18 @@ async function test(folder) {
 			state: 'uploaded', size: archive.length, digest,
 		};
 		const other = process.arch === 'x64' ? 'arm64' : 'x64';
-		release = { tag_name: 'v' + next, draft: false, prerelease: false, immutable: true, assets: [asset], body: policy(100) };
-		const build = await macBuild(zip, 'stable', '100', digest.slice(7));
+		release = { tag_name: 'v' + next, draft: false, prerelease: false, immutable: true, assets: [asset], body: policy() };
+		const build = await macBuild(zip, 'stable', digest.slice(7));
 		const options = { key: publicKey, download: () => fetch('http://127.0.0.1:' + server.address().port + '/verify.zip') };
 		await verifyRelease(folder, build, { ...release, draft: true, immutable: false }, { ...options, draft: true });
 		await verifyRelease(folder, build, release, options);
 		await assert.rejects(verifyRelease(folder, build, { ...release, immutable: false }, options), /not locked/);
-		await assert.rejects(macBuild(zip, 'stable', '100', '0'.repeat(64)), /differs/);
+		await assert.rejects(macBuild(zip, 'stable', '0'.repeat(64)), /differs/);
 		fs.unlinkSync(zip);
 		console.log('Draft checks, published ZIP and rejection of wrong build hash passed on local feed.');
 		assert.equal(selectMacRelease([release], current, false, other), null);
-		assert.equal(readPolicy(selectMacRelease([release], current, false, process.arch), publicKey).percent, 100);
+		assert.equal(readPolicy(selectMacRelease([release], current, false, process.arch), publicKey).sha512, sha512);
+		assert(release.body.includes(' stable 100 '), 'Existing Mac clients must accept the approval');
 		if (offlineRestart) {
 			// A standalone process can relaunch normally without Playwright's startup debugger.
 			feed = [release];
@@ -206,7 +208,7 @@ async function test(folder) {
 			console.log('Final approval offline after Restart reopened the original app once with the skipped version.');
 			return;
 		}
-		feed = [{ ...release, body: policy(100, process.arch, Date.now() - 181 * 86400000) }];
+		feed = [{ ...release, body: policy({ issued: Date.now() - 181 * 86400000 }) }];
 		await launch();
 		const { bavail, bsize } = fs.statfsSync(folder);
 		console.log('Free MB', bavail * bsize / 1048576, 'ZIP MB', archive.length / 1048576);
@@ -221,23 +223,24 @@ async function test(folder) {
 		};
 		await check({}, 'available');
 		await check({ assets: [] }, 'current');
-		await check({ prerelease: true, body: policy(100, process.arch, Date.now(), 'prerelease') }, 'current');
+		await check({ prerelease: true, body: policy({ channel: 'prerelease' }) }, 'current');
 		await menu('Include', true);
 		await phase('available');
 		assert((await state()).prerelease);
 		await menu('Include', false);
 		await phase('current');
 		await check({ immutable: false }, 'manual');
-		await check({ body: policy(100, other) }, 'manual');
-		await check({ body: policy(100, other).replace('mac-' + other, 'mac-' + process.arch) }, 'error');
-		await check({ body: policy(100).replace(' 13.0 ', ' 14.0 ') }, 'error');
-		await check({ body: policy(100, process.arch, Date.now(), 'stable', '99.0') }, 'incompatible');
+		await check({ body: policy({ arch: other }) }, 'manual');
+		await check({ body: policy({ arch: other }).replace('mac-' + other, 'mac-' + process.arch) }, 'error');
+		await check({ body: policy().replace(' 13.0 ', ' 14.0 ') }, 'error');
+		await check({ body: policy({ minimumSystemVersion: '99.0' }) }, 'incompatible');
 		assert.equal((await state()).minimumSystemVersion, '99.0');
 		await click('Close');
 		assert.deepEqual(await app.evaluate(() => global.updateFixture.dialogs.at(-1).buttons), ['Close']);
-		await check({ body: policy(0) }, 'paused');
+		await check({ body: policy({ legacy: '5' }) }, 'error');
+		await check({ body: policy({ legacy: '0' }) }, 'paused');
 		await check({}, 'error'); // stale approval after pause
-		release.body = policy(100);
+		release.body = policy();
 		await check({}, 'available');
 		assert.equal(downloads, 0);
 		console.log('Defaults, channel, architecture, mutable release, invalid signature, pause and rollback checks passed.');

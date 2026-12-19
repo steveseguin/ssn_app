@@ -16561,7 +16561,7 @@
         function renderDesktopUpdate({ version, phase, prerelease, percent, onQuit, deferred, skipped, minimumSystemVersion }) {
             const banner = document.getElementById('newver');
             if (!banner) return;
-            const hidden = deferred || (!skipped && (!version || phase === 'paused' || phase === 'staged'));
+            const hidden = deferred || (!skipped && (!version || phase === 'paused'));
             banner.classList.toggle('hidden', hidden);
             if (hidden) return;
             let button = banner.querySelector('.desktop-update');

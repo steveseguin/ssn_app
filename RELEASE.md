@@ -176,7 +176,7 @@ Get-ChildItem -LiteralPath $releaseRoot -Recurse -File | Get-FileHash -Algorithm
 - State plainly that the build has not completed broad real-world testing and may contain issues.
 - Summarize all important user-facing changes since the previous release.
 - Include the standard screenshot and a downloads table containing only files that will actually be uploaded.
-- Append the single signed Windows rollout comment at the end of the Markdown source. The Windows Actions artifact includes this line in `windows-rollout.txt`. Copy its contents into the notes and keep the text file out of the downloads. To generate it locally, run `npm run --silent sign:windows-rollout -- "$windowsArtifacts" prerelease 100`. The signing script checks the complete build first. Keep the line intact when editing notes.
+- Append the single signed Windows update approval at the end of the Markdown source. The Windows Actions artifact includes this line in `windows-rollout.txt`. Copy its contents into the notes and keep the text file out of the downloads. To generate it locally, run `npm run --silent sign:windows-update -- "$windowsArtifacts" prerelease`. The signing script checks the complete build first. Keep the line intact when editing notes.
 
 ### 9. Publish only to Social Stream
 
@@ -202,11 +202,11 @@ if ($LASTEXITCODE -ne 0) { throw "Draft creation failed" }
 
 Never run this command against `steveseguin/ssn_app`.
 
-Attach any planned macOS files now, using the procedure below. Check the file list against the release scope, sizes and hashes of the staged packages. The draft check reads the private draft through the authorized GitHub CLI. It checks all four updater digests, expected channel and signed rollout. Publish only after confirming the draft includes all intended downloads.
+Attach any planned macOS files now, using the procedure below. Check the file list against the release scope, sizes and hashes of the staged packages. The draft check reads the private draft through the authorized GitHub CLI. It checks all four updater digests, expected channel and signed approval. Publish only after confirming the draft includes all intended downloads.
 
 ```powershell
 gh release view "v$version" -R steveseguin/social_stream --json isDraft,isPrerelease,assets,targetCommitish
-npm run check:published-update -- "$windowsArtifacts" prerelease 100 --draft
+npm run check:published-update -- "$windowsArtifacts" prerelease --draft
 if ($LASTEXITCODE -ne 0) { throw "Draft validation failed" }
 gh release edit "v$version" -R steveseguin/social_stream --draft=false --prerelease
 if ($LASTEXITCODE -ne 0) { throw "Publication failed" }
@@ -216,7 +216,7 @@ if ($LASTEXITCODE -ne 0) { throw "Publication failed" }
 
 ```powershell
 gh release view "v$version" -R steveseguin/social_stream --json name,tagName,isPrerelease,isDraft,targetCommitish,url,body,assets
-npm run check:published-update -- "$windowsArtifacts" prerelease 100
+npm run check:published-update -- "$windowsArtifacts" prerelease
 if ($LASTEXITCODE -ne 0) { throw "Public Windows validation failed" }
 ```
 
@@ -226,7 +226,7 @@ Confirm all of the following:
 - `isPrerelease` is `true` and `isDraft` is `false`.
 - The tag points to the tested beta commit.
 - Every expected file is in the `uploaded` state and its byte size matches the local file.
-- The public check requires a locked release, verifies the signed rollout and streams all four Windows update downloads to compare SHA-256 and size against GitHub and the local build. If verification fails, remove the rollout line while investigating. Ship a new version to correct any published file.
+- The public check requires a locked release, verifies the signed approval and streams all four Windows update downloads to compare SHA-256 and size against GitHub and the local build. If verification fails, remove the rollout line while investigating. Ship a new version to correct any published file.
 - The download links point to `steveseguin/social_stream/releases/download/...`.
 - Important source fixes exist at the release tag, not merely on a later branch commit.
 - Both local repositories are clean after the release.
@@ -275,7 +275,7 @@ socialstreamninja_win_v<version>_portable.zip
 
 ## Checking Windows updates
 
-Run `npm run test:desktop-updates` on Windows with the Social Stream checkout alongside SSApp. This builds isolated NSIS fixtures and tests a local feed without changing the installed app. It checks rejection of an unknown publisher, then uses a temporary signing key in the test app. Verify the real signed installer separately before broad rollout.
+Run `npm run test:desktop-updates` on Windows with the Social Stream checkout alongside SSApp. This builds isolated NSIS fixtures and tests a local feed without changing the installed app. It checks rejection of an unknown publisher, then uses a temporary signing key in the test app. Verify the real signed installer separately before approving the update.
 
 Run `npm run test:desktop-updates:fuzz` after changing the updater, installer, signing hook or build dependencies. Replay failures by setting `$env:SSAPP_UPDATE_SEED` to the printed seed. This also exercises release selection, invalid or incomplete artifacts, lost connections, cache faults and a stalled range request. The stall deliberately waits 45 seconds.
 
@@ -285,16 +285,17 @@ The Windows signing hook uses the same PFX to sign the version and SHA-256 diges
 
 Use the same `latest.yml` filename for each numbered release. The app checks the GitHub prerelease flag, then requests metadata from the selected release tag. Promoting a release keeps its existing assets. The desktop prerelease preference is separate from the Beta toggle for web content.
 
-### Rollout and withdrawal
+### Approving and withdrawing Windows updates
 
-The signed comment authorizes a particular version, SHA-256, SHA-512, channel, percentage and issue/expiry time. The installed app remembers newer instructions it has seen for that version. It requires an immutable release and rechecks the live tag before installing. A missing, expired or invalid approval stops automatic installation. The user can still download releases manually.
+Every approved update is available immediately to **all eligible installations** on its channel. Never assign groups, use percentages or stage a rollout. Automatic downloads remain opt-in. A prerelease still requires the user's desktop prerelease preference.
 
-1. Start at 100% of users who opted into prereleases. Test the first official update between two numbered, signed builds. Install the first manually in a clean Windows test profile, enable prereleases and automatic downloads, and confirm the next build installs on quit. Verify version, signature, launch, preserved settings, live streaming protection and uninstall.
-2. For promotion, generate a new comment with `npm run --silent sign:windows-rollout -- "$windowsArtifacts" stable 5`. In the GitHub release editor replace the previous comment and clear the prerelease flag in the same save. Confirm with `npm run check:published-update -- "$windowsArtifacts" stable 5`.
-3. After checking the first group, repeat signing and verification for 25 and then 100. Each profile keeps its assigned group. These increases require operator approval. Renew the signed comment before 180 days if this version is still offered. An expired comment does not stop the installed app from running.
-4. To pause immediately, remove the whole comment from the release notes. To record a signed pause, replace it with a fresh 0% approval. Sign a newer approval to resume. A pause leaves already installed copies running. Publish a higher version for anyone who already installed an affected build.
+The signed release comment binds the version, SHA-256, SHA-512, channel, issue time and expiry. The app remembers newer instructions for that version. It requires an immutable release and rechecks the live tag before installing. A missing, expired or invalid approval stops automatic installation. Manual downloads stay available. The fixed value included for older clients is part of the signed format. Do not edit it.
 
-If the signing certificate is only in Actions, run **Verify or sign a Windows rollout** in `ssn_app` on main. Enter the published version without the v, the target channel and the percentage. The sign operation prints a replacement comment for review. Paste it into the corresponding release and run verify with the same inputs. This workflow has read-only repository permissions.
+1. Test an upgrade between two signed builds in a clean Windows profile. Check version, signature, launch, preserved settings, live streaming protection and uninstall.
+2. For a stable release, generate the approval with `npm run --silent sign:windows-update -- "$windowsArtifacts" stable`. When promoting, replace the prerelease comment and clear the prerelease flag in the same edit. Keep the other platforms' approvals intact. Verify with `npm run check:published-update -- "$windowsArtifacts" stable`.
+3. To stop new installs, remove the Windows approval comment. To resume or renew, generate a fresh signed approval for the same files and current channel, then verify again. Approvals expire after 180 days. Installed apps continue working. Publish a higher version to correct a faulty package.
+
+In GitHub Actions use **Windows desktop updates** in `ssn_app` on main. The **sign** operation takes the published version without the v and the intended channel. It prints a replacement approval for review. Paste the single signed line into the corresponding release, then run **verify** for that version and channel. The workflow cannot edit releases. The separate **test** operation runs the Windows installer and recovery tests using disposable packages and a local feed. It needs no signing credentials or published version.
 
 Recent up-to-date results may be reused for 15 minutes. Help → Desktop updates → Check for updates refreshes the feed, subject to GitHub's retry interval. A queued install needs a live approval. If the app starts on the old version after handing off to NSIS, it offers a retry and suppresses repeated unattended installs of that version. An app that cannot launch needs manual repair with a known good installer.
 
@@ -341,7 +342,7 @@ done
 
 Use the builder’s built-in notarization for the app. The verification script checks the Developer ID, team, stapled ticket, Gatekeeper, app ID, CPU, minimum macOS, version and package contents for the built app, the extracted ZIP and the app on the read-only disk image. The flag `--notarize-dmg` submits the signed disk image separately to Apple and staples it. Omit the flag when rechecking an already stapled image. Record the SHA-256 of each final file. Compare them with the draft and again with the public downloads.
 
-For the first Mac release with the updater, publish manual downloads without an approval. Verify a clean install from the downloaded DMG in Applications, including offline launch. Test the next higher build with opted-in prerelease users on each CPU before approving more installations. An immutable release can still have its rollout comment edited. Use a higher build to correct a published package. Leave promotion and stable approvals to Steve.
+For the first Mac release with the updater, publish manual downloads without an approval. Verify a clean install from the downloaded DMG in Applications, including offline launch. Test the next higher build with opted-in prerelease users on each CPU before approving stable updates. An immutable release can still have its approval comment edited. Use a higher build to correct a published package. Leave promotion and stable approvals to Steve.
 
 The Mac prebuild checks the exact Sharp and libvips packages for both CPUs. It installs missing packages in a temporary directory with lifecycle scripts disabled and copies only those packages into node_modules. If the installed versions disagree, reinstall the project dependencies first.
 
@@ -367,23 +368,23 @@ Verify the installed signed and notarized app for each architecture. Attach the 
 A DMG or a ZIP alone supports manual installation. The updater looks for the exact ZIP for the installed architecture. The Mac build job extracts each ZIP, checks the app signature, team, notarization ticket, bundle ID, version and CPU, and prints its SHA-256. SSApp hands the verified ZIP to Squirrel.Mac on quit through a temporary loopback feed. There is no shared `latest-mac.yml` to merge.
 
 1. Keep the existing Apple signing identity and `socialstream.electron` bundle ID. Install a signed build containing this updater manually in a writable `/Applications` or `~/Applications`. In **Help → Desktop updates**, enable prereleases and automatic downloads on test machines only.
-2. The signing script reads `LSMinimumSystemVersion` directly from the reviewed ZIP with the system bsdtar and binds it to the Mac v2 approval. Changing it invalidates the approval. Windows keeps its existing v1 format. To approve a higher version, use the final ZIP and the corresponding SHA-256 from the trusted Mac build log. On the Windows signing machine, use the existing offline rollout key. Run the following separately for `arm64` and `x64`. Use the exact version without the leading v and the 64 lowercase hex digits of the hash. Leave untested architectures manual by omitting their approval.
+2. The signing script reads `LSMinimumSystemVersion` directly from the reviewed ZIP with the system bsdtar and binds it to the Mac v2 approval. Changing it invalidates the approval. Windows keeps its existing v1 format. To approve a higher version, use the final ZIP and the corresponding SHA-256 from the trusted Mac build log. On the Windows signing machine, use the existing offline update signing key. Run the following separately for `arm64` and `x64`. Use the exact version without the leading v and the 64 lowercase hex digits of the hash. Leave untested architectures manual by omitting their approval.
 
 ```powershell
 $zip = Join-Path $macArtifacts "socialstreamninja_mac_v${version}_${arch}.zip"
-npm run --silent sign:mac-rollout -- "$zip" prerelease 100 "$sha256"
+npm run --silent sign:mac-update -- "$zip" prerelease "$sha256"
 ```
 
 3. Paste the single generated `ssapp-mac-arm64-v2` or `ssapp-mac-x64-v2` comment at the end of the **social_stream** release notes. Preserve every other platform’s comment. Run the draft check while signed into the GitHub CLI. Publish an immutable release only after the draft checks and the usual release review. Then check the published download for each approved architecture.
 
 ```powershell
-npm run check:mac-rollout -- "$zip" prerelease 100 --draft
+npm run check:published-mac-update -- "$zip" prerelease --draft
 # After publication
-npm run check:mac-rollout -- "$zip" prerelease 100
+npm run check:published-mac-update -- "$zip" prerelease
 ```
 
-4. Test the upgrade between two official signed and notarized builds on each target Mac before promoting it. Verify both quit paths, preserved profile and voice settings, streaming protection and the new signature. To promote, replace each approved platform’s comment for the stable channel in the same edit as changing the prerelease flag. Start with `stable 5`, verify again, then increase to 25 and 100 after review.
-5. To stop new installs, remove that architecture’s comment or replace it with a newly signed 0% policy. A new approval must have a later issue time. Renew within 180 days. The app rechecks approval immediately before native staging. An update already handed to macOS may finish. If the old version still runs after an attempted installation, SSApp offers a manual retry before trying that version again.
+4. Test the upgrade between two official signed and notarized builds on each target Mac before promoting it. Verify both quit paths, preserved profile and voice settings, streaming protection and the new signature. To promote, replace each approved platform’s comment for the stable channel in the same edit as changing the prerelease flag. Use `stable` and verify again. Every eligible installation of that architecture can receive the approved update immediately.
+5. To stop new installs, remove that architecture’s comment. A new approval must have a later issue time. Renew within 180 days. The app rechecks approval immediately before native staging. An update already handed to macOS may finish. If the old version still runs after an attempted installation, SSApp offers a manual retry before trying that version again.
 
 ## VirusTotal
 

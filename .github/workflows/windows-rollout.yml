@@ -1,38 +1,57 @@
-name: Verify or sign a Windows rollout
+name: Windows desktop updates
 
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        type: choice
+        options: [verify, sign, test]
+        description: Verify a published update, sign an approval, or run isolated installer tests
+        required: true
       version:
         type: string
-        description: Published desktop version, without v
-        required: true
+        description: Published version without v (required for verify and sign)
+        required: false
       channel:
         type: choice
         options: [prerelease, stable]
-        required: true
-      percent:
-        type: choice
-        options: ["0", "5", "25", "100"]
-        required: true
-      operation:
-        type: choice
-        options: [verify, sign]
-        description: Verify the live rollout or generate a replacement note for review
         required: true
 
 permissions:
   contents: read
 
 jobs:
-  rollout:
-    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main'
+  test:
+    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main' && inputs.operation == 'test'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: ssn_app
+      - uses: actions/checkout@v4
+        with:
+          repository: steveseguin/social_stream
+          ref: beta
+          persist-credentials: false
+          path: social_stream
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm.cmd install --no-audit --no-fund
+        working-directory: ssn_app
+      - name: Exercise upgrades and recovery with disposable NSIS installers
+        run: npm.cmd run test:desktop-updates:fuzz
+        working-directory: ssn_app
+
+  approval:
+    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main' && (inputs.operation == 'verify' || inputs.operation == 'sign')
     runs-on: windows-latest
     timeout-minutes: 15
     env:
       VERSION: ${{ inputs.version }}
       CHANNEL: ${{ inputs.channel }}
-      PERCENT: ${{ inputs.percent }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,7 +77,7 @@ jobs:
           "NODE_PATH=$env:RUNNER_TEMP/checks/node_modules" >> $env:GITHUB_ENV
       - name: Check the live policy and downloads
         if: inputs.operation == 'verify'
-        run: node scripts/windows-update-release.js verify dist $env:CHANNEL $env:PERCENT
+        run: node scripts/windows-update-release.js verify dist $env:CHANNEL
       - name: Sign a new policy for the verified installer
         if: inputs.operation == 'sign'
         shell: pwsh
@@ -71,8 +90,8 @@ jobs:
             [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WIN_CSC_PFX_BASE64))
             Remove-Item Env:WIN_CSC_PFX_BASE64
             $env:SSAPP_SIGNING_CERT = $cert
-            node scripts/windows-update-release.js sign dist $env:CHANNEL $env:PERCENT
-            if ($LASTEXITCODE -ne 0) { throw 'Rollout signing failed' }
+            node scripts/windows-update-release.js sign dist $env:CHANNEL
+            if ($LASTEXITCODE -ne 0) { throw 'Update approval signing failed' }
           } finally {
             if (Test-Path -LiteralPath $cert) { Remove-Item -LiteralPath $cert }
           }

@@ -214,8 +214,8 @@ jobs:
               throw 'Missing signed developer installer signature'
             }
             if ($env:RELEASE_CHANNEL -ne 'dev') {
-              $policy = node scripts/windows-update-release.js sign dist prerelease 100
-              if ($LASTEXITCODE -ne 0) { throw 'Windows rollout signing failed' }
+              $policy = node scripts/windows-update-release.js sign dist prerelease
+              if ($LASTEXITCODE -ne 0) { throw 'Windows update approval signing failed' }
               $policy | Set-Content -LiteralPath dist/windows-rollout.txt -Encoding utf8NoBOM
             }
           } finally {
