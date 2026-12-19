@@ -10009,8 +10009,14 @@ function getVideoRestream(sender) {
     return service.restream;
 }
 
+ipcMain.handle('video-feed:meshcast-connect', (event, action, id) => {
+    requireSourceListFrame(event);
+    return require('./resources/meshcast-connect').connect(event.sender, action, id);
+});
+
 ipcMain.handle('video-feed:meshcast-monitor', (event, options) => {
     requireSourceListFrame(event);
+    if (options?.connection) options = require('./resources/meshcast-connect').accessFor(event.sender, 'monitor', options.connection);
     return require('./resources/restream-channels').monitorMeshcast(options);
 });
 

@@ -249,6 +249,7 @@ function updateMultistreamPage(pageName) {
     } else {
         page.style.display = 'none';
         host.querySelector('[data-cloud-channels]')?.closeChannels?.();
+        host.firstElementChild?.cancelMeshcast?.();
         host.firstElementChild?.releaseRestreamPreview?.();
         host.replaceChildren();
     }
@@ -260,6 +261,7 @@ function showRestreamPanel(content, mode) {
     const view = document.createElement('div');
     view.innerHTML = content;
     host.querySelector('[data-cloud-channels]')?.closeChannels?.();
+    host.firstElementChild?.cancelMeshcast?.();
     host.firstElementChild?.releaseRestreamPreview?.();
     host.replaceChildren(view);
     if (page.style.display !== 'block') {
@@ -645,6 +647,41 @@ function cloudChannelsSection(closeLabel = 'Close') {
 }
 
 // Keep the monitor separate from destinations so Start all cannot publish to it.
+function setupMeshcastSignIn(modal, mode, connected, error) {
+    const button = modal.querySelector('[data-mesh-connect]');
+    const call = action => ipcRenderer.invoke('video-feed:meshcast-connect', action);
+    let pending = false;
+    modal.cancelMeshcast = () => {
+        if (!pending) return;
+        pending = false;
+        button.disabled = true;
+        call('cancel').catch(() => {});
+    };
+    button.onclick = async () => {
+        if (pending) return modal.cancelMeshcast();
+        pending = true;
+        error.hidden = true;
+        button.textContent = 'Cancel sign-in';
+        try {
+            const access = await call(mode);
+            if (pending && modal.isConnected) connected(access);
+            else releaseMeshcast(access);
+        } catch (e) {
+            if (pending) {
+                error.textContent = e.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+                error.hidden = false;
+            }
+        } finally {
+            button.disabled = pending = false;
+            button.textContent = 'Connect Meshcast';
+        }
+    };
+}
+
+function releaseMeshcast(access) {
+    if (access?.connection) ipcRenderer.invoke('video-feed:meshcast-connect', 'disconnect', access.connection).catch(() => {});
+}
+
 async function openMeshcastMonitor(access) {
     closeOtherSettingsMenus();
     const modal = showRestreamPanel(`
@@ -652,11 +689,14 @@ async function openMeshcastMonitor(access) {
             <h2>Meshcast channels</h2>
             <form autocomplete="off">
                 <p class="field-hint">Check a stream sent from OBS, VDO.Ninja or another app.</p>
+                <button type="button" data-mesh-connect>Connect Meshcast</button>
+                <details><summary>Use an API token</summary>
                 <label>Stream ID<input class="modal-input" name="stream" placeholder="st_example" required maxlength="128" spellcheck="false"></label>
                 <label>API token<input class="modal-input" name="token" type="password" required autocomplete="off"></label>
                 <small class="field-hint">Create a <a href="https://app.meshcast.io/settings/api-tokens" target="_blank" rel="noopener noreferrer">Meshcast token</a> with restreams:read for this stream.</small>
-                <div role="alert" hidden></div>
                 <button type="submit">Monitor channels</button>
+                </details>
+                <div role="alert" hidden></div>
             </form>
             ${cloudChannelsSection('Disconnect')}
         </div>`, 'meshcast');
@@ -668,7 +708,12 @@ async function openMeshcastMonitor(access) {
         read: () => ipcRenderer.invoke('video-feed:meshcast-monitor', access),
         disconnect,
     });
-    // Keep the token only in this view's session. Leaving the page stops polling.
+    setupMeshcastSignIn(modal, 'monitor', grant => {
+        access = grant;
+        form.elements.token.value = '';
+        monitor();
+    }, error);
+    // Leaving the page stops polling.
     restoreMultistreamInput = () => openMeshcastMonitor(access);
     function monitor() {
         error.hidden = true;
@@ -677,6 +722,7 @@ async function openMeshcastMonitor(access) {
     }
     form.onsubmit = event => {
         event.preventDefault();
+        modal.cancelMeshcast();
         const { stream, token } = form.elements;
         access = { stream: stream.value.trim(), token: token.value.trim() };
         token.value = '';
@@ -684,12 +730,14 @@ async function openMeshcastMonitor(access) {
     };
     function disconnect(message) {
         section.closeChannels();
-        form.elements.stream.value = access.stream;
+        releaseMeshcast(access);
+        form.elements.stream.value = access.stream || '';
         access = null;
         form.hidden = false;
         error.textContent = message || '';
         error.hidden = !message;
-        form.elements.stream.focus();
+        if (form.querySelector('details').open) form.elements.stream.focus();
+        else form.querySelector('[data-mesh-connect]').focus();
     }
     if (access) monitor();
 }
