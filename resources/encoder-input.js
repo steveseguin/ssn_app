@@ -137,6 +137,104 @@ async function srtlaReceiver(input, failed) {
 	return port;
 }
 
+// Keep compressed bytes only. No transport parsing or second encoder during
+// normal operation. Both streams start at a packet boundary, even if stdout
+// delivers a packet across multiple chunks.
+class TransportTail {
+	constructor(packets) {
+		this.buffer = Buffer.allocUnsafe(packets * TS_PACKET);
+		this.bytes = 0;
+	}
+
+	append(data) {
+		const size = this.buffer.length;
+		this.bytes += data.length;
+		if (data.length > size) data = data.subarray(-size);
+		const start = (this.bytes - data.length) % size;
+		const written = data.copy(this.buffer, start);
+		if (written < data.length) data.copy(this.buffer, 0, written);
+	}
+
+	snapshot() {
+		const size = this.buffer.length;
+		if (this.bytes <= size) return this.buffer.subarray(0, this.bytes);
+		const end = this.bytes % size;
+		const start = Math.ceil(end / TS_PACKET) * TS_PACKET;
+		return Buffer.concat([this.buffer.subarray(start), this.buffer.subarray(0, end)]);
+	}
+}
+
+const AUDIO_PID = VIDEO_PID + 1;
+const TS_CLOCK = 90000;
+
+function packetPid(data, i) {
+	return data.readUInt16BE(i + 1) & 0x1fff;
+}
+
+// A PES header carries the 33-bit presentation timestamp in three parts.
+function packetPts(data, i) {
+	const pes = i + 4 + (data[i + 3] & 0x20 ? data[i + 4] + 1 : 0);
+	if (pes + 14 > i + TS_PACKET || data.readUIntBE(pes, 3) !== 1 || !(data[pes + 7] & 0x80)) return;
+	return ((data[pes + 9] >> 1) & 7) * 2 ** 30 + (data.readUInt16BE(pes + 10) >> 1) * 2 ** 15 +
+		(data.readUInt16BE(pes + 12) >> 1);
+}
+
+// FFmpeg copies AAC and retains the input clock. Prime the replacement with
+// video from the preceding keyframe, but only include audio after the exact
+// last packet sent. If the clocks or history are ambiguous, join live as usual.
+function recoveryPoint(history) {
+	const sent = history.output.snapshot();
+	if (sent.length % TS_PACKET) return;
+	let audio, video;
+	for (let i = sent.length - TS_PACKET; i >= 0; i -= TS_PACKET) {
+		if (sent[i] !== 0x47) return;
+		if (!(sent[i + 1] & 0x40)) continue;
+		const pid = packetPid(sent, i);
+		if (pid === AUDIO_PID && audio == null) {
+			audio = packetPts(sent, i);
+			if (audio == null) return;
+		}
+		if (pid === VIDEO_PID && video == null) {
+			video = packetPts(sent, i);
+			if (video == null) return;
+		}
+		if (audio != null && video != null) break;
+	}
+	// A fresh demuxer can interpret the upper half of the clock as negative.
+	if (!audio || !video || Math.abs(audio - video) > TS_CLOCK / 2 || video >= 2 ** 32) return;
+
+	const source = history.input.snapshot();
+	let pat, pmt, key, lastAudio, next;
+	for (let i = 0; i + TS_PACKET <= source.length; i += TS_PACKET) {
+		if (source[i] !== 0x47) return;
+		if (!(source[i + 1] & 0x40)) continue;
+		const pid = packetPid(source, i);
+		if (pid === 0) pat = source.subarray(i, i + TS_PACKET);
+		if (pid === PMT_PID) pmt = source.subarray(i, i + TS_PACKET);
+		if (pid === VIDEO_PID && (source[i + 3] & 0x20) && source[i + 4] && (source[i + 5] & 0x40)) {
+			const pts = packetPts(source, i);
+			if (pat && pmt && pts <= video && video - pts < 3 * TS_CLOCK && (lastAudio == null || lastAudio < audio)) {
+				key = { pat, pmt, i, pts };
+			}
+		}
+		if (pid !== AUDIO_PID) continue;
+		const pts = packetPts(source, i);
+		if (pts == null || (lastAudio != null && pts <= lastAudio)) return;
+		if (lastAudio === audio) next = i;
+		lastAudio = pts;
+	}
+	if (!key || next == null || lastAudio - audio > 3 * TS_CLOCK) return;
+
+	const parts = [key.pat, key.pmt];
+	for (let i = key.i; i < next; i += TS_PACKET) {
+		if (packetPid(source, i) !== AUDIO_PID) parts.push(source.subarray(i, i + TS_PACKET));
+	}
+	parts.push(source.subarray(next));
+	// Allow the demuxer to reach the first new audio packet during probing.
+	const probe = Math.ceil((Math.max(video, audio) - key.pts) * 1000000 / TS_CLOCK) + 300000;
+	return { data: Buffer.concat(parts), after: video / TS_CLOCK, probe: String(probe) };
+}
+
 // A shared encoder never sees a destination URL. Each uploader retains its
 // own socket, audio conversion, keyframe join, queue limit and stop controls.
 class SharedTranscode {
@@ -147,17 +245,23 @@ class SharedTranscode {
 		this.jobs = new Set();
 	}
 
-	start(encoder) {
+	start(encoder, recovery) {
+		// Bound history to 4.4 MiB per eligible shared transcode on the tested Mac.
+		this.history = encoder === 'videotoolbox' && this.input.audio === 'aac' && this.input.video === 'h264' &&
+			process.platform === 'darwin' && process.arch === 'arm64' && require('os').cpus()[0]?.model === 'Apple M1' ?
+			{ input: new TransportTail(22528), output: new TransportTail(2048) } : null;
 		this.encoder = encoder;
-		this.tsJoin = undefined;
+		this.tsJoin = recovery ? null : undefined;
 		this.offset = 0;
-		let reason;
+		let reason, priming = Boolean(recovery);
 		// Retain the source clock across hardware -> CPU recovery. Starting the
 		// replacement at zero makes the still-live uploaders repeat timestamps.
 		const child = this.child = this.input.relay.run([
 			'-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning', '-threads', '1',
-			'-copyts', '-analyzeduration', '300000', '-f', 'mpegts', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0',
-			...this.args(encoder), '-c:a', 'copy', '-f', 'mpegts', '-mpegts_copyts', '1', '-mpegts_start_pid', String(VIDEO_PID),
+			'-copyts', '-analyzeduration', recovery?.probe || '300000', '-f', 'mpegts', '-i', 'pipe:0',
+			'-map', '0:v:0', '-map', '0:a:0',
+			...this.args(encoder, recovery?.after), '-c:a', 'copy', '-f', 'mpegts', '-mpegts_copyts', '1',
+			'-mpegts_start_pid', String(VIDEO_PID),
 			'-mpegts_pmt_start_pid', String(PMT_PID), '-muxdelay', '0', '-flush_packets', '1', 'pipe:1',
 		], 'pipe', message => { reason = message; });
 		// A failed encoder can close stdin before the child exits.
@@ -165,6 +269,8 @@ class SharedTranscode {
 		child.once('error', () => { reason = 'Could not run FFmpeg.'; });
 		child.stdout.on('data', chunk => {
 			if (this.child !== child) return;
+			priming = false;
+			this.history?.output.append(chunk);
 			const offset = this.offset;
 			this.offset = (offset + chunk.length) % TS_PACKET;
 			for (const job of this.jobs) {
@@ -174,25 +280,38 @@ class SharedTranscode {
 		});
 		child.once('close', () => {
 			if (this.child !== child) return;
+			// If FFmpeg rejected buffered input before producing any output,
+			// give the normal live CPU join its original chance, exactly once.
+			if (priming && !this.input.closed) {
+				for (const job of this.jobs) job.tsJoin = undefined;
+				this.start('cpu');
+				return;
+			}
 			if (encoder !== 'cpu' && !this.input.closed) {
+				const resume = this.history && recoveryPoint(this.history);
 				for (const job of this.jobs) {
 					job.videoEncoder = 'cpu';
-					job.tsJoin = undefined;
+					// Keep active uploaders joined for audio preceding the first
+					// replacement picture. Late joiners still need their own keyframe.
+					if (!resume || job.tsJoin !== null) job.tsJoin = undefined;
 					this.input.relay.record(job, encoder.toUpperCase() + ' stopped. Retrying on CPU.', true);
 				}
-				this.start('cpu');
+				this.start('cpu', resume);
 				this.input.relay.notify();
 				return;
 			}
 			this.fail(reason || 'Video encoder stopped. Check FFmpeg and restart the destination.');
 		});
+		if (recovery) child.stdin.write(recovery.data);
 	}
 
 	write(chunk, offset) {
 		const pipe = this.child.stdin;
-		if (!pipe.writable) return;
+		if (!pipe.writable && !this.history) return;
 		const data = joinTransportStream(this, chunk, offset);
 		if (!data) return;
+		this.history?.input.append(data);
+		if (!pipe.writable) return;
 		if (pipe.writableLength + data.length > 12 * 1024 * 1024) {
 			return this.fail('Video encoder fell behind. Lower the resolution or try a different encoder.');
 		}
@@ -211,6 +330,7 @@ class SharedTranscode {
 	}
 
 	close() {
+		this.history = null;
 		this.child?.kill('SIGKILL');
 		this.child = null;
 	}

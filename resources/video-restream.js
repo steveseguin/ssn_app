@@ -59,7 +59,7 @@ function videoEncoder(value) {
 	return HARDWARE_ENCODERS.has(value) ? value : 'cpu';
 }
 
-function videoArgs(quality, youtube, encoder, fps) {
+function videoArgs(quality, youtube, encoder, fps, resumeAfter) {
 	if (quality.mode !== 'transcode') return ['-c:v', 'copy'];
 	// Fit landscape and portrait sources without upscaling. Avoid duplicating
 	// YouTube frames when video is sparse during standby.
@@ -71,8 +71,11 @@ function videoArgs(quality, youtube, encoder, fps) {
 	// preserve sparse standby pictures without filling the gaps with duplicates.
 	const maxFps = quality.fps || 30;
 	const interval = maxFps === 60 ? '0.0155' : '0.032';
-	const filter = youtube || (maxFps === 30 && fps >= 59 && fps <= 60) ?
+	let filter = youtube || (maxFps === 30 && fps >= 59 && fps <= 60) ?
 		"select='isnan(prev_selected_t)+gte(t-prev_selected_t," + interval + ")'," + scale : scale;
+	// Decode the buffered keyframe for reference, but only encode new pictures.
+	// Allow half an output frame for rounding to the encoder's time base.
+	if (resumeAfter != null) filter = 'trim=start=' + (resumeAfter + 0.5 / maxFps).toFixed(6) + ',' + filter;
 	const hardware = HARDWARE_ENCODERS.get(encoder);
 	const codec = hardware ?
 		[...hardware, '-pix_fmt', 'nv12', '-bf', '0', '-b:v', Math.floor(quality.kbps * 0.9) + 'k'] :
@@ -1521,7 +1524,7 @@ class VideoRestream {
 		if (!this.jobs.size) this.writeLog(SESSION_MARKER + this.appVersion);
 		input.jobs.add(job);
 		this.jobs.set(id, job);
-		if (share) input.shareTranscode(job, encoder => videoArgs(output, false, encoder, input.format?.fps));
+		if (share) input.shareTranscode(job, (encoder, after) => videoArgs(output, false, encoder, input.format?.fps, after));
 		if (feed.session || feed.platform === 'youtube') feed.publishing = true;
 		const connecting = previousJob ? 'Reconnecting' : 'Connecting';
 		this.results.set(id, { key, message: direct && !input.publisher ? 'Waiting for encoder' : connecting });

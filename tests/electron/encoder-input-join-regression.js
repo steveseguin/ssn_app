@@ -14,6 +14,69 @@ function packet(pid, randomAccess = false) {
 	return data;
 }
 
+function timed(pid, pts, key = false) {
+	const data = packet(pid, key);
+	data.set([0, 0, 1, pid === 256 ? 0xe0 : 0xc0, 0, 0, 0x80, 0x80, 5], 6);
+	data[15] = 0x21 | (Math.floor(pts / 2 ** 30) << 1);
+	data.writeUInt16BE(((pts >>> 15) & 0x7fff) * 2 + 1, 16);
+	data.writeUInt16BE((pts & 0x7fff) * 2 + 1, 18);
+	return data;
+}
+
+async function checkRecovery() {
+	const children = [], attempts = [];
+	const relay = {
+		run() {
+			const child = Object.assign(new EventEmitter(), {
+				stdout: new EventEmitter(), written: [], kill() {},
+				stdin: Object.assign(new EventEmitter(), {
+					writable: true, writableLength: 0, write: data => child.written.push(data),
+				}),
+			});
+			children.push(child);
+			return child;
+		},
+		writeInput(job, data) { job.output.push(data); },
+		notify() {}, record() {},
+		finish(job) { job.failed = true; },
+	};
+	const rate = () => ({ bytes: 0, add(n) { this.bytes += n; } });
+	const input = await openEncoder(relay, { protocol: 'udp', port: 15000 }, rate);
+	try {
+		input.video = 'h264';
+		input.audio = 'aac';
+		const job = { videoEncoder: 'videotoolbox', output: [] };
+		input.shareTranscode(job, (encoder, after) => {
+			attempts.push([encoder, after]);
+			return [];
+		});
+		const pts = 1200000000;
+		const headers = [packet(0), packet(4096)];
+		const key = timed(256, pts, true), sent = timed(257, pts), next = timed(257, pts + 1920);
+		const video = timed(256, pts + 3000);
+		const source = Buffer.concat([...headers, key, sent, next, video]);
+		const [reader, hardware] = children;
+		reader.stdout.emit('data', source.subarray(0, 511));
+		reader.stdout.emit('data', source.subarray(511));
+		hardware.stdout.emit('data', Buffer.concat([...headers, key, sent]));
+		hardware.emit('close', 1);
+		const m1 = process.platform === 'darwin' && process.arch === 'arm64' && require('os').cpus()[0]?.model === 'Apple M1';
+		assert.deepEqual(attempts[1], ['cpu', m1 ? pts / 90000 : undefined]);
+		assert.deepEqual(children[2].written, m1 ? [Buffer.concat([...headers, key, next, video])] : []);
+		// A failed buffered start gets just the original live CPU attempt.
+		children[2].emit('close', 1);
+		if (m1) {
+			assert.deepEqual(attempts[2], ['cpu', undefined]);
+			assert.equal(job.failed, undefined);
+			children[3].emit('close', 1);
+		}
+		assert.equal(job.failed, true);
+		assert.equal(attempts.length, m1 ? 3 : 2);
+	} finally {
+		input.close();
+	}
+}
+
 async function run() {
 	const stdout = new EventEmitter();
 	const relay = {
@@ -57,7 +120,8 @@ async function run() {
 	} finally {
 		input.close();
 	}
-	console.log('PASS MPEG-TS late join, independent outputs and unflagged fallback');
+	await checkRecovery();
+	console.log('PASS MPEG-TS late join, independent outputs, unflagged fallback and shared encoder recovery');
 }
 
 run().catch(error => {
