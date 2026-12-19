@@ -31,6 +31,17 @@ async function run() {
 		const menu = page.locator('#navigation-links');
 		assert.strictEqual(await toggle.getAttribute('aria-label'), 'Navigation menu');
 		assert.strictEqual(await toggle.getAttribute('aria-controls'), 'navigation-links');
+		const hasOutline = element => getComputedStyle(element).outlineStyle !== 'none';
+		await toggle.click();
+		assert.ok(await toggle.evaluate(element => element === document.activeElement));
+		assert.strictEqual(await toggle.evaluate(hasOutline), false, 'clicking the menu must not add a focus ring');
+		await page.keyboard.press('Tab');
+		const firstLink = menu.locator('a').first();
+		assert.ok(await firstLink.evaluate(element => element === document.activeElement));
+		assert.ok(await firstLink.evaluate(hasOutline), 'Tab should show the keyboard focus ring');
+		assert.strictEqual(await toggle.evaluate(hasOutline), false, 'only the focused link should have a ring');
+		await page.keyboard.press('Escape');
+		assert.ok(await toggle.evaluate(hasOutline), 'Escape should visibly return keyboard focus to the menu button');
 		for (let attempt = 0; attempt < 3; attempt++) {
 			await toggle.press('Enter');
 			assert.strictEqual(await toggle.getAttribute('aria-expanded'), 'true');
@@ -58,6 +69,7 @@ async function run() {
 		});
 		await page.waitForFunction(() => document.querySelector('.menu-toggle').getAttribute('aria-expanded') === 'false', null, { polling: 100 });
 		assert.strictEqual(await toggle.getAttribute('aria-expanded'), 'false');
+		assert.strictEqual(await page.locator('#language-select').evaluate(hasOutline), false, 'clicking away must clear the ring');
 		const locales = await page.locator('#language-select option').evaluateAll(options => options.map(option => option.value));
 		for (const locale of locales) {
 			await page.selectOption('#language-select', locale);

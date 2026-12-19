@@ -71,13 +71,16 @@ select option:disabled {
   color: var(--text-muted);
 }
 
-:where(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+/* Menus and dialogs move focus even on mouse clicks. Let Chromium decide when to show the ring. */
+:where(button, a[href], [role="dialog"] summary, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
   outline: 3px solid var(--focus-ring) !important;
   outline-offset: 2px !important;
-}
 
-@media (forced-colors: active) {
-  :where(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+  :where(.ssapp-shell) & {
+    box-shadow: inset 0 0 0 2px var(--focus-ring) !important;
+  }
+
+  @media (forced-colors: active) {
     outline-color: Highlight !important;
   }
 }
@@ -976,11 +979,6 @@ button {
 }
 
 .settings-menu-item:focus-visible {
-  background: rgba(59, 130, 246, 0.22);
-}
-
-.settings-menu-item:focus {
-  outline: 3px solid var(--focus-ring) !important;
   outline-offset: -3px !important;
   background: rgba(59, 130, 246, 0.22);
 }
@@ -988,12 +986,6 @@ button {
 .settings-menu-item.active {
   background: rgba(74, 141, 199, 0.2);
   color: #bfdbfe;
-}
-
-.ssapp-visible-focus {
-  outline: 3px solid var(--focus-ring) !important;
-  outline-offset: 2px !important;
-  box-shadow: inset 0 0 0 2px var(--focus-ring) !important;
 }
 
 .settings-menu-item i {
@@ -1329,11 +1321,6 @@ button.group-control {
 .modal-content button.source-choice.signin-method-option:hover {
   background: var(--signin-secondary-hover);
   border-color: var(--border-accent);
-}
-
-.modal-content button.source-choice.signin-method-option:focus {
-  outline: 3px solid var(--focus-ring) !important;
-  outline-offset: 2px !important;
 }
 
 .modal-content button.source-choice.signin-method-option-primary {

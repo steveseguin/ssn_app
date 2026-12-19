@@ -27,6 +27,37 @@ async function run() {
 		const id = await page.evaluate(() => stateManager.addSource({target: 'youtube', username: 'dialog_fixture', autoActivate: false}));
 		await page.waitForTimeout(2000); // Allow the initial source-list render to settle.
 		const source = page.locator(`[data-source-id="${id}"]`);
+		// Assert the painted indicator with the actual window focused. A hidden window
+		// can have an activeElement without Chromium matching :focus-visible.
+		async function checkFocus(control, keyboard) {
+			const state = await control.evaluate(element => {
+				const style = getComputedStyle(element);
+				return {
+					focused: document.hasFocus() && document.activeElement === element,
+					forcedColors: matchMedia('(forced-colors: active)').matches,
+					outline: style.outlineStyle,
+					width: parseFloat(style.outlineWidth),
+					shadow: style.boxShadow
+				};
+			});
+			assert.ok(state.focused, 'the expected control must retain focus');
+			if (keyboard) {
+				assert.notStrictEqual(state.outline, 'none');
+				assert.ok(state.width >= 2, 'keyboard focus needs a visible outline');
+				if (!state.forcedColors) assert.match(state.shadow, /inset/, 'keyboard focus needs an inset ring');
+			} else {
+				assert.strictEqual(state.outline, 'none', 'mouse focus should not paint a keyboard outline');
+				assert.doesNotMatch(state.shadow, /inset/, 'mouse focus should not paint an inset ring');
+			}
+		}
+		const settings = source.locator('.settings-btn');
+		const firstItem = source.locator('.settings-menu-item:visible').first();
+		await settings.click();
+		await checkFocus(firstItem, false);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('ArrowDown');
+		await checkFocus(firstItem, true);
+		await page.keyboard.press('Escape');
 		async function open(name) {
 			await source.locator('.settings-btn').press('Enter');
 			await source.locator(`[onclick="${name}(this)"]`).press('Enter');
@@ -78,9 +109,16 @@ async function run() {
 		const rumbleId = await page.evaluate(() => stateManager.addSource({target: 'rumble', username: 'dialog_fixture', autoActivate: false}));
 		await page.waitForTimeout(2000);
 		const signinButton = page.locator(`[data-source-id="${rumbleId}"] [data-signin]`);
-		await signinButton.press('Enter');
 		const signin = page.locator('#tiktok-auth-modal');
+		await signinButton.click();
+		await checkFocus(signin.locator('[data-signin-choice="chrome"]'), false);
+		await page.keyboard.press('Tab');
+		await checkFocus(signin.locator('[data-signin-choice="ssapp"]'), true);
+		await signin.locator('[data-signin-choice="cancel"]').click();
+		await checkFocus(signinButton, false);
+		await signinButton.press('Enter');
 		await signin.waitFor({state: 'visible'});
+		await checkFocus(signin.locator('[data-signin-choice="chrome"]'), true);
 		for (let tab = 0; tab < 5; tab++) {
 			await page.keyboard.press('Tab');
 			assert.ok(await signin.evaluate(el => el.contains(document.activeElement)));

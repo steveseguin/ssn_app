@@ -120,7 +120,7 @@
     </style>
 </head>
 
-<body>
+<body class="ssapp-shell">
     <nav id="main-navigation">
         <button class="menu-toggle" type="button" onclick="toggleMenu()" aria-label="Navigation menu"
             data-i18n-aria-label="nav.menu" aria-controls="navigation-links" aria-expanded="false">☰</button>
@@ -7234,28 +7234,6 @@
         }
 
         let settingsMenuIdSequence = 0;
-        const VISIBLE_FOCUS_SELECTOR =
-            'button, a[href], [role="dialog"] summary, input, select, textarea, [tabindex]:not([tabindex="-1"])';
-
-        function setVisibleFocusElement(element) {
-            document.querySelectorAll('.ssapp-visible-focus').forEach(focusedElement => {
-                focusedElement.classList.remove('ssapp-visible-focus');
-            });
-            if (element?.matches?.(VISIBLE_FOCUS_SELECTOR)) {
-                element.classList.add('ssapp-visible-focus');
-            }
-        }
-
-        function ensureVisibleFocusTracking() {
-            if (document.documentElement.dataset.visibleFocusTrackingReady === 'true') return;
-            document.documentElement.dataset.visibleFocusTrackingReady = 'true';
-            document.addEventListener('focusin', event => {
-                const focusTarget = event.target?.closest?.(VISIBLE_FOCUS_SELECTOR);
-                setVisibleFocusElement(focusTarget);
-            });
-        }
-
-        ensureVisibleFocusTracking();
 
         function enhanceButtonLikeControl(element, options = {}) {
             if (!element) return;
@@ -7349,7 +7327,6 @@
                     const firstItem = Array.from(settingsMenu.querySelectorAll('.settings-menu-item, input'))
                         .find(item => item.getClientRects().length && !item.disabled && item.getAttribute('aria-disabled') !== 'true');
                     firstItem?.focus({ preventScroll: true });
-                    setVisibleFocusElement(firstItem);
                 });
             } else if (!open && options.restoreFocus && settingsBtn.isConnected) {
                 settingsBtn.focus();
@@ -11672,7 +11649,6 @@
                     ? (activeIndex <= 0 ? focusable.length - 1 : activeIndex - 1)
                     : (activeIndex < 0 || activeIndex >= focusable.length - 1 ? 0 : activeIndex + 1);
                 focusable[nextIndex].focus();
-                setVisibleFocusElement(focusable[nextIndex]);
             };
             const onClick = event => {
                 if (event.target === modal) onClose();
@@ -11685,7 +11661,6 @@
                 const focusTarget = getModalFocusableElements(modal)[0] || dialog;
                 if (focusTarget === dialog && !dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1');
                 focusTarget.focus();
-                setVisibleFocusElement(focusTarget);
             });
         }
 
@@ -24030,7 +24005,6 @@
 
             if (restoreFocus && select) {
                 select.focus();
-                setVisibleFocusElement(select);
             }
 
             Toast.success('User Agent Removed', 'Custom user agent has been removed');
@@ -24321,10 +24295,7 @@
             updateSessionsList();
             if (restoreFocus) {
                 const selectedButton = document.querySelector('#sessionsList button[aria-pressed="true"]');
-                if (selectedButton) {
-                    selectedButton.focus();
-                    setVisibleFocusElement(selectedButton);
-                }
+                selectedButton?.focus();
             }
 
             Toast.success('Session Removed', `Removed session "${sessionName}"`);
