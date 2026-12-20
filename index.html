@@ -129,6 +129,7 @@
             <li><a href="#" data-page="dashboard">📰 Status and Logs</a></li>
             <li><a href="#" data-page="event-flow-editor">⚡ Event Flow Editor</a></li>
             <li><a href="#" data-page="vdo-ninja">🎦 Remote Camera Feed</a></li>
+            <li hidden id="stream-info-tab"><a href="#" data-page="stream-info">&#9998; Stream Info</a></li>
             <li><a href="#" data-page="multistream">📡 Multistream</a></li>
             <li><a href="#" data-page="music">🎵 Music</a></li>
             <li><a href="#" data-page="streamdeck">🎛️ Stream Deck Setup</a></li>
@@ -287,7 +288,7 @@
 
         <div id="multistream-page" style="display:none;" aria-label="Multistream">
             <div class="multistream-workspace">
-                <h1>Multistream</h1>
+                <h1>Multistream <button type="button" id="stream-info-shortcut" hidden>&#9998; Stream Info</button></h1>
                 <div class="multistream-inputs" role="group" aria-label="Multistream view">
                     <button type="button" data-input-mode="rtmp" aria-pressed="true"
                         onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream(null, null, videoRestreamStatus?.encoder?.enabled ? videoRestreamStatus.encoder.protocol : 'rtmp')"><span aria-hidden="true">🖥️</span> From OBS or an encoder</button>
@@ -11333,6 +11334,7 @@
                     muted: source.isMuted,
                     visible: source.isVisible,
                     source: launchPlan.scriptPath,
+                    streamInfoEditor: manifest?.content_scripts?.some(entry => entry.js?.includes('./shared/stream-info/source.js')),
                     filesource: sourcemode || undefined,
                     tab: tabid,
                     sourceId: source.id,
@@ -14424,8 +14426,80 @@
             const frame3 = document.getElementById('frame3');
             const streamDeckFrame = document.getElementById('streamdeck-setup-frame');
 
+        const infoTab = document.getElementById('stream-info-tab');
+        const infoShortcut = document.getElementById('stream-info-shortcut');
+        const showStreamInfo = () => infoTab.querySelector('a').click();
+        infoShortcut.onclick = showStreamInfo;
+        function checkInfoSupport() {
+            infoTab.hidden = infoShortcut.hidden = true;
+            frame2.contentWindow.postMessage({ action: 'streamInfoAvailable' }, '*');
+        }
+        frame2.addEventListener('load', checkInfoSupport);
+        checkInfoSupport();
+
+        async function streamInfoAction(data) {
+            if (data.op === 'link') {
+                await ensurePopupPanelLoaded();
+                const channel = new MessageChannel();
+                return new Promise(resolve => {
+                    const timer = setTimeout(() => resolve({ error: 'Open Sources and Settings, then copy the link again.' }), 4000);
+                    channel.port1.onmessage = event => { clearTimeout(timer); channel.port1.close(); resolve(event.data); };
+                    frame1.contentWindow.postMessage({ streamInfoLink: true }, '*', [channel.port2]);
+                });
+            }
+            if (data.op === 'profiles') {
+                const result = await getYouTubeOwnerBridge().listYouTubeOwnerAuth();
+                return { profiles: (result.profiles || []).filter(p => p.accessLevel === 'admin')
+                    .map(p => ({ id: p.channelId, label: p.channelTitle })) };
+            }
+            const platform = data.platform;
+            if (data.op !== 'connect' || !['twitch', 'kick', 'youtube', 'joystick', 'vpzone'].includes(platform)) {
+                throw new Error('Unsupported channel.');
+            }
+            const resolved = await resolveWebSocketHtml(platform, { streaminfo: '1', ssapp: '1' });
+            if (!resolved) throw new Error('Unable to open the sign-in page.');
+            let customSession = 'AUTO';
+            if (platform === 'youtube' && data.owner) {
+                const result = await getYouTubeOwnerBridge().listYouTubeOwnerAuth();
+                const owner = result.profiles?.find(p => p.channelId === data.owner && p.accessLevel === 'admin');
+                if (!owner) throw new Error('Sign in as the owner again.');
+                const store = new URL('youtube_auth.html', resolved.url);
+                const prepared = await getYouTubeOwnerBridge().prepareYouTubeOwnerChat({
+                    authRef: owner.authRef, channelId: owner.channelId, customSession: 'stream-info', tokenStoreUrl: store.href
+                });
+                customSession = prepared.customSession;
+            }
+            let conf = { ...config.global, ...config[getConfigTarget(platform)] };
+            conf = { ...conf, ...conf.wss };
+            if (platform === 'vpzone') conf.preload = 'full';
+            const id = ipcRenderer.sendSync('createWindow', {
+                url: rewriteKickUrl(resolved.url), platform, configs: config, config: conf, muted: true, visible: true,
+                source: 'sources/websocket/' + platform + '.js', streamInfoEditor: true, streamInfoOnly: true,
+                filesource: sourcemode || undefined, tab: false, customSession, wss: true,
+                isBetaMode, assetBranch: resolved.branch
+            });
+            if (!id) throw new Error('Could not open the sign-in window.');
+            return {};
+        }
+        window.addEventListener('message', event => {
+            if (event.source === frame1.contentWindow && event.data?.openStreamInfo && !infoTab.hidden) showStreamInfo();
+            if (event.source !== frame2.contentWindow) return;
+            if (event.data?.streamInfoReady) {
+                infoTab.hidden = infoShortcut.hidden = false;
+                if (infoTab.querySelector('a').classList.contains('active')) {
+                    frame2.contentWindow.postMessage({ streamInfoVisible: true }, '*');
+                }
+            }
+            const port = event.ports[0];
+            if (event.data?.streamInfoApp && port) {
+                streamInfoAction(event.data.streamInfoApp).then(reply => port.postMessage(reply),
+                    error => port.postMessage({ error: error.message }));
+            }
+        });
+
         async function switchToPage(pageId) {
             updateMultistreamPage(pageId);
+            frame2.contentWindow.postMessage({ streamInfoVisible: pageId === 'stream-info' }, '*');
             navigationLinks.forEach(link => {
                 link.classList.toggle('active', link.dataset.page === pageId);
             });
@@ -14449,11 +14523,11 @@
             const vdoNinjaPage = document.getElementById('vdo-ninja-page');
             const streamDeckPage = document.getElementById('streamdeck-page');
 
-            if (pageId === 'dashboard' || pageId === 'event-flow-editor') {
+            if (pageId === 'dashboard' || pageId === 'event-flow-editor' || pageId === 'stream-info') {
                 if (dashboardPage) dashboardPage.style.display = 'block';
                 if (frame2) {
                     frame2.style.display = 'block';
-                    const viewFunction = pageId === 'dashboard' ? 'showDashboardView' : 'showEditorView';
+                    const viewFunction = pageId === 'stream-info' ? 'showStreamInfoView' : pageId === 'dashboard' ? 'showDashboardView' : 'showEditorView';
                     // Use postMessage for cross-origin communication
                     const sendViewMessage = () => {
                         try {
@@ -14486,7 +14560,7 @@
                 if (streamDeckFrame) streamDeckFrame.style.display = 'block';
             }
 
-            if ((pageId === 'dashboard' || pageId === 'event-flow-editor') && frame2 && (!frame2.src || frame2.src === "about:blank")) {
+            if ((pageId === 'dashboard' || pageId === 'event-flow-editor' || pageId === 'stream-info') && frame2 && (!frame2.src || frame2.src === "about:blank")) {
                 await setupIframeSource();
             } else if (pageId === 'link-overlay' && frame1 && (!frame1.src || frame1.src === "about:blank")) {
                 await ensurePopupPanelLoaded();
@@ -16957,7 +17031,7 @@
 
             // Status and Event Flow share the running background page. switchToPage
             // selects its view without rewriting the frame URL and reloading it.
-            const selectedPage = document.getElementById(pageName === 'event-flow-editor' ? 'dashboard-page' : pageName + '-page');
+            const selectedPage = document.getElementById(pageName === 'event-flow-editor' || pageName === 'stream-info' ? 'dashboard-page' : pageName + '-page');
             if (pageName === 'music') window.musicLibrary.open();
             if (selectedPage) {
                 selectedPage.style.display = 'block';
@@ -18282,6 +18356,7 @@
                 'nav.dashboard': '📰 Status and Logs',
                 'nav.eventfloweditor': '🪤 Event Flow Editor',
                 'nav.vdoninja': '🎦 Remote Camera Feed',
+                'nav.streaminfo': '\u270E Stream Info',
                 'nav.multistream': '📡 Multistream',
                 'nav.music': '🎵 Music',
                 'nav.streamdeck': '🎛️ Stream Deck Setup',

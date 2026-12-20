@@ -356,8 +356,16 @@ body {
   border-radius: 4px;
 }
 
+#stream-info-shortcut {
+  float: right;
+  font-size: 13px;
+  margin: 0;
+}
+
+#stream-info-tab[hidden], #stream-info-shortcut[hidden] { display: none; }
+
 /* Keep longer tab names beside the language selector at desktop widths. */
-@media (min-width: 1151px) and (max-width: 1400px) {
+@media (min-width: 1151px) and (max-width: 1520px) {
   #main-navigation, #main-navigation ul { flex-wrap: nowrap; }
   #main-navigation li { margin: 0 2px 0 0; }
   #main-navigation a {

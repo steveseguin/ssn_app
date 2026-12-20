@@ -15682,6 +15682,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 const selectedSourceFiles = explicitSourceFiles.length
                     ? explicitSourceFiles
                     : (args.source ? [normalizeSelectedSourcePath(args.source)] : []);
+                // Match the shared manifest for the four injected stream editors.
+                if (args.streamInfoEditor && selectedSourceFiles.length === 1 &&
+                    /^sources\/websocket\/(twitch|kick|vpzone|joystick)\.js$/.test(selectedSourceFiles[0])) {
+                    selectedSourceFiles.unshift("shared/stream-info/source.js");
+                }
                 // Standard TikTok capture needs the native gift reader in the same world.
                 const tikTokSourceIndex = selectedSourceFiles.indexOf("sources/tiktok.js");
                 if (tikTokSourceIndex !== -1 && !selectedSourceFiles.includes("sources/inject/tiktok-gift.js")) {
@@ -16659,7 +16664,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 const timeoutId = setTimeout(() => {
                     ipcMain.removeAllListeners(`sendToTab-response-${requestId}`);
                     resolve(false);
-                }, 5000);
+                }, args.message?.type === 'SSN_STREAM_INFO' ? 25000 : 5000);
 
                 ipcMain.once(`sendToTab-response-${requestId}`, (_evt, response) => {
                     clearTimeout(timeoutId);
@@ -16821,7 +16826,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         var tabs = [];
         keys.forEach((key) => {
             const view = browserViews[key];
-            if (!view) return;
+            if (!view || (view.args?.streamInfoOnly && !args?.streamInfo)) return;
             let url = null;
             if (view.isVirtualSource || view.isTikTokVirtual) {
                 // Virtual connections have no navigable page; their configured URL is their identity.
