@@ -11486,6 +11486,8 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             });
 
             let saveTimeout;
+            // Quitting can destroy the window before its last move or resize is saved.
+            view.once('closed', () => clearTimeout(saveTimeout));
             view.on("resize", () => {
                 if (!viewReadyToSaveState) return;
                 clearTimeout(saveTimeout);

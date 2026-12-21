@@ -227,6 +227,8 @@ module.exports = function installVoiceControl({
     return dispatchControl(action, options);
   });
   ipcMain.handle("voice:sync", (event, items) => {
+    // A final background sync can arrive while Quit is destroying the main window.
+    if (app.isQuitting) return false;
     if (!isBackground(event))
       throw Error("Only Event Flow may register voice commands.");
     checkCaptureHealth();
