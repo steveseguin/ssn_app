@@ -1,10 +1,10 @@
 # Named User Session settings migration
 
-The older app saved Social Stream settings in shared `savedSync.json` and global
+The older app saved Social Stream Ninja settings in shared `savedSync.json` and global
 electron-store backups. Named User Sessions now use separate files and backup
 keys. The missing migration can leave an existing session with its correct room
 ID but only a source-list compatibility object (`urls`, `groups`, and empty bot
-command arrays) in place of its API, AI, TTS, and other Social Stream settings.
+command arrays) in place of its API, AI, TTS, and other Social Stream Ninja settings.
 If a complete localStorage mirror survives, the old recovery path can sometimes
 avoid the loss. The reproduced failure uses an API-only session with no sources.
 

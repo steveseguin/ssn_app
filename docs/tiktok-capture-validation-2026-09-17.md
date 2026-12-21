@@ -12,7 +12,7 @@ available. No actual TikTok account was used or messaged.
 
 - Windows x64; checkout app version 0.4.29; installed Electron 43.2.0;
   `tiktok-live-connector` 2.4.3. This was not a packaged release/M1 test.
-- Real Electron app, renderer controls, IPC and Social Stream background/relay.
+- Real Electron app, renderer controls, IPC and Social Stream Ninja background/relay.
   Each app run used an isolated temporary profile and loopback fixtures.
 - Standard capture loaded the real `social_stream/sources/tiktok.js` script through
   SSApp's source-window injection path. The original version came from that repo's
@@ -175,10 +175,10 @@ $env:UV_THREADPOOL_SIZE = '2'
 node tests/electron/tiktok-capture-soak-e2e.js --minutes=30
 ```
 
-After committing the fix, the harness defaults to the pre-fix Social Stream
+After committing the fix, the harness defaults to the pre-fix Social Stream Ninja
 revision `1267e184` instead of the moving `HEAD`. Use `--baseline-ref=REVISION`
 to select a different original script; that revision must exist in the local
-Social Stream checkout. The source hashes above identify the scripts used for
+Social Stream Ninja checkout. The source hashes above identify the scripts used for
 the completed run.
 
 ## Standard mode: likes and follows

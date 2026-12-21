@@ -329,7 +329,7 @@ async function readSocialStreamJson(relativePath, options = {}) {
 	try {
 		return JSON.parse(text);
 	} catch (error) {
-		console.error('[Preload] Failed to parse Social Stream JSON asset:', error);
+		console.error('[Preload] Failed to parse Social Stream Ninja JSON asset:', error);
 		return null;
 	}
 }

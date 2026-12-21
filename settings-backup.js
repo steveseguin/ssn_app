@@ -138,7 +138,7 @@ function normalizeSettingsBackupPayload(input) {
 	}
 
 	if (!Object.keys(cachedState).length && !Object.keys(localStorage).length) {
-		throw new Error('Settings file does not contain recognized Social Stream settings');
+		throw new Error('Settings file does not contain recognized Social Stream Ninja settings');
 	}
 
 	return {

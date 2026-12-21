@@ -243,7 +243,7 @@ function runLoopbackOAuthSession(payload = {}, dependencies = {}) {
 <html><head><title>Authorization Failed</title>
 <style>body{font-family:sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;background:#0f0f0f;color:#fff}
 .container{text-align:center}h1{color:#ff0000}</style></head>
-<body><div class="container"><h1>${session.ownerAuth ? 'Sign-in link expired' : 'State Mismatch'}</h1><p>${session.ownerAuth ? 'Complete the latest sign-in opened by Social Stream.' : 'Possible CSRF attack detected. Please try again.'}</p></div>
+<body><div class="container"><h1>${session.ownerAuth ? 'Sign-in link expired' : 'State Mismatch'}</h1><p>${session.ownerAuth ? 'Complete the latest sign-in opened by Social Stream Ninja.' : 'Possible CSRF attack detected. Please try again.'}</p></div>
 <script>setTimeout(()=>window.close(),3000);</script></body></html>`);
                     // A cancelled browser tab can return after a new owner sign-in reuses this port.
                     if (!session.ownerAuth) {
@@ -260,7 +260,7 @@ function runLoopbackOAuthSession(payload = {}, dependencies = {}) {
 <html><head><title>YouTube Authorization</title>
 <style>body{font-family:sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;background:#0f0f0f;color:#fff}
 .container{text-align:center}h1{color:#ff0000}.success{color:#0f0}</style></head>
-<body><div class="container"><h1>Success!</h1><p class="success">You can close this window and return to Social Stream.</p></div>
+<body><div class="container"><h1>Success!</h1><p class="success">You can close this window and return to Social Stream Ninja.</p></div>
 <script>setTimeout(()=>window.close(),1500);</script></body></html>`);
                     complete({
                         success: true,
@@ -1205,6 +1205,48 @@ function clearYouTubeOwnerAuth(payload = {}) {
     return { success: true };
 }
 
+async function revokeYouTubeOwnerAccess(record) {
+    const token = revealSecret(record.refreshToken) || revealSecret(record.accessToken);
+    if (token) {
+        try {
+            const response = await fetch("https://oauth2.googleapis.com/revoke", {
+                method: "POST",
+                body: new URLSearchParams({ token }),
+                redirect: "error",
+                signal: AbortSignal.timeout(YOUTUBE_API_TIMEOUT_MS)
+            });
+            if (response.ok) return;
+        } catch (_) { }
+    }
+    const choice = await dialog.showMessageBox({
+        type: "warning",
+        message: "Signed out here. Google access removal could not be confirmed.",
+        detail: "Check your Google Account and remove the app's access if it is still listed.",
+        buttons: ["Open Google Account", "Close"],
+        cancelId: 1
+    });
+    if (choice.response === 0) await shell.openExternal("https://myaccount.google.com/connections");
+}
+
+async function promptYouTubeOwnerSignOut(sender, { authRef, channelId }) {
+    const record = getStoredOwnerAuths()[authRef];
+    if (!record || record.authRef !== authRef || record.channelId !== channelId) return { success: false };
+    const choice = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender), {
+        type: "question",
+        message: "Sign out of " + (record.channelTitle || channelId) + " on YouTube?",
+        detail: "This signs out all groups using this channel and stops their signed-in API sources. Revoking access also removes the app's Google permission and may disconnect other devices.",
+        buttons: ["Sign out here", "Sign out and revoke access", "Cancel"],
+        defaultId: 0,
+        cancelId: 2
+    });
+    if (choice.response !== 0 && choice.response !== 1) return { cancelled: true };
+    if (JSON.stringify(getStoredOwnerAuths()[authRef]) !== JSON.stringify(record)) return { success: false };
+    const result = clearYouTubeOwnerAuth({ authRef });
+    // Stop the signed-in sources right away, even if Google is slow to respond.
+    if (choice.response === 1) revokeYouTubeOwnerAccess(record).catch(() => {});
+    return result;
+}
+
 async function exchangeYouTubeOAuthCode(payload = {}) {
     const code = String(payload.code || "").trim();
     const clientId = String(payload.clientId || "").trim();
@@ -1340,6 +1382,7 @@ function setupYouTubeOAuthHandler(options = {}) {
     if (ipcMain.listenerCount("youtube-owner-auth-clear") === 0) {
         ipcMain.handle("youtube-owner-auth-clear", async (event, payload = {}) => {
             assertMainAppOwnerAuthCaller(event);
+            if (payload.prompt === true) return promptYouTubeOwnerSignOut(event.sender, payload);
             return clearYouTubeOwnerAuth(payload);
         });
     }

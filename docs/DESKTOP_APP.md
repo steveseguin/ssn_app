@@ -1,6 +1,6 @@
 # SSApp Desktop App Guide
 
-SSApp is the native desktop runtime for Social Stream Ninja. It runs the familiar Social Stream interface inside Electron while managing the browser windows, browser sessions, local files, native integrations, and background services needed for reliable capture.
+SSApp is the native desktop runtime for Social Stream Ninja. It runs the familiar Social Stream Ninja interface inside Electron while managing the browser windows, browser sessions, local files, native integrations, and background services needed for reliable capture.
 
 ![SSApp sources and settings](images/ssapp-overview.png)
 
@@ -8,7 +8,7 @@ SSApp is the native desktop runtime for Social Stream Ninja. It runs the familia
 
 The boundary is useful when troubleshooting:
 
-| SSApp desktop runtime | Social Stream core |
+| SSApp desktop runtime | Social Stream Ninja core |
 | --- | --- |
 | Electron windows and browser sessions | Chat normalization and filtering |
 | Source window lifecycle and hidden capture | Overlays, docks, and browser pages |
@@ -29,9 +29,9 @@ The top navigation provides the app's normal working areas:
 - **Remote Camera Feed** opens the camera-oriented workflow supported by the desktop runtime.
 - **Music** plays songs, DJ mixes and your own files. [Set up a playlist](#music-and-playlists).
 - **Stream Deck Setup** configures the companion plugin and source controls.
-- **Sessions** manages named Social Stream and browser-session profiles.
+- **Sessions** manages named Social Stream Ninja and browser-session profiles.
 
-The right-side panel is the embedded Social Stream settings interface. It contains links for OBS docks and overlays, chat behavior, Event Flow, bots, TTS, styling, and the wider Social Stream feature set.
+The right-side panel is the embedded Social Stream Ninja settings interface. It contains links for OBS docks and overlays, chat behavior, Event Flow, bots, TTS, styling, and the wider Social Stream Ninja feature set.
 
 Open **Help > Resource Usage** to see CPU and memory by Electron process. Click **CPU %** or **Memory (MiB)** to sort. Click **Refresh** to take another measurement.
 
@@ -47,7 +47,7 @@ Each added source is a saved definition. Activating it creates either a real Ele
 
 ### Standard mode
 
-Standard mode loads the platform's chat page and injects the appropriate Social Stream capture script. It is the compatibility choice when a direct connector is unavailable or a platform has changed its API.
+Standard mode loads the platform's chat page and injects the appropriate Social Stream Ninja capture script. It is the compatibility choice when a direct connector is unavailable or a platform has changed its API.
 
 Because it is a real browser page, Standard mode can use cookies, platform sign-in, navigation, and page-specific rendering. Some platforms require the user to sign in or navigate to an active live chat before capture begins.
 
@@ -155,7 +155,7 @@ Event Flow can use local audio, image, and video files selected through SSApp. T
 The local media server:
 
 - listens on `127.0.0.1:3001` by default;
-- starts automatically when the Social Stream runtime is available;
+- starts automatically when the Social Stream Ninja runtime is available;
 - uses a random token in every public path;
 - serves only registered media files and approved runtime assets;
 - supports HTTP byte ranges for audio and video playback;
@@ -252,28 +252,28 @@ Workers are reused between requests so models do not reload for every message. M
 
 ## Stream Deck and remote control
 
-Choose **File > Set Up Stream Deck** or the top navigation item to open the setup workflow. Stream Deck commands use Social Stream's existing remote command path and can start, stop, reload, mute, or hide supported sources.
+Choose **File > Set Up Stream Deck** or the top navigation item to open the setup workflow. Stream Deck commands use Social Stream Ninja's existing remote command path and can start, stop, reload, mute, or hide supported sources.
 
-Remote control through a Social Stream session is different from the localhost AI API:
+Remote control through a Social Stream Ninja session is different from the localhost AI API:
 
-- Social Stream remote control uses its WebRTC or WebSocket transport and can cross machines.
+- Social Stream Ninja remote control uses its WebRTC or WebSocket transport and can cross machines.
 - The AI control API binds only to `127.0.0.1` and is intended for software on the SSApp computer.
 
 See [Automation, MCP, and Local APIs](AUTOMATION.md) for the complete distinction.
 
 ## Local WebSocket relay
 
-The optional local relay connects Social Stream pages on the SSApp machine without using the normal remote transport.
+The optional local relay connects Social Stream Ninja pages on the SSApp machine without using the normal remote transport.
 
 Use **File > Enable Local Server** to start it. New installations default to `127.0.0.1:3003`. Installations that previously used port `3000` keep that port so existing OBS and overlay links do not silently break.
 
-The menu also lets you change the port. When enabled, SSApp adds the matching `localserverport` value to generated Social Stream links.
+The menu also lets you change the port. When enabled, SSApp adds the matching `localserverport` value to generated Social Stream Ninja links.
 
-**Allow Local Server Connections from the LAN** changes the bind address to `0.0.0.0`. LAN mode has no authentication or encryption. Enable it only on a trusted network. For cross-machine control over the internet, prefer Social Stream's normal WebRTC transport.
+**Allow Local Server Connections from the LAN** changes the bind address to `0.0.0.0`. LAN mode has no authentication or encryption. Enable it only on a trusted network. For cross-machine control over the internet, prefer Social Stream Ninja's normal WebRTC transport.
 
 ## Saved message history
 
-Open **Message Browser** from the Social Stream settings panel to search saved chat and download JSON, TSV, or HTML exports. Search accepts names, numeric or text user IDs, message text, and source types.
+Open **Message Browser** from the Social Stream Ninja settings panel to search saved chat and download JSON, TSV, or HTML exports. Search accepts names, numeric or text user IDs, message text, and source types.
 
 Use **Username** to search by display name or handle, with or without `@`. To follow one account across name changes, open the three dots beside a message and choose **Filter by viewer**. When a user ID is available, the filter matches that ID on the same platform. **Reset Filters** shows everyone again.
 
@@ -291,7 +291,7 @@ SSApp offers two intentionally different backup systems.
 
 ### Settings Backup
 
-**File > Settings Backup** exports or imports normal SSApp and Social Stream configuration. It is the smaller, safer choice when only settings need to move.
+**File > Settings Backup** exports or imports normal SSApp and Social Stream Ninja configuration. It is the smaller, safer choice when only settings need to move.
 
 Invalid source-list data is rejected before import. Before applying a valid import, SSApp
 saves the previous settings as `settings-before-import.data` in the current profile folder.
@@ -329,7 +329,7 @@ The Windows portable executable keeps the expected portable behavior described i
 The **Preferences > Startup Flags** window exposes settings that must be applied before Chromium starts, including:
 
 - locale override;
-- preference for bundled Social Stream assets;
+- preference for bundled Social Stream Ninja assets;
 - forced TikTok classic mode;
 - multiple-instance operation;
 - platform compatibility options.
@@ -343,7 +343,7 @@ Use **Help > Command Line Arguments** to view the launch options supported by th
 
 ## Loading development or custom sources
 
-The File menu can load Social Stream from:
+The File menu can load Social Stream Ninja from:
 
 - a local folder;
 - a ZIP archive;
@@ -351,7 +351,7 @@ The File menu can load Social Stream from:
 
 These features are intended for development, integration testing, and deliberate customization. SSApp validates local source paths and remembers the active override until it is cleared.
 
-In this repository, `resources/social_stream_fallback` is generated packaging output, not the source of truth. Make normal Social Stream changes in the separate `social_stream` checkout.
+In this repository, `resources/social_stream_fallback` is generated packaging output, not the source of truth. Make normal Social Stream Ninja changes in the separate `social_stream` checkout.
 
 ## Headless servers
 

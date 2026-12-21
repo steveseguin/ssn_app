@@ -10,7 +10,7 @@ This setup is intended for servers where you can install a bot. If you cannot in
 - A Discord application and bot token from the Discord Developer Portal.
 - **Message Content Intent** enabled for the bot.
 
-There is no Social Stream API key and no Cloudflare setup. The bot connects from SSApp directly to Discord.
+There is no Social Stream Ninja API key and no Cloudflare setup. The bot connects from SSApp directly to Discord.
 
 The native connector is designed for a personal or small shared bot. Discord requires verification and privileged-intent approval as an app grows to 100 or more servers, and very large bots require Gateway sharding that this local connector does not provide.
 
@@ -48,7 +48,7 @@ To rotate a token, open the source's settings, choose **Manage bot or change cha
 - Direct messages, threads, forum posts, message history, edits, and deletes are not included in the initial native connector.
 - Messages authored by the connected bot are ignored to prevent relay loops.
 - Messages from other bots and webhooks are ignored by default. Enable them in the source settings if needed.
-- Replies sent through Social Stream use Discord's Create Message API.
+- Replies sent through Social Stream Ninja use Discord's Create Message API.
 - Outbound messages longer than Discord's 2,000-character limit are split safely.
 - Outbound mentions are disabled, so bridged text cannot unexpectedly ping users, roles, or everyone.
 - Discord rate limits are honored and outbound messages for each channel are kept in order.
@@ -91,4 +91,4 @@ Do not run StreamKit, Discord Web, and the native bot against the same channel a
 
 ## Deployment note
 
-Native Discord support is local and bring-your-own-bot. It does not require a hosted Social Stream bot, OAuth callback Worker, Durable Object, queue, KV namespace, or other Cloudflare resource. A future shared hosted bot would be a separate service with different privacy, moderation, scaling, and Discord verification requirements.
+Native Discord support is local and bring-your-own-bot. It does not require a hosted Social Stream Ninja bot, OAuth callback Worker, Durable Object, queue, KV namespace, or other Cloudflare resource. A future shared hosted bot would be a separate service with different privacy, moderation, scaling, and Discord verification requirements.

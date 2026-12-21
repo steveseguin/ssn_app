@@ -193,7 +193,7 @@ function runCodePathChecks() {
 		},
 		{
 			id: 'local_injection_falls_back_remote',
-			pass: /Local Social Stream source failed\. Falling back to remote\/bundled scripts/.test(mainSource) &&
+			pass: /Local Social Stream Ninja source failed\. Falling back to remote\/bundled scripts/.test(mainSource) &&
 				/if \(!sourceInjectionHandled && selectedSourceFiles\.length\)/.test(mainSource)
 		}
 	];

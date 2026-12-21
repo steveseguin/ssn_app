@@ -5,7 +5,7 @@ SSApp provides two local automation surfaces:
 - a versioned HTTP control API bound to the loopback interface;
 - a bundled stdio MCP adapter that turns the supported API operations into tools for local AI clients.
 
-It also runs local WebSocket and media services for Social Stream pages. Those services are not interchangeable with the control API.
+It also runs local WebSocket and media services for Social Stream Ninja pages. Those services are not interchangeable with the control API.
 
 ![SSApp Local AI and Automation menu](images/ssapp-local-ai-menu.png)
 
@@ -16,12 +16,12 @@ It also runs local WebSocket and media services for Social Stream pages. Those s
 | Let Codex, Claude, or another MCP client manage SSApp on the same computer | MCP adapter |
 | Build a same-machine script or service | HTTP control API |
 | Watch local automation status changes | HTTP Server-Sent Events endpoint |
-| Relay Social Stream traffic between pages on the local machine | Local WebSocket relay |
+| Relay Social Stream Ninja traffic between pages on the local machine | Local WebSocket relay |
 | Serve approved Event Flow media | Local media server |
 | Give an AI agent on another computer the SSApp MCP tools | [Ninja MCP SSApp bridge](https://steveseguin.github.io/ninjamcp/ssapp-integration.html) |
-| Control sources from Stream Deck or another Social Stream peer | Social Stream's WebRTC or WebSocket remote-control path |
+| Control sources from Stream Deck or another Social Stream Ninja peer | Social Stream Ninja's WebRTC or WebSocket remote-control path |
 
-Keep the control API bound to localhost. Ninja MCP connects to the adapter on the SSApp host and transports its tools to remote agents with separate credentials, observer/controller roles, and one active controller. It supports WebRTC and optional HTTP fallback. Social Stream's chat/session transport remains a separate connection.
+Keep the control API bound to localhost. Ninja MCP connects to the adapter on the SSApp host and transports its tools to remote agents with separate credentials, observer/controller roles, and one active controller. It supports WebRTC and optional HTTP fallback. Social Stream Ninja's chat/session transport remains a separate connection.
 
 ## Enable local automation
 
@@ -97,9 +97,9 @@ available while paused. A remote bridge must transport the viewer separately.
 
 Follow the [illustrated guide to Multistream alerts and AI checks](https://socialstream.ninja/docs/multistream-alerts.html).
 
-In SSApp, open **Event Flow Editor > Stream Deck & API > Multistream (desktop)**. Pick an event and connect **Call Webhook** to notify another service. Save and enable the flow and keep Social Stream on. This works independently of local AI control.
+In SSApp, open **Event Flow Editor > Stream Deck & API > Multistream (desktop)**. Pick an event and connect **Call Webhook** to notify another service. Save and enable the flow and keep Social Stream Ninja on. This works independently of local AI control.
 
-Use `ssapp_get_workflow_triggers` (HTTP action `getWorkflowTriggers`) to list enabled, named Stream Deck / API triggers from the loaded Social Stream host. A Multistream trigger responds directly to the desktop publisher.
+Use `ssapp_get_workflow_triggers` (HTTP action `getWorkflowTriggers`) to list enabled, named Stream Deck / API triggers from the loaded Social Stream Ninja host. A Multistream trigger responds directly to the desktop publisher.
 
 Use `ssapp_get_restream_status` to check live video while the operator uses other tabs. For monitoring, pass `logLimit: 0` and, on API 1.8.0 or newer, `diagnostics: false` to skip player and WHIP inspection.
 
@@ -195,7 +195,7 @@ To revoke a controller, remove its entry and restart SSApp. Editing a saved outp
 
 ### Live show controls
 
-Start with `ssapp_get_live_controls`. Use the loaded host's `operations` list and check the available MCP tools. These controls require SSApp 0.4.73 and compatible Social Stream files. The host controls work locally with Social Stream on. You can leave the hosted API connection off.
+Start with `ssapp_get_live_controls`. Use the loaded host's `operations` list and check the available MCP tools. These controls require SSApp 0.4.73 and compatible Social Stream Ninja files. The host controls work locally with Social Stream Ninja on. You can leave the hosted API connection off.
 
 | HTTP action | MCP tool | How to use it |
 | --- | --- | --- |
@@ -342,7 +342,7 @@ An AI agent should follow this sequence:
 A useful instruction for an agent is:
 
 ```text
-Use the Social Stream MCP tools. Call ssapp_get_capabilities first, then read status.
+Use the Social Stream Ninja MCP tools. Call ssapp_get_capabilities first, then read status.
 Use stable source IDs, stop active sources before changing inactive-only fields, and verify
 state after each mutation. Use confirm: true only for actions covered by the user's request;
 ask before expanding that scope. Hand sign-in, CAPTCHA, passwords, and other private steps
@@ -588,7 +588,7 @@ MCP 1.2.0 rejects a control URL that is not an uncredentialed `http://127.0.0.1`
 - New-install default: `127.0.0.1:3003`
 - Upgraded-install compatibility default: may remain `127.0.0.1:3000`
 - State: opt-in through the File menu
-- Purpose: room- and channel-aware relay between local Social Stream pages
+- Purpose: room- and channel-aware relay between local Social Stream Ninja pages
 
 The relay can bind to `0.0.0.0` after the user enables LAN access. LAN mode is unauthenticated and unencrypted. Do not expose it to an untrusted network.
 
@@ -634,7 +634,7 @@ Supported OAuth and account-link flows may briefly listen on loopback ports such
 - MCP and HTTP expose approved commands and settings, not unrestricted app state.
 - Local media uses a random token path and an allowlisted file registry.
 - The local WebSocket relay's optional LAN mode has no authentication or encryption.
-- Remote cloud control belongs on Social Stream's existing WebRTC/WebSocket path.
+- Remote cloud control belongs on Social Stream Ninja's existing WebRTC/WebSocket path.
 - Headless operation still runs Chromium and requires a real display backend or Xvfb on Linux.
 
 ## Troubleshooting

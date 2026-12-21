@@ -4,7 +4,7 @@
 
 - Do not create git tags in this repository (`ssapp` / `ssn_app`).
 - Do not publish GitHub releases in `steveseguin/ssn_app`.
-- This repository builds the desktop wrapper binary, but the Social Stream project home is `steveseguin/social_stream`.
+- This repository builds the desktop wrapper binary, but the Social Stream Ninja project home is `steveseguin/social_stream`.
 - App release tags and release artifacts belong in `steveseguin/social_stream`.
 - Create new GitHub releases as **pre-releases**. Steve will promote them to full releases when ready.
 - New releases in `steveseguin/social_stream` are immutable, including prereleases. Keep them in draft until every intended Windows, Linux and Mac download is attached and verified. After publication you can edit the notes and prerelease flag, but you cannot add or replace files.
@@ -13,7 +13,7 @@
 ## Repository Roles
 
 - `C:\Users\steve\Code\ssapp` / `steveseguin/ssn_app`: desktop Electron wrapper source and build repo.
-- `C:\Users\steve\Code\social_stream` / `steveseguin/social_stream`: main Social Stream project, public release home, and release-download target.
+- `C:\Users\steve\Code\social_stream` / `steveseguin/social_stream`: main Social Stream Ninja project, public release home, and release-download target.
 
 ## Manual Numbered Pre-Release Runbook
 
@@ -39,7 +39,7 @@ gh release view v<previous-version> -R steveseguin/social_stream
 
 ### 2. Prepare both repositories
 
-- The Social Stream changes being released must be committed and pushed to `social_stream/beta`.
+- The Social Stream Ninja changes being released must be committed and pushed to `social_stream/beta`.
 - Follow `social_stream/AGENTS.md` exactly when pushing that repository.
 - Bump the version in `ssapp/package.json`. Update the lockfile too if it is tracked.
 - Commit and push the SSApp version bump directly to `ssapp/main`.
@@ -49,9 +49,9 @@ gh release view v<previous-version> -R steveseguin/social_stream
 ### 3. Run relevant tests
 
 - Run the tests related to the changed code before packaging.
-- Every fallback update/build checks local script, stylesheet, image, and data references against the bundle allowlist. A missing dependency blocks the build before replacing the generated bundle. Run `npm run check:fallback-dependencies` against the sibling Social Stream checkout (or `SSN_SOCIALSTREAM_SOURCE`) to check early.
+- Every fallback update/build checks local script, stylesheet, image, and data references against the bundle allowlist. A missing dependency blocks the build before replacing the generated bundle. Run `npm run check:fallback-dependencies` against the sibling Social Stream Ninja checkout (or `SSN_SOCIALSTREAM_SOURCE`) to check early.
 - Run `npm run test:fallback-dependencies` for the guard's negative cases. Literal references are checked; computed paths and optional downloaded voice/model files still require functional coverage.
-- Run `npm run test:offline-assets:e2e` and `npm run test:source-mirrors:e2e`. They use isolated profiles and real SSApp windows to test offline features, reloads, mirror outages, invalid responses, timeouts, and cached-script recovery. Without `SSAPP_TEST_APP`, the asset test stages the build allowlist from the sibling Social Stream checkout.
+- Run `npm run test:offline-assets:e2e` and `npm run test:source-mirrors:e2e`. They use isolated profiles and real SSApp windows to test offline features, reloads, mirror outages, invalid responses, timeouts, and cached-script recovery. Without `SSAPP_TEST_APP`, the asset test stages the build allowlist from the sibling Social Stream Ninja checkout.
 - Run `npm run test:emotes:e2e` for both rich and text-only modes, including a blocked sanitizer request and reloads. Unicode emoji and plain-text emote names must survive. Set `SSAPP_TEST_EXECUTABLE` to a built executable and `SSAPP_TEST_BUNDLED=1` to exercise its bundled sources; omit the latter when checking an older binary against corrected source files.
 - Run `npm run test:startup-outage:e2e` for normal startup with requests blocked before initialization, restored connectivity, missing/stalled sanitizer scripts, message capture without duplicates, and an offline restart preserving the session. This starts the real source app through a transport-only test bootstrap, without forcing local assets. CI can serve fixture responses through the bundled-asset bridge when no sibling source checkout exists.
 - Before uploading Windows artifacts, set `SSAPP_TEST_APP` to the absolute `dist/win-unpacked/socialstream.exe` path and run the offline-assets and source-mirrors tests against the package, plus the bundled emote checks above. The Windows release workflow enforces these tests and the source startup-outage test. `npm run test:linux-package -- <AppImage>` includes the packaged offline, mirror, and emote tests for Linux.
@@ -79,7 +79,7 @@ $linuxArtifacts = Join-Path $releaseRoot "linux"
 New-Item -ItemType Directory -Path $windowsArtifacts, $linuxArtifacts | Out-Null
 ```
 
-### 5. Build Windows from Social Stream beta
+### 5. Build Windows from Social Stream Ninja beta
 
 For a numbered beta-backed pre-release, these environment variables are required. Plain `npm run build:win32` defaults to `social_stream/main` and can omit unreleased fixes.
 
@@ -126,7 +126,7 @@ Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_installer.zip" -D
 Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_portable.zip" -Destination $windowsArtifacts
 ```
 
-### 6. Build Linux from the same Social Stream beta
+### 6. Build Linux from the same Social Stream Ninja beta
 
 Build under WSL2 after saving the Windows files:
 
@@ -178,7 +178,7 @@ Get-ChildItem -LiteralPath $releaseRoot -Recurse -File | Get-FileHash -Algorithm
 - Include the standard screenshot and a downloads table containing only files that will actually be uploaded.
 - Append the single signed Windows update approval at the end of the Markdown source. The Windows Actions artifact includes this line in `windows-rollout.txt`. Copy its contents into the notes and keep the text file out of the downloads. To generate it locally, run `npm run --silent sign:windows-update -- "$windowsArtifacts" prerelease`. The signing script checks the complete build first. Keep the line intact when editing notes.
 
-### 9. Publish only to Social Stream
+### 9. Publish only to Social Stream Ninja
 
 Prepare a draft in `steveseguin/social_stream`. Set `$socialStreamSha` to the tested full beta commit used for the packages. Keep the draft unpublished until the agreed platforms are ready.
 
@@ -241,7 +241,7 @@ The publish job is restricted to `steveseguin/social_stream`. In `ssn_app`, even
 developer lanes can only build/upload workflow artifacts; they cannot create GitHub releases
 or release tags. Publishing permissions are granted only to the guarded publish job.
 
-The manual numbered build in `release-builds.yml` packages Social Stream beta into the bundled main fallback. Pass the full tested beta commit to the manual workflow as `social_stream_sha`. Check the source commit printed by both builds against the intended release tag before publishing.
+The manual numbered build in `release-builds.yml` packages Social Stream Ninja beta into the bundled main fallback. Pass the full tested beta commit to the manual workflow as `social_stream_sha`. Check the source commit printed by both builds against the intended release tag before publishing.
 
 The manual commands above are the known-good process used for v0.4.12.
 
@@ -253,7 +253,7 @@ Run Windows builds from `ssapp`:
 npm run build:win32
 ```
 
-To package the current Social Stream `beta` branch as the app's `main` fallback for a numbered release:
+To package the current Social Stream Ninja `beta` branch as the app's `main` fallback for a numbered release:
 
 ```powershell
 $env:SSN_SOCIALSTREAM_BRANCH = "beta"
@@ -275,7 +275,7 @@ socialstreamninja_win_v<version>_portable.zip
 
 ## Checking Windows updates
 
-Run `npm run test:desktop-updates` on Windows with the Social Stream checkout alongside SSApp. This builds isolated NSIS fixtures and tests a local feed without changing the installed app. It checks rejection of an unknown publisher, then uses a temporary signing key in the test app. Verify the real signed installer separately before approving the update.
+Run `npm run test:desktop-updates` on Windows with the Social Stream Ninja checkout alongside SSApp. This builds isolated NSIS fixtures and tests a local feed without changing the installed app. It checks rejection of an unknown publisher, then uses a temporary signing key in the test app. Verify the real signed installer separately before approving the update.
 
 Run `npm run test:desktop-updates:fuzz` after changing the updater, installer, signing hook or build dependencies. Replay failures by setting `$env:SSAPP_UPDATE_SEED` to the printed seed. This also exercises release selection, invalid or incomplete artifacts, lost connections, cache faults and a stalled range request. The stall deliberately waits 45 seconds.
 
@@ -314,7 +314,7 @@ Continue distributing Linux downloads manually. Before enabling automatic update
 
 ## Checking macOS updates locally
 
-On a Mac with a desktop session, install the project dependencies and put OpenSSL 3 and [rcodesign](https://gregoryszorc.com/docs/apple-codesign/stable/apple_codesign_rcodesign.html) on PATH. Use a sibling Social Stream checkout or set `SSAPP_SOURCE` to its path. Allow several GB of free temporary space. Run each test separately.
+On a Mac with a desktop session, install the project dependencies and put OpenSSL 3 and [rcodesign](https://gregoryszorc.com/docs/apple-codesign/stable/apple_codesign_rcodesign.html) on PATH. Use a sibling Social Stream Ninja checkout or set `SSAPP_SOURCE` to its path. Allow several GB of free temporary space. Run each test separately.
 
 ```sh
 npm run test:desktop-updates:mac
@@ -348,7 +348,7 @@ The Mac prebuild checks the exact Sharp and libvips packages for both CPUs. It i
 
 The Mac build checks the app archive and unpacked files before signing. It rejects unexpected resources, private file names, development files, missing runtime files and native binaries for the wrong CPU. The signed workflow repeats the check on each extracted update ZIP. Review the contents of any new resource before extending the allowed paths in `scripts/mac-package.js`.
 
-Run these checks from the same checkout used to build the app. Repeat with `arch=x64` and `app=dist/mac/socialstream.app`. The app test opens an isolated profile, loads the bundled Co-Host page, transcribes a recording, generates speech and repeats both together after a reload. It can download Whisper on the first run. The dock playback check needs the sibling Social Stream checkout and a Node process matching the app CPU for the audio comparison.
+Run these checks from the same checkout used to build the app. Repeat with `arch=x64` and `app=dist/mac/socialstream.app`. The app test opens an isolated profile, loads the bundled Co-Host page, transcribes a recording, generates speech and repeats both together after a reload. It can download Whisper on the first run. The dock playback check needs the sibling Social Stream Ninja checkout and a Node process matching the app CPU for the audio comparison.
 
 ```bash
 arch=arm64
@@ -446,7 +446,7 @@ Then include:
 
 Rules for the notes:
 
-- Follow the existing Social Stream release-note style, including the heading `### What's new in this version:`.
+- Follow the existing Social Stream Ninja release-note style, including the heading `### What's new in this version:`.
 - The `What's new` bullets must summarize every important user-facing change included in the release package, not only the final version bump. If `v0.3.128` is being released after `v0.3.113`, include the important user-facing changes from `v0.3.114` through `v0.3.128`.
 - Check recent `steveseguin/social_stream` releases before writing notes so the wording and layout match the existing style.
 - Include only important changes a non-technical user would care about.

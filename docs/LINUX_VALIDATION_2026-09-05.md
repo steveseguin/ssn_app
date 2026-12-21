@@ -1,7 +1,7 @@
 # Linux review — 5 September 2026
 
 Reviewed SSApp 0.4.22 on Ubuntu 24.04.3 x86-64, Node 22.21.0, Electron 43.2.0.
-Starting revisions: `ssn_app/main` at `85f9374`; Social Stream `beta` at `31dbd400`,
+Starting revisions: `ssn_app/main` at `85f9374`; Social Stream Ninja `beta` at `31dbd400`,
 merged with the existing local instruction commit as `e506a073`. All app runs used
 temporary profiles. The existing user profile was not used.
 
@@ -42,7 +42,7 @@ supporting checks. X11 used a private Xvfb display. Wayland used a private headl
 
 | Workflow | Result |
 | --- | --- |
-| Build Linux AppImage with the local Social Stream checkout | Passed; native libraries included |
+| Build Linux AppImage with the local Social Stream Ninja checkout | Passed; native libraries included |
 | Install/run AppImage from a path containing spaces | Passed |
 | Extract AppImage and run the extracted executable | Passed |
 | Visible setup, saved settings, hidden restart, display-loss shutdown | Passed from source and packaged app |

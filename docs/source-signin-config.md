@@ -40,7 +40,7 @@ Once installed, additional sources can opt in through configuration updates.
 
 ## Self-hosted servers and HTTP Basic Authentication
 
-Owncast uses these settings in all three Social Stream `settings/config*.json` files:
+Owncast uses these settings in all three Social Stream Ninja `settings/config*.json` files:
 
 ```json
 {
@@ -92,7 +92,7 @@ needed for those checks. Fedora/Wayland and macOS remain unverified.
 
 ## Per-source sign-in Origin rules
 
-Set `signin.fillMissingOrigin` under **any source key** in Social Stream's
+Set `signin.fillMissingOrigin` under **any source key** in Social Stream Ninja's
 `settings/config_0.json`, `settings/config_linux_0.json`, and `settings/config_mac_0.json`.
 The source key must match the source's `target`. VK is the first configured source;
 there are no VK-specific platform or domain checks in the implementation.

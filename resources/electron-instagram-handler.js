@@ -45,19 +45,19 @@ function decodeResult(value) {
 function callbackHtml(nonce) {
     return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="referrer" content="no-referrer"><title>Instagram sign-in</title>
-<body><h1>Instagram sign-in</h1><p id="status">Returning your sign-in to Social Stream...</p>
+<body><h1>Instagram sign-in</h1><p id="status">Returning your sign-in to Social Stream Ninja...</p>
 <script nonce="${nonce}">
 (function () {
     var hash = new URLSearchParams(location.hash.slice(1));
     var result = hash.get('instagram_auth_result') || hash.get('instagram_auth_error');
     history.replaceState(null, '', location.pathname);
-    if (!result) { document.getElementById('status').textContent = 'No sign-in result was received. Return to Social Stream and try again.'; return; }
+    if (!result) { document.getElementById('status').textContent = 'No sign-in result was received. Return to Social Stream Ninja and try again.'; return; }
     fetch('${RESULT_PATH}', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nonce: '${nonce}', result: result })
     }).then(function (response) {
-        if (!response.ok) throw new Error('Sign-in could not be returned to Social Stream.');
-        document.getElementById('status').textContent = 'Social Stream received the sign-in result. You can close this tab.';
+        if (!response.ok) throw new Error('Sign-in could not be returned to Social Stream Ninja.');
+        document.getElementById('status').textContent = 'Social Stream Ninja received the sign-in result. You can close this tab.';
         setTimeout(function () { window.close(); }, 1200);
     }).catch(function (error) { document.getElementById('status').textContent = error.message; });
 })();

@@ -29,7 +29,7 @@ const DESKTOP_COMMANDS = {
 	getSpeechStatus: command('get_speech_status', 'Captions and speech status',
 		'Read caption routing counts, failed posts and local speech engine readiness without recording or speaking.'),
 	getLiveControls: command('get_live_controls', 'Live show controls',
-		'Check the loaded Social Stream host, available display actions, timer, poll IDs, Dock, Viewer Triggers, giveaway and product status.'),
+		'Check the loaded Social Stream Ninja host, available display actions, timer, poll IDs, Dock, Viewer Triggers, giveaway and product status.'),
 	controlLiveDisplay: command('control_live_display', 'Control a live display',
 		'Use an available operation from get_live_controls. Supply seconds only for settimer or pollId only for loadpoll. Check owner status before repeating.',
 		{ operation: choice(...display), seconds: { type: 'integer', minimum: 0, maximum: 86400 }, pollId: identifier, confirm },

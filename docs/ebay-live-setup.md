@@ -44,4 +44,4 @@ can host eBay Live events there.
   destination was confirmed; the URL fix cannot prevent upstream site errors.
 
 These are desktop app changes and require an updated app build. Changing the
-Social Stream main/beta source selection alone does not update the bundled UI.
+Social Stream Ninja main/beta source selection alone does not update the bundled UI.

@@ -31,7 +31,7 @@ every desktop, GPU or streaming account.
 
 Arch screenshots cover the dashboard, compact layout, active source and public HTTPS page.
 The initial matrix used the same 0.4.23 AppImage as the practical report. A new 0.4.24 AppImage
-was then built from Social Stream beta to validate the inspection fix described below. Its full
+was then built from Social Stream Ninja beta to validate the inspection fix described below. Its full
 packaged-app gate passed again, including headless/MCP launch and transport, control API,
 keyboard/localization, recovery/import/export and two real TTS syntheses. The saved artifact
 has SHA-256 `63517f61e363ef6d8f6cc5a899729e0589b67342a99a51755df7a5a1dafbdb15`.

@@ -8,7 +8,7 @@ the failed script, loader error, readiness flags, and custom-script presence/ena
 flags. Background diagnostic URLs omit query strings and fragments; these new
 fields do not include custom script code or selected local file paths. Enabling
 reporting after a failure and manually reporting an issue also collect the current
-background state. The primary Social Stream loader preserves synchronous script
+background state. The primary Social Stream Ninja loader preserves synchronous script
 execution error messages instead of only reporting a generic execution failure.
 
 Functional Electron checks passed with isolated profiles and HTTP 503 / runtime

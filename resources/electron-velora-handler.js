@@ -130,7 +130,7 @@ function buildLoopbackHtml() {
                 spinner.style.display = 'none';
                 status.className = hasSuccess ? 'success' : 'error';
                 status.textContent = hasSuccess
-                    ? 'Success! You can close this window and return to Social Stream.'
+                    ? 'Success! You can close this window and return to Social Stream Ninja.'
                     : 'Velora sign-in did not complete.';
                 setTimeout(function () { window.close(); }, hasSuccess ? 1500 : 3000);
             }).catch(function (fetchError) {

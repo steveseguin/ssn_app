@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Source and installed copies both put the helper two levels below the
-// dependency tree. Never run a program from the selected Social Stream source.
+// dependency tree. Never run a program from the selected Social Stream Ninja source.
 const root = path.dirname(__dirname);
 const executable = path.join(root.endsWith('.asar') ? root + '.unpacked' : root, 'build/kokoro-m1/ssapp-kokoro');
 const CANCELLED = new Error('Preparation cancelled');

@@ -1,7 +1,7 @@
 # macOS v0.4.28 validation
 
 Final signed installations and relevant functional checks passed on Apple Silicon and
-Intel through Rosetta. Published and verified on the existing Social Stream v0.4.28
+Intel through Rosetta. Published and verified on the existing Social Stream Ninja v0.4.28
 pre-release.
 
 ## Source and review
@@ -9,7 +9,7 @@ pre-release.
 - Pulled SSApp main from `89326cc` to `24aa70e` and reviewed the six incoming commits.
 - Reviewed background script/MIME recovery, diagnostics, per-source sign-in Origin rules,
   TikTok image normalization, receipt layout, UI guidance, and Windows installer changes.
-- Pulled Social Stream beta to `9a28715b`. The bundled source is the existing v0.4.28 tag,
+- Pulled Social Stream Ninja beta to `9a28715b`. The bundled source is the existing v0.4.28 tag,
   `94ef100299bce215b82e59c45fd3fd834a4bfec3`, matching the Windows/Linux release.
 - Electron remains pinned to 43.4.1, including the explicit packaged-runtime setting.
 - No source-specific fix changed global Electron flags, sessions, or security defaults.
@@ -89,7 +89,7 @@ Steve completed a local build after an overlapping build was interrupted. Its ap
 DMGs passed signing/notarization checks, and its Intel DMG installation passed launch,
 three reloads, clean restart, persistence, navigation in 14 locales, offline features,
 and two local speech requests under Rosetta. However, targeted package hash checks found
-that `mac.sh` had refreshed the bundle from older Social Stream `main`, not v0.4.28.
+that `mac.sh` had refreshed the bundle from older Social Stream Ninja `main`, not v0.4.28.
 Those artifacts were withheld from publication and replaced by a tagged rebuild.
 
 The replacement build explicitly sets `SSN_SOCIALSTREAM_BRANCH=v0.4.28` and

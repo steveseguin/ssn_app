@@ -1,6 +1,6 @@
 # Linux backup and recovery review — SSApp 0.4.23
 
-This pass pulled Social Stream beta through `5bbc03d3` and pushed the synced branch at
+This pass pulled Social Stream Ninja beta through `5bbc03d3` and pushed the synced branch at
 `3475f2a9`. SSApp was already current at `ce91755` before this fix.
 
 ## Confirmed backup omission
@@ -29,7 +29,7 @@ File picker responses are supplied by the test; the importer/exporter, disk oper
 source windows, and state persistence are real.
 
 The source run passed after reproducing the export failure before the fix. Hidden capture with
-a source created hidden in headless mode passed 20 checks against the synced Social Stream
+a source created hidden in headless mode passed 20 checks against the synced Social Stream Ninja
 source, delivering 315 messages including 180 while hidden and 45 without compositor frames.
 
 The recovery test now accepts `SSAPP_TEST_APP` and is included in the Linux package gate. The

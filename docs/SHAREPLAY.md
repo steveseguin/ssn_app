@@ -395,7 +395,7 @@ OAuth and EventSub services. A real browser window returns directly over HTTP
 for both public and Test clients. It covers both callback ports, encrypted
 client-secret storage, PKCE and DPoP signature/token-hash verification,
 recovery from a 503 refresh response, token rotation before and after restart, message delivery into
-the Social Stream background, rich and plain text, duplicates, reconnect,
+the Social Stream Ninja background, rich and plain text, duplicates, reconnect,
 UI reload, app restart, stop, and forgetting
 credentials. It leaves logs and setup screenshots in the printed temporary
 directory. Ports 8181 and 8080 must be available when the test starts.

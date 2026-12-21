@@ -6,13 +6,13 @@ SSApp can run on a VPS, home server, or other Linux machine without a monitor. H
 mode keeps its Electron windows hidden; it does not turn SSApp into a new HTTP remote-control
 service.
 
-Remote commands use the same Social Stream connection that already powers Stream Deck and
+Remote commands use the same Social Stream Ninja connection that already powers Stream Deck and
 other remote controls:
 
 ```text
 remote controller
-    -> Social Stream WebRTC or WebSocket transport
-    -> Social Stream command dispatcher
+    -> Social Stream Ninja WebRTC or WebSocket transport
+    -> Social Stream Ninja command dispatcher
     -> SSApp source controls
 ```
 
@@ -21,7 +21,7 @@ For a remote AI client, use the [Ninja MCP bridge](https://steveseguin.github.io
 
 ## Owncast and Rocket.Chat
 
-SSApp captures chat and feeds Social Stream's chat and featured-message overlays. To put
+SSApp captures chat and feeds Social Stream Ninja's chat and featured-message overlays. To put
 those overlays into the actual Owncast video, a broadcasting application on the server must
 render the overlay URLs over the video and send the combined stream to Owncast. Installing
 SSApp beside Owncast does not perform that video composition. Owncast documents this
@@ -41,7 +41,7 @@ that connector or remove the need to authenticate private chat sources.
 - Ubuntu 22.04+, Debian 12+, or a similar Linux system
 - 2 GB RAM for a small setup; more for several source windows
 - Xvfb, because Electron still needs a display even when every window is hidden
-- A persistent data directory for the Social Stream session and source configuration
+- A persistent data directory for the Social Stream Ninja session and source configuration
 
 ```bash
 sudo apt-get update
@@ -54,7 +54,7 @@ additional renderer processes as sources are added.
 ## Install SSApp
 
 Download the Linux AppImage from the
-[Social Stream releases](https://github.com/steveseguin/social_stream/releases), put it in a
+[Social Stream Ninja releases](https://github.com/steveseguin/social_stream/releases), put it in a
 stable location, and make it executable. No source checkout or Node installation is required.
 
 ```bash
@@ -70,9 +70,9 @@ cd /opt/socialstream
 ./socialstreamninja.AppImage --appimage-extract
 ```
 
-## Prepare the normal Social Stream connection
+## Prepare the normal Social Stream Ninja connection
 
-Use the same Social Stream session ID and optional password on SSApp and the remote client.
+Use the same Social Stream Ninja session ID and optional password on SSApp and the remote client.
 WebRTC is the normal transport. If WebRTC is unsuitable for the environment, enable Social
 Stream's existing WebSocket server mode instead; both reach the same command dispatcher.
 
@@ -133,7 +133,7 @@ If FUSE is unavailable, use the extracted executable instead:
 
 ## Optional one-time VNC access
 
-VNC is useful for choosing the Social Stream session or completing a platform sign-in. It
+VNC is useful for choosing the Social Stream Ninja session or completing a platform sign-in. It
 is not required after setup for public read-only chat sources.
 
 For a downloaded app, start Xvfb and set `DISPLAY` and `SSAPP_USER_DATA_DIR` as above,
@@ -247,7 +247,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp -extension GLX" \
 ```
 
 It listens on `127.0.0.1` only. Do not forward or publish that port for remote users; use the
-normal Social Stream WebRTC/WebSocket path instead.
+normal Social Stream Ninja WebRTC/WebSocket path instead.
 
 An agent does not find SSApp by scanning the server. Register the downloaded AppImage itself
 once in that agent's MCP configuration. SSApp 0.4.7 and newer provide `--ssapp-mcp`; no source
@@ -295,7 +295,7 @@ preferred.
 include its output in a bug report. Check first that the channel is live and readable without
 sign-in.
 
-**Remote commands do not arrive.** Confirm SSApp and the controller use the same Social Stream
+**Remote commands do not arrive.** Confirm SSApp and the controller use the same Social Stream Ninja
 session ID/password and that either WebRTC is connected or WebSocket server mode is enabled.
 
 **Sources or settings unexpectedly carry across instances.** Give every instance a different

@@ -931,6 +931,7 @@
             <div class="modal-footer">
                 <button id="youtubeOwnerManageSelectButton" type="button">Check for live streams now</button>
                 <button id="youtubeOwnerManageSwitchButton" type="button">Change account or access</button>
+                <button id="youtubeOwnerManageSignOutButton" type="button" class="hidden">Sign out</button>
                 <button id="youtubeOwnerManageCloseButton" data-type="cancel" type="button">Close</button>
             </div>
         </div>
@@ -1274,7 +1275,7 @@
                         frame.contentWindow.postMessage({ type: 'ssapp:local-relay',
                             enabled: !!localServer, port: localWebSocketPort }, '*', [channel.port2]);
                     });
-                    // Older Social Stream pages still use the existing reload path.
+                    // Older Social Stream Ninja pages still use the existing reload path.
                     if (updated || frame.ssappRelayRequest !== request) return true;
                 }
                 // URLSearchParams serializes bare flags (localserver) as
@@ -1396,7 +1397,7 @@
                             };
                         }
                     } catch (error) {
-                        console.warn(`[SSAPP] Failed to resolve packaged Social Stream asset (${fbBranch}):`, error);
+                        console.warn(`[SSAPP] Failed to resolve packaged Social Stream Ninja asset (${fbBranch}):`, error);
                     }
                 }
                 return null;
@@ -1419,7 +1420,7 @@
                             };
                         }
                     } catch (error) {
-                        console.warn(`[SSAPP] Failed to resolve cached Social Stream asset (${cacheBranch}):`, error);
+                        console.warn(`[SSAPP] Failed to resolve cached Social Stream Ninja asset (${cacheBranch}):`, error);
                     }
                 }
                 return null;
@@ -1455,7 +1456,7 @@
                                 branch: remoteBranch
                             };
                         } catch (error) {
-                            console.warn(`[SSAPP] Remote Social Stream page unavailable (${baseUrl}):`, error && error.message ? error.message : error);
+                            console.warn(`[SSAPP] Remote Social Stream Ninja page unavailable (${baseUrl}):`, error && error.message ? error.message : error);
                         }
                     }
                 }
@@ -3443,6 +3444,7 @@
             const summary = document.getElementById('youtubeOwnerManageSummary');
             const selectButton = document.getElementById('youtubeOwnerManageSelectButton');
             const switchButton = document.getElementById('youtubeOwnerManageSwitchButton');
+            const signOutButton = document.getElementById('youtubeOwnerManageSignOutButton');
             const closeButton = document.getElementById('youtubeOwnerManageCloseButton');
             if (!modal || !summary || !selectButton || !switchButton || !closeButton) {
                 return Promise.resolve('close');
@@ -3452,6 +3454,7 @@
             return new Promise(resolve => {
                 const channelLabel = group.channelTitle || group.username || 'YouTube';
                 summary.textContent = channelLabel;
+                signOutButton.classList.add('hidden');
                 senderSelect.value = group.youtubeSendMode === 'owner' ? 'owner' : 'browser';
                 senderSelect.onchange = async () => {
                     const previousGroup = { ...stateManager.getGroup(group.id) };
@@ -3463,6 +3466,7 @@
                     activeYouTubeOwnerManageCleanup = null;
                     selectButton.onclick = null;
                     switchButton.onclick = null;
+                    signOutButton.onclick = null;
                     closeButton.onclick = null;
                     senderSelect.onchange = null;
                     modal.classList.add('hidden');
@@ -3472,12 +3476,14 @@
                 activeYouTubeOwnerManageCleanup = cleanup;
                 selectButton.onclick = () => cleanup('select');
                 switchButton.onclick = () => cleanup('switch');
+                signOutButton.onclick = () => cleanup('signout');
                 closeButton.onclick = () => cleanup('close');
                 modal.classList.remove('hidden');
                 activateModal(modal, () => cleanup('close'));
                 try {
                     getYouTubeOwnerProfile(group).then(profile => {
                         if (activeYouTubeOwnerManageCleanup !== cleanup) return;
+                        signOutButton.classList.toggle('hidden', !profile || profile.channelId !== group.channelId);
                         const access = profile ? (profile.accessLevel === 'admin' ? 'Read and write' : 'Read only') : 'Reconnect needed';
                         summary.textContent = `${channelLabel} (${access})`;
                     }).catch(() => {});
@@ -3509,9 +3515,9 @@
             };
         }
 
-        async function refreshYouTubeOwnerApiSources(groupId, previousGroup, authChanged = false) {
+        async function stopYouTubeOwnerApiSources(groupId, previousGroup, authChanged) {
             const group = stateManager.getGroup(groupId);
-            if (!isYouTubeOwnerGroup(group)) return;
+            if (!isYouTubeOwnerGroup(group)) return [];
             const sources = stateManager.getSources().filter(source => {
                 const sourceGroup = stateManager.getGroup(source.groupId);
                 const sameGroup = source.groupId === groupId;
@@ -3526,6 +3532,11 @@
                 const stopButton = entry?.querySelector('[data-stophtml]');
                 if (stopButton) await stopThis(stopButton);
             }
+            return sources;
+        }
+
+        async function refreshYouTubeOwnerApiSources(groupId, previousGroup, authChanged = false) {
+            const sources = await stopYouTubeOwnerApiSources(groupId, previousGroup, authChanged);
             // Stop every affected API source before a slow restart can leave another using old access.
             await Promise.all(sources.map(async source => {
                 const currentSource = stateManager.getSource(source.id);
@@ -3557,7 +3568,21 @@
             const group = stateManager.getGroup(groupId);
             if (!isYouTubeOwnerGroup(group)) return;
             const action = await showYouTubeOwnerManageModal(group);
-            if (action === 'switch') {
+            if (action === 'signout') {
+                const authRef = group.youtubeAuthRef;
+                const result = await getYouTubeOwnerBridge().clearYouTubeOwnerAuth({
+                    authRef, channelId: group.channelId, prompt: true
+                });
+                if (result.cancelled) return;
+                if (!result.success) {
+                    Toast.error('YouTube sign-in changed', 'Open Manage sign-in and check the channel.');
+                    return;
+                }
+                youtubeWriteAccessRequested.delete(authRef);
+                if (stateManager.getGroup(groupId)?.youtubeAuthRef === authRef) {
+                    await stopYouTubeOwnerApiSources(groupId, null, true);
+                }
+            } else if (action === 'switch') {
                 await startYouTubeOwnerGroupFlow(group.target, group.id);
             } else if (action === 'select') {
                 resetYouTubeOwnerDiscovery(group);
@@ -16037,7 +16062,9 @@
             const websocketMatch = normalized.match(/sources\/websocket\/([^/]+)\.html$/);
             if (websocketMatch) {
                 const target = websocketMatch[1];
-                return [`${target}.css`, `${target}.js`, `social stream - ${target}`, `social stream for ${target}`];
+                return [`${target}.css`, `${target}.js`,
+                    `social stream ninja - ${target}`, `social stream ninja for ${target}`,
+                    `social stream - ${target}`, `social stream for ${target}`];
             }
             return [];
         }
@@ -16580,7 +16607,7 @@
                         finish({});
                     }
                 } catch (error) {
-                    console.warn('Failed to read the Social Stream session ID:', error);
+                    console.warn('Failed to read the Social Stream Ninja session ID:', error);
                     finish({});
                 }
             });

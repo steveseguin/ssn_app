@@ -1,6 +1,6 @@
 # SSApp documentation
 
-These guides cover the Social Stream Ninja desktop application itself. They focus on the Electron runtime, operating-system integration, local services, automation, backups, and server operation. Overlay design and the broader Social Stream feature set remain in the [Social Stream manual](https://socialstream.ninja/manual).
+These guides cover the Social Stream Ninja desktop application itself. They focus on the Electron runtime, operating-system integration, local services, automation, backups, and server operation. Overlay design and the broader Social Stream Ninja feature set remain in the [Social Stream Ninja manual](https://socialstream.ninja/manual).
 
 ## Start here
 
@@ -19,6 +19,6 @@ These guides cover the Social Stream Ninja desktop application itself. They focu
 
 ## Repository boundary
 
-SSApp is the desktop shell and native integration layer. The source of truth for Social Stream pages, overlays, and platform capture scripts is the separate [social_stream repository](https://github.com/steveseguin/social_stream).
+SSApp is the desktop shell and native integration layer. The source of truth for Social Stream Ninja pages, overlays, and platform capture scripts is the separate [social_stream repository](https://github.com/steveseguin/social_stream).
 
 The generated `resources/social_stream_fallback` directory is only a packaged fallback bundle. It is rebuilt during update and build tasks and should not be edited as source.

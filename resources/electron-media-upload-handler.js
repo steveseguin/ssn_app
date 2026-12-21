@@ -129,7 +129,7 @@ function runMediaUploadSession(payload = {}) {
                 return;
             }
 
-            writeHtml(res, "Upload Complete", "Upload complete", "You can close this window and return to Social Stream.");
+            writeHtml(res, "Upload Complete", "Upload complete", "You can close this window and return to Social Stream Ninja.");
             complete({
                 success: true,
                 url: uploadedUrl,

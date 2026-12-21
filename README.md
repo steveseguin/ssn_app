@@ -10,7 +10,7 @@
   <a href="https://github.com/steveseguin/social_stream/releases"><strong>Download</strong></a> ·
   <a href="docs/DESKTOP_APP.md">User guide</a> ·
   <a href="#ai-mcp-and-automation">AI &amp; MCP</a> ·
-  <a href="https://socialstream.ninja/manual">Social Stream manual</a> ·
+  <a href="https://socialstream.ninja/manual">Social Stream Ninja manual</a> ·
   <a href="https://discord.socialstream.ninja">Discord</a>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPLv3 license"></a>
 </p>
 
-**SSApp** brings [Social Stream Ninja](https://socialstream.ninja) to your desktop. Collect chat from supported platforms, display it in OBS, and build stream interactions with overlays, text-to-speech, and Event Flow. Keep sources running in their own windows, manage separate sign-ins, and control the app yourself or through an optional AI client.
+**SSApp** brings [Social Stream Ninja](https://socialstream.ninja) (SSN) to your desktop. Collect chat from supported platforms, display it in OBS, and build stream interactions with overlays, text-to-speech, and Event Flow. Keep sources running in their own windows, manage separate sign-ins, and control the app yourself or through an optional AI client.
 
 ![SSApp Sources and Settings, with YouTube and Twitch source cards beside the overlay and chat settings](docs/images/ssapp-overview.png)
 
@@ -51,11 +51,11 @@ Click the update notice in Sources to restart and update, install on quit, or de
 ## Built for your stream
 
 - **Multiple sources and accounts.** Combine supported platforms, choose Standard or direct-connection modes where available, and keep browser sessions separate for different accounts. Native Discord bot sources can capture and send channel messages without an open Discord Web window.
-- **OBS docks and overlays.** Bring combined chat, highlighted messages, alerts, and other Social Stream outputs into your broadcast.
+- **OBS docks and overlays.** Bring combined chat, highlighted messages, alerts, and other SSN outputs into your broadcast.
 - **Multistream.** Open **Multistream** to get the server URL and key for OBS, or choose a live link or saved source. Add a destination for each channel you want to stream to. [Video restreaming guide](docs/DESKTOP_APP.md#restream-from-obs).
 - **Event Flow and local media.** Turn chat and platform events into actions, with local audio, images, and video selected from your computer.
 - **[Music and playlists](docs/DESKTOP_APP.md#music-and-playlists).** Stream songs, download DJ mixes or play your own files while managing chat.
-- **Voice and AI features.** Use local Kokoro or system text-to-speech, local speech recognition for the co-host workflow, and Social Stream's configurable AI providers.
+- **Voice and AI features.** Use local Kokoro or system text-to-speech, local speech recognition for the co-host workflow, and SSN's configurable AI providers.
 - **Desktop window controls.** Hide sources, work from the system tray, and use always-on-top or click-through windows. Saved sources and settings survive restarts.
 - **History and backups.** Browse and export saved messages, transfer settings, or use encrypted full-session archives to move browser sign-ins and downloaded models too.
 - **Stream Deck and local connections.** Control sources from Stream Deck and connect local overlays through the optional WebSocket relay.
@@ -109,7 +109,7 @@ For direct code integrations, the default API address is `http://127.0.0.1:17777
 
 For app control, the AI client or agent harness supplies the model and runs the tool loop. A custom harness can use a local or hosted LLM that supports its tool-calling workflow, including an OpenAI-compatible server such as vLLM. Configure that endpoint in the harness.
 
-Social Stream also offers **AI features for your stream**: chat replies, a private assistant, translation, moderation, chat summaries, document-based answers for the Primary bot, AI overlay creation, and a voice co-host. Select a provider under **Chat Bots and AI services > Configure LLM Service Provider**, then enable the feature you want to use. Options include local models, Ollama, cloud providers, and a Custom API endpoint. See [AI modes](https://socialstream.ninja/docs/ai-modes-guide.html) and the [AI co-host guide](https://socialstream.ninja/docs/ai-cohost-guide.html).
+SSN also offers **AI features for your stream**: chat replies, a private assistant, translation, moderation, chat summaries, document-based answers for the Primary bot, AI overlay creation, and a voice co-host. Select a provider under **Chat Bots and AI services > Configure LLM Service Provider**, then enable the feature you want to use. Options include local models, Ollama, cloud providers, and a Custom API endpoint. See [AI modes](https://socialstream.ninja/docs/ai-modes-guide.html) and the [AI co-host guide](https://socialstream.ninja/docs/ai-cohost-guide.html).
 
 ## Guides and support
 
@@ -135,7 +135,7 @@ npm install
 npm run start2
 ```
 
-This repository contains the desktop application. The shared chat sources, overlays, and web interface live in [social_stream](https://github.com/steveseguin/social_stream). To work on those, load a neighboring checkout with **File > Load Social Stream From Folder**. On Linux, `npm run start-linux` uses `../social_stream`.
+This repository contains the desktop application. The shared chat sources, overlays, and web interface live in [social_stream](https://github.com/steveseguin/social_stream). To work on those, load a neighboring checkout with **File > Load Social Stream Ninja From Folder**. On Linux, `npm run start-linux` uses `../social_stream`.
 
 Install Go 1.26 or newer to build the native Chunkcast publisher. The x64 and arm64 packages include it automatically. For a source run, use `npm run build:chunkcast` before starting SSApp. Without the helper, source runs use the browser publisher. To build from a local [Chunkcast SDK](https://github.com/steveseguin/chunkcast-sdk) checkout, set `SSAPP_CHUNKCAST_SOURCE` to its `go` directory.
 
@@ -144,3 +144,5 @@ Build with `npm run build:win32`, `npm run build:darwin`, or `npm run build:linu
 ---
 
 Licensed under the [GNU General Public License v3.0](LICENSE).
+
+Social Stream Ninja is not affiliated with similarly named companies or services.

@@ -10,9 +10,9 @@ four Mac asset sizes and GitHub SHA-256 digests match the final local artifacts.
 - SSApp: `70e8dc8` plus `f303eb6` (mute persistence) and `d65561e` (Mac hiding and native runtime packaging), plus runtime pin `c28e68d`.
 - Reviewed the last pull, `bd5acf3..70e8dc8`, with particular attention to source setup/lifecycle,
   settings transfer, background recovery, audio, history, and automation transport changes.
-- Pulled SSApp main: already current. Fast-forwarded the sibling Social Stream beta checkout
+- Pulled SSApp main: already current. Fast-forwarded the sibling Social Stream Ninja beta checkout
   to `bbfb7fa9`; reviewed its additional TTS feedback changes.
-- Packaged Social Stream from **v0.4.26**, `f91815c93f6a06d58d4d8f6a1372dd29ddac6767`,
+- Packaged Social Stream Ninja from **v0.4.26**, `f91815c93f6a06d58d4d8f6a1372dd29ddac6767`,
   matching the existing Windows/Linux release. The updater staged that tag into bundled `main`.
 - Initialized the real TikTok signing submodule at the pinned `e7f3eec3ebe6b71ec70f32992c5f4cdbb72fc28e`.
 - Aligned installed dependencies with package settings and installed Sharp runtimes for both Mac architectures.
@@ -22,7 +22,7 @@ four Mac asset sizes and GitHub SHA-256 digests match the final local artifacts.
 ## Functional checks
 
 These checks ran real Electron app windows with isolated profiles. Existing fixtures replaced
-external services where specified by the test. No normal Social Stream profile was used.
+external services where specified by the test. No normal Social Stream Ninja profile was used.
 
 Passed in the source app:
 

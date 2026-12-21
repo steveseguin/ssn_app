@@ -5,10 +5,10 @@
 Pulled SSApp main from `a1ee121` to `bf63778` and reviewed the incoming runtime changes:
 legacy named-session recovery, Local Server reply routing/frame updates, eBay validation
 and regional sign-in, TikTok gift metadata/injection, and Always on Top window targeting.
-Pulled the sibling Social Stream beta checkout to `d45bd184` for source diagnostics.
+Pulled the sibling Social Stream Ninja beta checkout to `d45bd184` for source diagnostics.
 
 Built both Mac architectures by running `./mac.sh`. Its updater cloned the existing
-Social Stream v0.4.29 tag (`8b72bac5aea0ca8e6cec2b1a297bfcd9a450131f`), matching the
+Social Stream Ninja v0.4.29 tag (`8b72bac5aea0ca8e6cec2b1a297bfcd9a450131f`), matching the
 numbered release rather than taking subsequent beta changes. No production code,
 shared security flags, preloads, headers, or session defaults were changed for this release.
 

@@ -1211,7 +1211,7 @@ async function exportSettingsBackupWithDialog() {
             title: 'Export Settings',
             defaultPath,
             filters: [
-                { name: 'Social Stream Settings', extensions: ['data', 'json'] },
+                { name: 'Social Stream Ninja Settings', extensions: ['data', 'json'] },
                 { name: 'All Files', extensions: ['*'] }
             ]
         });
@@ -1233,7 +1233,7 @@ async function exportSettingsBackupWithDialog() {
             buttons: ['OK'],
             title: 'Settings Exported',
             message: `Saved:\n${picked.filePath}`,
-            detail: `${settingsCount} Social Stream setting key${settingsCount === 1 ? '' : 's'} exported.${sourceListIncluded ? '\nApp source list settings were included.' : ''}`
+            detail: `${settingsCount} Social Stream Ninja setting key${settingsCount === 1 ? '' : 's'} exported.${sourceListIncluded ? '\nApp source list settings were included.' : ''}`
         });
 
         return { filePath: picked.filePath, settingsCount, sourceListIncluded };
@@ -1256,7 +1256,7 @@ async function importSettingsBackupWithDialog() {
             title: 'Import Settings',
             properties: ['openFile'],
             filters: [
-                { name: 'Social Stream Settings', extensions: ['data', 'json'] },
+                { name: 'Social Stream Ninja Settings', extensions: ['data', 'json'] },
                 { name: 'All Files', extensions: ['*'] }
             ]
         });
@@ -1269,7 +1269,7 @@ async function importSettingsBackupWithDialog() {
         const incomingSettingsCount = getSettingsObjectKeyCount(imported.cachedState.settings);
         const incomingLocalStorageCount = Object.keys(imported.localStorage || {}).length;
         const sessionWarning = normalizeStreamIdValue(imported.cachedState.streamID)
-            ? '\n\nThese settings include a session ID. Stop any other Social Stream extension or app instance using that ID before importing.'
+            ? '\n\nThese settings include a session ID. Stop any other Social Stream Ninja extension or app instance using that ID before importing.'
             : '';
 
         const confirmResult = await dialog.showMessageBox({
@@ -1279,7 +1279,7 @@ async function importSettingsBackupWithDialog() {
             cancelId: 1,
             title: 'Import Settings',
             message: `Import settings from:\n${filePath}`,
-            detail: `${incomingSettingsCount} Social Stream setting key${incomingSettingsCount === 1 ? '' : 's'} found.${incomingLocalStorageCount ? `\n${incomingLocalStorageCount} app setting key${incomingLocalStorageCount === 1 ? '' : 's'} found.` : ''}${sessionWarning}\n\nThe main app window will reload after import.`
+            detail: `${incomingSettingsCount} Social Stream Ninja setting key${incomingSettingsCount === 1 ? '' : 's'} found.${incomingLocalStorageCount ? `\n${incomingLocalStorageCount} app setting key${incomingLocalStorageCount === 1 ? '' : 's'} found.` : ''}${sessionWarning}\n\nThe main app window will reload after import.`
         });
         if (confirmResult.response !== 0) return null;
 
@@ -1321,7 +1321,7 @@ async function importSettingsBackupWithDialog() {
             buttons: ['OK'],
             title: 'Settings Imported',
             message: 'Settings were imported and the app window is reloading.',
-            detail: `${cachedStateResult.settingsCount} Social Stream setting key${cachedStateResult.settingsCount === 1 ? '' : 's'} restored.${restoredLocalStorageCount ? `\n${restoredLocalStorageCount} app setting key${restoredLocalStorageCount === 1 ? '' : 's'} restored.` : ''}\n\nPrevious settings saved to:\n${rollbackPath}`
+            detail: `${cachedStateResult.settingsCount} Social Stream Ninja setting key${cachedStateResult.settingsCount === 1 ? '' : 's'} restored.${restoredLocalStorageCount ? `\n${restoredLocalStorageCount} app setting key${restoredLocalStorageCount === 1 ? '' : 's'} restored.` : ''}\n\nPrevious settings saved to:\n${rollbackPath}`
         });
 
         return {
@@ -2176,7 +2176,7 @@ function relayNativeSourcePayloadToBackground(payload, attempt = 0) {
                 frame.postMessage('fromMain', payload);
                 posted = true;
             } catch (error) {
-                console.warn('[Discord] Failed to forward a message to the Social Stream background page:', error?.message || error);
+                console.warn('[Discord] Failed to forward a message to the Social Stream Ninja background page:', error?.message || error);
             }
         });
     }
@@ -2741,7 +2741,7 @@ function setupRemoteControlServer() {
                     if (result) return result;
                 } catch (_) {}
             }
-            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Turn on Social Stream and check the loaded controls.' } };
+            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Turn on Social Stream Ninja and check the loaded controls.' } };
         }
         if (action === 'getRestreamWebhooks') {
             return { ok: true, payload: { webhooks: Array.from(multistreamConfig?.hooks.values() || [], hook => hook.status()) } };
@@ -4502,7 +4502,7 @@ async function loadBundledSocialStream(branch, relativePath) {
                 return { text, path: candidate };
             }
         } catch (error) {
-            console.warn('Failed to read bundled Social Stream script:', error);
+            console.warn('Failed to read bundled Social Stream Ninja script:', error);
         }
     }
     return null;
@@ -4540,10 +4540,10 @@ function isLikelyHtmlText(text) {
 
 function validateSocialStreamSourceText(text, relativePath = '', remoteUrl = '') {
     if (typeof text !== 'string' || !text.trim()) {
-        throw new Error(`Empty Social Stream source response for ${relativePath || remoteUrl || 'remote asset'}`);
+        throw new Error(`Empty Social Stream Ninja source response for ${relativePath || remoteUrl || 'remote asset'}`);
     }
     if (isLikelyHtmlText(text)) {
-        throw new Error(`Invalid Social Stream source for ${relativePath || remoteUrl || 'remote asset'}: received HTML instead of JavaScript`);
+        throw new Error(`Invalid Social Stream Ninja source for ${relativePath || remoteUrl || 'remote asset'}: received HTML instead of JavaScript`);
     }
     return text;
 }
@@ -4575,7 +4575,7 @@ async function loadSocialStreamSource(remoteUrl, options = {}) {
                             await fsp.writeFile(cachePath, text, 'utf8');
                         }
                     } catch (cacheWriteError) {
-                        console.warn('Failed to update Social Stream cache:', cacheWriteError);
+                        console.warn('Failed to update Social Stream Ninja cache:', cacheWriteError);
                     }
                 }
                 return {
@@ -4607,7 +4607,7 @@ async function loadSocialStreamSource(remoteUrl, options = {}) {
                     }
                 }
             } catch (cacheReadError) {
-                console.warn('Failed to read Social Stream cache:', cacheReadError);
+                console.warn('Failed to read Social Stream Ninja cache:', cacheReadError);
             }
 
             let fallbackBranchUsed = null;
@@ -4644,7 +4644,7 @@ async function loadSocialStreamSource(remoteUrl, options = {}) {
         if (!relativePath) {
             reasons.push('No relative path available for cache or fallback.');
         } else {
-            reasons.push('No cached or bundled Social Stream script available.');
+            reasons.push('No cached or bundled Social Stream Ninja script available.');
         }
         reporter.report('remote_load_failed', reasons.join(' | '), { url: remoteUrl, branch, relativePath });
         throw new Error(reasons.join(' | '));
@@ -4713,7 +4713,7 @@ async function locateBundledSocialStreamFile(branch, relativePath, options = {})
             return descriptor;
         } catch (error) {
             if (error && error.code !== 'ENOENT') {
-                console.warn(`Failed to access bundled Social Stream file (${candidate}):`, error.message || error);
+                console.warn(`Failed to access bundled Social Stream Ninja file (${candidate}):`, error.message || error);
             }
         }
     }
@@ -4741,7 +4741,7 @@ async function resolveBundledSocialStreamRoot(branch = 'main') {
             return path.dirname(descriptor.path);
         }
     } catch (error) {
-        console.warn('Failed to resolve bundled Social Stream root:', error && error.message ? error.message : error);
+        console.warn('Failed to resolve bundled Social Stream Ninja root:', error && error.message ? error.message : error);
     }
     return null;
 }
@@ -4993,7 +4993,7 @@ ipcMain.handle('socialstream:resolve-file-url', async (_event, relativePath, opt
             baseUrl
         };
     } catch (error) {
-        console.error('Failed to resolve Social Stream file URL:', error);
+        console.error('Failed to resolve Social Stream Ninja file URL:', error);
         return { success: false, error: error && error.message ? error.message : 'UNKNOWN' };
     }
 });
@@ -5013,7 +5013,7 @@ ipcMain.handle('socialstream:read-file', async (_event, relativePath, options = 
             branch: descriptor.branch
         };
     } catch (error) {
-        console.error('Failed to read bundled Social Stream file:', error);
+        console.error('Failed to read bundled Social Stream Ninja file:', error);
         return { success: false, error: error && error.message ? error.message : 'UNKNOWN' };
     }
 });
@@ -5041,11 +5041,11 @@ ipcMain.handle('socialstream:resolve-cache-url', async (_event, relativePath, op
             if (error && error.code === 'ENOENT') {
                 return { success: false, error: 'NOT_FOUND' };
             }
-            console.warn('Failed to access cached Social Stream file:', error && error.message ? error.message : error);
+            console.warn('Failed to access cached Social Stream Ninja file:', error && error.message ? error.message : error);
             return { success: false, error: error && error.message ? error.message : 'UNKNOWN' };
         }
     } catch (error) {
-        console.error('Failed to resolve Social Stream cache file:', error);
+        console.error('Failed to resolve Social Stream Ninja cache file:', error);
         return { success: false, error: error && error.message ? error.message : 'UNKNOWN' };
     }
 });
@@ -5072,7 +5072,7 @@ ipcMain.handle('ssapp:get-environment', async () => {
         const descriptor = await locateBundledSocialStreamFile('main', 'popup.html', { bypassCache: true });
         hasFallback = !!(descriptor && descriptor.path);
     } catch (error) {
-        console.warn('Failed to verify Social Stream fallback availability:', error && error.message ? error.message : error);
+        console.warn('Failed to verify Social Stream Ninja fallback availability:', error && error.message ? error.message : error);
     }
     return {
         isPackaged: app.isPackaged,
@@ -6147,7 +6147,7 @@ async function runHiddenCaptureDiagnostics() {
 
         // A visible but fully covered Wayland surface is #875's exact failure mode. Put an
         // opaque always-on-top window over the source and verify both compositor-driven work
-        // and the real Social Stream message pipeline continue. Hidden/headless runs skip
+        // and the real Social Stream Ninja message pipeline continue. Hidden/headless runs skip
         // this because those windows are never mapped in the first place.
         if (process.platform === 'linux' && !headless && !startHidden) {
             let occluder = null;
@@ -6993,11 +6993,11 @@ async function runTtsDiagnostics() {
 
     const cases = [
         {
-            text: 'Social Stream local TTS diagnostic one.',
+            text: 'Social Stream Ninja local TTS diagnostic one.',
             settings: { voice: 'af_aoede', speed: 1 }
         },
         {
-            text: 'Social Stream local TTS diagnostic two.',
+            text: 'Social Stream Ninja local TTS diagnostic two.',
             settings: { voice: 'af_aoede', speed: 1 }
         }
     ];
@@ -7414,12 +7414,12 @@ function createYargs() {
     });
 
     addOption("filesource", {
-        describe: "Specify where the social stream ninja extension code is located",
+        describe: "Specify where the Social Stream Ninja extension code is located",
         type: "string",
         default: null,
     });
     addOption("preferlocalassets", {
-        describe: "Force bundled Social Stream assets to load before remote copies",
+        describe: "Force bundled Social Stream Ninja assets to load before remote copies",
         type: "boolean",
         default: false,
     });
@@ -8157,7 +8157,7 @@ async function configureLocalWebSocketLanAccess(enabled) {
         const response = await dialog.showMessageBox(mainWindow, {
             type: 'warning',
             title: 'Allow Local Server on Your Network?',
-            message: 'Other devices on this network will be able to connect to the Social Stream relay.',
+            message: 'Other devices on this network will be able to connect to the Social Stream Ninja relay.',
             detail: 'The local relay does not provide authentication or encryption. Prefer P2P mode for communication between computers, and enable this only on a trusted network.',
             buttons: ['Cancel', 'Allow LAN Connections'],
             defaultId: 0,
@@ -9466,7 +9466,7 @@ ipcMain.handle("ssapp:read-custom-js-file", async (event) => {
     if (!getTrustedStandaloneCustomJsPageType(senderUrl)) {
         return {
             success: false,
-            error: "custom.js is only available to trusted Social Stream dock, featured, and bot pages.",
+            error: "custom.js is only available to trusted Social Stream Ninja dock, featured, and bot pages.",
             code: "UNTRUSTED_PAGE"
         };
     }
@@ -13929,7 +13929,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 // Small delay to ensure clearing operations complete
                 await new Promise(resolve => setTimeout(resolve, 100));
             } else if (hasExistingSession && isLocalSocialStreamSignIn) {
-                log(`Keeping existing local Social Stream sign-in session for ${domain}`);
+                log(`Keeping existing local Social Stream Ninja sign-in session for ${domain}`);
             } else {
                 log(`User chose to keep existing session for ${domain}`);
             }
@@ -16025,8 +16025,8 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                                 : "";
                             return `${entry.path}: ${entry.message}${tried}`;
                         }).join("\n\n");
-                        console.warn("[Injection] Local Social Stream source failed. Falling back to remote/bundled scripts:", failureDetails);
-                        clearSavedLocalSourcePath("Local Social Stream source files were missing. Retrying with online/packaged scripts.", runningLocally);
+                        console.warn("[Injection] Local Social Stream Ninja source failed. Falling back to remote/bundled scripts:", failureDetails);
+                        clearSavedLocalSourcePath("Local Social Stream Ninja source files were missing. Retrying with online/packaged scripts.", runningLocally);
                     }
                 }
                 if (!sourceInjectionHandled && selectedSourceFiles.length) {
@@ -16058,12 +16058,12 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
                                     if (origin === 'cache') {
                                         const reason = meta && meta.reason ? meta.reason : 'remote fetch unavailable';
-                                        console.warn(`Using cached Social Stream scripts for ${relativeSource || jsSource}: ${reason}`);
-                                        queueInjectorToast('warning', 'Classic Mode Fallback', `Using cached Social Stream scripts (${reason}).`);
+                                        console.warn(`Using cached Social Stream Ninja scripts for ${relativeSource || jsSource}: ${reason}`);
+                                        queueInjectorToast('warning', 'Classic Mode Fallback', `Using cached Social Stream Ninja scripts (${reason}).`);
                                     } else if (origin === 'fallback') {
                                         const reason = meta && meta.reason ? meta.reason : 'remote fetch unavailable';
-                                        console.warn(`Using bundled Social Stream scripts for ${relativeSource || jsSource}: ${reason}`);
-                                        queueInjectorToast('warning', 'Classic Mode Fallback', `Using bundled Social Stream scripts (${reason}).`);
+                                        console.warn(`Using bundled Social Stream Ninja scripts for ${relativeSource || jsSource}: ${reason}`);
+                                        queueInjectorToast('warning', 'Classic Mode Fallback', `Using bundled Social Stream Ninja scripts (${reason}).`);
                                     }
 
                                     loadedSourceTexts.push({ path: sourceValue, text });
@@ -16311,13 +16311,13 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                                 console.error(e);
                             }
                         } catch (e) {
-                            console.error('Failed to load Social Stream injector:', e);
-                            queueInjectorToast('error', 'Classic Mode Failed', `Could not load Social Stream scripts (${e && e.message ? e.message : 'unknown error'}).`);
+                            console.error('Failed to load Social Stream Ninja injector:', e);
+                            queueInjectorToast('error', 'Classic Mode Failed', `Could not load Social Stream Ninja scripts (${e && e.message ? e.message : 'unknown error'}).`);
                             try {
                                 const options = {
                                     title: "Site not supported or injection script not found",
                                     buttons: ["OK"],
-                                    message: `${selectedSourceFiles.join("\n")}\n\n${e && e.message ? e.message : "Unable to load Social Stream scripts"}\n\njoin the Discord for support: \nhttps://discord.socialstream.ninja`,
+                                    message: `${selectedSourceFiles.join("\n")}\n\n${e && e.message ? e.message : "Unable to load Social Stream Ninja scripts"}\n\njoin the Discord for support: \nhttps://discord.socialstream.ninja`,
                                 };
                                 if (appDialogService?.isArmed()) void dialog.showMessageBox(options);
                                 else dialog.showMessageBoxSync(options);
@@ -19026,6 +19026,8 @@ app.whenReady().then(async function () {
     //app.allowRendererProcessReuse = false;
     log("APP READY");
 
+    if (isMac) app.setAboutPanelOptions({ applicationName: "Social Stream Ninja" });
+
     if (await handlePendingPortableMigration()) return;
 
     if ((process.platform === 'win32' || isMac) && app.isPackaged && !headlessControlEnabled &&
@@ -19217,7 +19219,7 @@ app.whenReady().then(async function () {
                 log(`Using saved local source: ${savedLocalSource}`);
             } else {
                 clearSavedLocalSourcePath(
-                    `Saved Social Stream source is invalid: ${validation.reason || 'unknown problem'}`,
+                    `Saved Social Stream Ninja source is invalid: ${validation.reason || 'unknown problem'}`,
                     savedLocalSource
                 );
             }
@@ -19232,7 +19234,7 @@ app.whenReady().then(async function () {
             if (fallbackRoot) {
                 const fileUrl = pathToFileUrl(ensureTrailingSep(fallbackRoot));
                 Argv.filesource = fileUrl;
-                console.info('[SSAPP] Prefer-local assets enabled. Using bundled Social Stream from', fileUrl);
+                console.info('[SSAPP] Prefer-local assets enabled. Using bundled Social Stream Ninja from', fileUrl);
             } else {
                 console.warn('[SSAPP] Prefer-local assets requested, but bundled resources were not found. Falling back to remote assets.');
             }
@@ -19790,7 +19792,7 @@ ipcMain.handle('tts:inference', (event, data) => {
 
 ipcMain.handle('system-tts:synthesize', async (event, data) => {
     if (!isTrustedSystemTtsSender(event)) {
-        const error = new Error('Windows System TTS is only available to Social Stream pages.');
+        const error = new Error('Windows System TTS is only available to Social Stream Ninja pages.');
         error.code = 'SSAPP_SYSTEM_TTS_FORBIDDEN';
         throw error;
     }
@@ -19819,18 +19821,18 @@ ipcMain.handle('tts:gpu-usage', (event) => {
 });
 
 ipcMain.handle('edge-tts:voices', async (event, refresh) => {
-    if (!isTrustedSystemTtsSender(event)) throw new Error('Edge Natural is only available to Social Stream pages.');
+    if (!isTrustedSystemTtsSender(event)) throw new Error('Edge Natural is only available to Social Stream Ninja pages.');
     return edgeTts.voices(refresh === true);
 });
 
 ipcMain.handle('edge-tts:synthesize', async (event, data) => {
-    if (!isTrustedSystemTtsSender(event)) throw new Error('Edge Natural is only available to Social Stream pages.');
+    if (!isTrustedSystemTtsSender(event)) throw new Error('Edge Natural is only available to Social Stream Ninja pages.');
     return edgeTts.synthesize(data);
 });
 
 ipcMain.handle('thermal-print', async (event, data = {}) => {
     if (!isTrustedSystemTtsSender(event)) {
-        const error = new Error('Thermal printing is only available to Social Stream pages.');
+        const error = new Error('Thermal printing is only available to Social Stream Ninja pages.');
         error.code = 'SSAPP_PRINT_FORBIDDEN';
         throw error;
     }
@@ -19839,7 +19841,7 @@ ipcMain.handle('thermal-print', async (event, data = {}) => {
 
 ipcMain.handle('thermal-printers:list', async (event) => {
     if (!isTrustedSystemTtsSender(event)) {
-        const error = new Error('Printer discovery is only available to Social Stream pages.');
+        const error = new Error('Printer discovery is only available to Social Stream Ninja pages.');
         error.code = 'SSAPP_PRINT_FORBIDDEN';
         throw error;
     }
@@ -20535,13 +20537,13 @@ function validateSocialStreamSourceRoot(sourcePath) {
                 return {
                     valid: false,
                     path: root,
-                    reason: `Missing required Social Stream file: ${relativePath.replace(/\\/g, '/')}`
+                    reason: `Missing required Social Stream Ninja file: ${relativePath.replace(/\\/g, '/')}`
                 };
             }
         }
         const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
         if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.content_scripts)) {
-            return { valid: false, path: root, reason: 'manifest.json is not a valid Social Stream manifest.' };
+            return { valid: false, path: root, reason: 'manifest.json is not a valid Social Stream Ninja manifest.' };
         }
         return { valid: true, path: ensureTrailingSep(root), reason: null };
     } catch (error) {
@@ -20561,11 +20563,11 @@ function clearSavedLocalSourcePath(reason, sourcePath = null) {
         if (Argv) Argv.filesource = null;
     } catch (_) { }
     const detail = reason ? ` ${reason}` : '';
-    console.warn(`[SSAPP] Cleared saved local Social Stream source.${detail}`, sourcePath || '');
+    console.warn(`[SSAPP] Cleared saved local Social Stream Ninja source.${detail}`, sourcePath || '');
     queueInjectorToast(
         'warning',
-        'Local Social Stream Disabled',
-        reason || 'Saved local Social Stream files were invalid. Reverting to online/packaged assets.'
+        'Local Social Stream Ninja Disabled',
+        reason || 'Saved local Social Stream Ninja files were invalid. Reverting to online/packaged assets.'
     );
 }
 
@@ -20590,7 +20592,7 @@ function clearLocalSourceAndReload() {
             const indexUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
             mainWindowReadyForInjectorToasts = false;
             mainWindow.loadURL(indexUrl);
-            queueInjectorToast('info', 'Classic Mode', 'Returned to online Social Stream scripts.');
+            queueInjectorToast('info', 'Classic Mode', 'Returned to online Social Stream Ninja scripts.');
         }
     } catch (e) {
         console.error('Failed to reload default index:', e);
@@ -20699,7 +20701,7 @@ async function handleLoadFromFolder() {
         const finalPath = ensureTrailingSep(root);
         const validation = validateSocialStreamSourceRoot(finalPath);
         if (!validation.valid) {
-            throw new Error(`Selected folder is not a valid Social Stream source folder.\n\n${validation.reason || 'Missing required files.'}`);
+            throw new Error(`Selected folder is not a valid Social Stream Ninja source folder.\n\n${validation.reason || 'Missing required files.'}`);
         }
         const fileUrl = pathToFileUrl(finalPath);
         store.set('localSourcePath', fileUrl);
@@ -20726,7 +20728,7 @@ async function handleLoadFromZip() {
         zipLoadStarted = true;
         queueInjectorToast(
             'info',
-            'Loading Social Stream ZIP',
+            'Loading Social Stream Ninja ZIP',
             `Extracting ${zipName}... this can take up to a minute for large ZIP files.`
         );
         try {
@@ -20740,7 +20742,7 @@ async function handleLoadFromZip() {
         const finalPath = ensureTrailingSep(root);
         const validation = validateSocialStreamSourceRoot(finalPath);
         if (!validation.valid) {
-            throw new Error(`ZIP did not contain a valid Social Stream source folder.\n\n${validation.reason || 'Missing required files.'}`);
+            throw new Error(`ZIP did not contain a valid Social Stream Ninja source folder.\n\n${validation.reason || 'Missing required files.'}`);
         }
         const fileUrl = pathToFileUrl(finalPath);
         store.set('localSourcePath', fileUrl);
@@ -20751,7 +20753,7 @@ async function handleLoadFromZip() {
         const elapsedSeconds = Math.max(1, Math.round(elapsedMs / 1000));
         queueInjectorToast(
             'success',
-            'Social Stream ZIP Loaded',
+            'Social Stream Ninja ZIP Loaded',
             `Loaded ${path.basename(root)} from ${zipName} (${elapsedSeconds}s).`
         );
     } catch (e) {
@@ -20760,7 +20762,7 @@ async function handleLoadFromZip() {
         if (process.platform === 'win32') {
             instructions = [
                 'Windows could not extract the ZIP automatically.',
-                '- Option A: Right-click the ZIP in File Explorer → "Extract All..." → pick a folder → then use File → Load Social Stream From Folder…',
+                '- Option A: Right-click the ZIP in File Explorer → "Extract All..." → pick a folder → then use File → Load Social Stream Ninja From Folder…',
                 '- Option B: Ensure PowerShell is available and try again.',
             ].join('\n');
         } else if (process.platform === 'darwin') {
@@ -20768,12 +20770,12 @@ async function handleLoadFromZip() {
                 instructions = [
                     'macOS: The "unzip" tool is not available.',
                     '- Option A: Open Terminal and run: brew install unzip',
-                    '- Option B: Double‑click the ZIP in Finder to extract, then use File → Load Social Stream From Folder…',
+                    '- Option B: Double‑click the ZIP in Finder to extract, then use File → Load Social Stream Ninja From Folder…',
                 ].join('\n');
             } else {
                 instructions = [
                     'macOS could not extract the ZIP.',
-                    '- Try double‑clicking the ZIP in Finder to extract, then use File → Load Social Stream From Folder…',
+                    '- Try double‑clicking the ZIP in Finder to extract, then use File → Load Social Stream Ninja From Folder…',
                     '- Or install the unzip tool via Homebrew: brew install unzip',
                 ].join('\n');
             }
@@ -20785,7 +20787,7 @@ async function handleLoadFromZip() {
                     '- Debian/Ubuntu: sudo apt update && sudo apt install unzip',
                     '- Fedora: sudo dnf install unzip',
                     '- Arch: sudo pacman -S unzip',
-                    '- Or extract with your file manager, then use File → Load Social Stream From Folder…',
+                    '- Or extract with your file manager, then use File → Load Social Stream Ninja From Folder…',
                 ].join('\n');
             } else {
                 instructions = [
@@ -20794,7 +20796,7 @@ async function handleLoadFromZip() {
                     '  Debian/Ubuntu: sudo apt update && sudo apt install unzip',
                     '  Fedora: sudo dnf install unzip',
                     '  Arch: sudo pacman -S unzip',
-                    '- Or extract with your file manager, then use File → Load Social Stream From Folder…',
+                    '- Or extract with your file manager, then use File → Load Social Stream Ninja From Folder…',
                 ].join('\n');
             }
         }
@@ -20809,8 +20811,8 @@ async function handleLoadFromZip() {
         if (zipLoadStarted) {
             queueInjectorToast(
                 'error',
-                'Social Stream ZIP Failed',
-                e && e.message ? e.message : 'Could not extract Social Stream ZIP.'
+                'Social Stream Ninja ZIP Failed',
+                e && e.message ? e.message : 'Could not extract Social Stream Ninja ZIP.'
             );
         }
     } finally {
@@ -20937,7 +20939,7 @@ function generateStartupPreferencesHTML() {
     <div class="card">
       <div class="checkbox">
         <input id="preferLocalAssets" type="checkbox" />
-        <label for="preferLocalAssets" style="margin:0;">Prefer bundled Social Stream assets on startup</label>
+        <label for="preferLocalAssets" style="margin:0;">Prefer bundled Social Stream Ninja assets on startup</label>
       </div>
       <div class="checkbox">
         <input id="forceTikTokClassic" type="checkbox" />
@@ -21371,9 +21373,9 @@ function createMenu() {
     const template = [
         // Mac specific top menu
         ...(isMac ? [{
-            label: app.name,
+            label: "Social Stream Ninja",
             submenu: [
-                { role: "about" },
+                { role: "about", label: "About Social Stream Ninja" },
                 { type: "separator" },
                 {
                     label: 'Preferences…',
@@ -21383,11 +21385,11 @@ function createMenu() {
                 { type: "separator" },
                 { role: "services" },
                 { type: "separator" },
-                { role: "hide" },
+                { role: "hide", label: "Hide Social Stream Ninja" },
                 { role: "hideothers" },
                 { role: "unhide" },
                 { type: "separator" },
-                { role: "quit" },
+                { role: "quit", label: "Quit Social Stream Ninja" },
             ],
         }] : []),
         // File menu
@@ -21615,11 +21617,11 @@ function createMenu() {
                 {
                     type: 'separator'
                 },
-                { label: 'Load Social Stream From Folder…', click: () => handleLoadFromFolder() },
-                { label: 'Load Social Stream From ZIP…', click: () => handleLoadFromZip() },
+                { label: 'Load Social Stream Ninja From Folder…', click: () => handleLoadFromFolder() },
+                { label: 'Load Social Stream Ninja From ZIP…', click: () => handleLoadFromZip() },
                 ...(store.get('localSourcePath') ? [
                     { label: 'Open Local Source Folder', click: async () => { const p = store.get('localSourcePath'); if (p) await shell.openPath(fsPathFromMaybeFileUrl(p)); } },
-                    { label: 'Stop Using Local Social Stream Source', click: () => clearLocalSourceAndReload() },
+                    { label: 'Stop Using Local Social Stream Ninja Source', click: () => clearLocalSourceAndReload() },
                 ] : []),
                 { type: 'separator' },
                 {

@@ -5,7 +5,7 @@
 // Based on research about Kasada detection vectors
 
 // Adaptive Kasada sign-in windows need these browser mocks on Google, but the
-// remote page does not need Social Stream's general-purpose IPC bridges.
+// remote page does not need Social Stream Ninja's general-purpose IPC bridges.
 const RESTRICT_PAGE_IPC = process.__ssappRestrictMockPageIpc === true;
 
 // Reduce console noise - only log important info

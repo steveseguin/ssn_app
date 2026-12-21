@@ -56,7 +56,7 @@ retried. The original operation may already have executed; do not replay it.
 `ssapp_get_human_control_status` remains available and reports `idle`, `waiting`,
 `active`, or `suspended`. It never returns a viewer credential or page content.
 Disconnected or expired viewers leave automation paused until a person explicitly
-returns control. Other local programs, desktop access, existing Social Stream
+returns control. Other local programs, desktop access, existing Social Stream Ninja
 chat transports, and the website itself are outside this API pause.
 
 Ordinary SSApp windows, manual sign-in, chat capture, settings, and defaults keep

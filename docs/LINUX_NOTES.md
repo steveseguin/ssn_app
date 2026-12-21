@@ -109,7 +109,7 @@ Keep the repositories side by side, for example `~/code/ssn_app` and `~/code/soc
 From `ssn_app`, run `npm install`, then `npm run start-linux`. The launcher resolves the
 neighboring source directory, supports spaces in the path, and stops with a clear error if
 that checkout is missing. It does not load the disposable build fallback as development
-source. Use **File > Load Social Stream From Folder** for a checkout in another location.
+source. Use **File > Load Social Stream Ninja From Folder** for a checkout in another location.
 
 For an isolated development profile:
 

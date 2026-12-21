@@ -208,7 +208,7 @@ function runVpzoneLoopbackOAuthSession(payload = {}) {
 						redirectUri,
 						codeVerifier
 					});
-					sendHtml(res, "Success", "You can close this window and return to Social Stream.", true);
+					sendHtml(res, "Success", "You can close this window and return to Social Stream Ninja.", true);
 					complete(Object.assign({ success: true, redirectUri }, token));
 				} catch (error) {
 					sendHtml(res, "Authorization Failed", error && error.message ? error.message : String(error), false);

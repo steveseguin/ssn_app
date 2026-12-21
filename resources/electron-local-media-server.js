@@ -179,7 +179,7 @@ class LocalMediaService {
 		const realRoot = await fsp.realpath(root);
 		const actionsPath = path.join(realRoot, 'actions.html');
 		const stat = await fsp.stat(actionsPath);
-		if (!stat.isFile()) throw createError('RUNTIME_UNAVAILABLE', 'actions.html was not found in the Social Stream runtime.');
+		if (!stat.isFile()) throw createError('RUNTIME_UNAVAILABLE', 'actions.html was not found in the Social Stream Ninja runtime.');
 		this.runtimeRoot = root;
 		this.runtimeRealRoot = realRoot;
 		return realRoot;
@@ -567,7 +567,7 @@ function setupElectronLocalMedia(options = {}) {
 	const service = new LocalMediaService(options);
 	const isTrustedSender = options.isTrustedSender || defaultTrustedSender;
 	const assertTrusted = (event) => {
-		if (!isTrustedSender(event)) throw createError('LOCAL_MEDIA_FORBIDDEN', 'Local media is only available from the Social Stream app.');
+		if (!isTrustedSender(event)) throw createError('LOCAL_MEDIA_FORBIDDEN', 'Local media is only available from the Social Stream Ninja app.');
 	};
 	const handle = (channel, handler) => {
 		if (typeof ipcMain.removeHandler === 'function') ipcMain.removeHandler(channel);

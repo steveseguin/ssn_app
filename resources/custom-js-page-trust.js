@@ -12,7 +12,7 @@ const STANDALONE_CUSTOM_JS_PAGE_PATTERN = /(?:^|\/)(dock|featured|bot)\.html$/i;
 
 /**
  * Return the supported standalone page type only when the URL belongs to a
- * trusted Social Stream location.
+ * trusted Social Stream Ninja location.
  * @param {string|URL|object} locationValue URL string, URL, or Location-like object.
  * @returns {string} dock, featured, bot, or an empty string.
  */

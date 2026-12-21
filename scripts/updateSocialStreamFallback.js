@@ -272,7 +272,7 @@ function updateFallback() {
             if (!fs.existsSync(sourceRoot) || !fs.statSync(sourceRoot).isDirectory()) {
                 throw new Error(`SSN_SOCIALSTREAM_SOURCE is not a directory: ${sourceRoot}`);
             }
-            console.log(`[fallback] Using local Social Stream source at ${sourceRoot}`);
+            console.log(`[fallback] Using local Social Stream Ninja source at ${sourceRoot}`);
         } else {
             tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ssn-socialstream-'));
             sourceRoot = path.join(tmpRoot, 'social_stream');
@@ -284,7 +284,7 @@ function updateFallback() {
             runGit(['-C', sourceRoot, 'sparse-checkout', 'init', '--no-cone']);
             runGit(['-C', sourceRoot, 'sparse-checkout', 'set', ...sparsePatterns, '!/cloud/']);
             if (REVISION) {
-                if (!/^[a-f0-9]{40}$/i.test(REVISION)) throw new Error('Expected a full Social Stream commit SHA.');
+                if (!/^[a-f0-9]{40}$/i.test(REVISION)) throw new Error('Expected a full Social Stream Ninja commit SHA.');
                 runGit(['-C', sourceRoot, 'merge-base', '--is-ancestor', REVISION, 'HEAD']);
                 runGit(['-C', sourceRoot, 'checkout', '--detach', REVISION]);
             }
@@ -326,7 +326,7 @@ function updateFallback() {
         }
         console.log('[fallback] Bundle update complete.');
     } catch (error) {
-        console.error('[fallback] Failed to update Social Stream fallback bundle:', error && error.message ? error.message : error);
+        console.error('[fallback] Failed to update Social Stream Ninja fallback bundle:', error && error.message ? error.message : error);
         process.exit(1);
     } finally {
         if (tmpRoot) {

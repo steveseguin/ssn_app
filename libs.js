@@ -561,7 +561,7 @@ const tipsContent = {
 	</div>
 	<div class="tips-section">
 	  <h3>Understanding the Capture Page</h3>
-	  <p>Social Stream uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
+	  <p>Social Stream Ninja uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
 	</div>
   `,
 	instagram: `
@@ -640,7 +640,7 @@ const tipsContent = {
 	</div>
 	<div class="tips-section">
 	  <h3>Understanding the Capture Page</h3>
-	  <p>Social Stream uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
+	  <p>Social Stream Ninja uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
 	</div>
   `,
 	slack: `
@@ -659,7 +659,7 @@ const tipsContent = {
 	</div>
 	<div class="tips-section">
 	  <h3>Understanding the Capture Page</h3>
-	  <p>Social Stream uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
+	  <p>Social Stream Ninja uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
 	</div>
   `,
 	discord: `
@@ -678,7 +678,7 @@ const tipsContent = {
 	</div>
 	<div class="tips-section">
 	  <h3>Understanding the Capture Page</h3>
-	  <p>Social Stream uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
+	  <p>Social Stream Ninja uses a hidden browser page to capture chat. The <strong>🔄 Reload</strong> button refreshes this page if needed.</p>
 	</div>
   `,
 	x: `

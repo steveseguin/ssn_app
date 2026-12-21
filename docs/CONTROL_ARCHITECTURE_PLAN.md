@@ -52,8 +52,8 @@ SSApp has two intentionally different control paths:
 
 1. Local AI and automation may use an opt-in localhost interface and MCP adapter on the same
    machine as SSApp.
-2. Remote operators, including Stream Deck, must use Social Stream's existing WebRTC or
-   WebSocket transports. Social Stream receives the command and forwards approved SSApp
+2. Remote operators, including Stream Deck, must use Social Stream Ninja's existing WebRTC or
+   WebSocket transports. Social Stream Ninja receives the command and forwards approved SSApp
    operations through the existing postMessage/Electron IPC bridge.
 
 No new remote listener or transport is required.
@@ -61,9 +61,9 @@ No new remote listener or transport is required.
 ## Existing systems that remain unchanged
 
 - The optional built-in WebSocket relay/server mode (port 3000 by default, configurable in the File menu or at launch).
-- Social Stream's existing VDO.Ninja WebRTC transport and its reliable-send behavior.
+- Social Stream Ninja's existing VDO.Ninja WebRTC transport and its reliable-send behavior.
 - Temporary localhost HTTP callback listeners used while completing OAuth sign-in.
-- Existing Social Stream remote actions and transport switching.
+- Existing Social Stream Ninja remote actions and transport switching.
 - The legacy Electron E2E automation harness, which remains test tooling rather than a
   product-facing remote API.
 - `ninja-p2p` is not an SSApp dependency or part of this implementation. App-specific
@@ -71,13 +71,13 @@ No new remote listener or transport is required.
 
 ## Remote SSApp control
 
-WebRTC and WebSocket requests must enter the same Social Stream dispatcher and reach the
+WebRTC and WebSocket requests must enter the same Social Stream Ninja dispatcher and reach the
 same SSApp command implementation:
 
 ```text
 remote controller
     -> existing WebRTC or WebSocket transport
-    -> Social Stream background command dispatcher
+    -> Social Stream Ninja background command dispatcher
     -> postMessage / Electron IPC
     -> SSApp command engine
     -> result returned over the originating transport
@@ -119,7 +119,7 @@ Local tools may expose a broader approved command set than remote WebRTC/WebSock
 It must not enable `/api/v1`, generate local API credentials, or print instructions for
 tunnelling the API.
 
-A headless instance is remotely operated through its normal Social Stream session using
+A headless instance is remotely operated through its normal Social Stream Ninja session using
 WebRTC or WebSocket server mode. Cold start must work with an empty profile by allowing the
 remote controller to create and start public, unauthenticated sources. Sign-in-dependent
 sources are deferred.
@@ -143,7 +143,7 @@ sources are deferred.
 - With a clean profile, add and start a public source through WebRTC and observe its status.
 - Repeat the same workflow through existing WebSocket server mode.
 - Confirm both transports return equivalent command results and preserve existing Social
-  Stream actions.
+  Stream Ninja actions.
 - Confirm headless mode starts and captures while `/api/v1` remains disabled.
 - Confirm `/api/v1` listens only on loopback when explicitly enabled and MCP works locally
   without credential setup.
@@ -152,4 +152,4 @@ sources are deferred.
 - Functionally exercise hidden/background capture with YouTube, TikTok, Twitch, and Kick,
   including reconnect behavior where a live public source is available.
 - Treat static checks and mocked tests as supporting evidence only; final validation requires
-  the real Electron app and real Social Stream message path.
+  the real Electron app and real Social Stream Ninja message path.

@@ -255,7 +255,7 @@ function runTwitchLoopbackOAuthSession(payload = {}) {
                 .then(() => {
                     spinner.style.display = 'none';
                     status.className = 'success';
-                    status.textContent = 'Success! You can close this window and return to Social Stream.';
+                    status.textContent = 'Success! You can close this window and return to Social Stream Ninja.';
                     setTimeout(() => window.close(), 1500);
                 })
                 .catch(err => {

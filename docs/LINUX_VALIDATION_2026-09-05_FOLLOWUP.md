@@ -30,7 +30,7 @@ returned incomplete JSON. It now drains stdout before exiting; the complete mult
 PNG response parses correctly and the adapter exits successfully.
 
 Both fixes are MCP 1.2.2 / minimum SSApp 0.4.23. API 1.3.1 and the tool schemas are unchanged.
-The primary Social Stream control skill and its version log were updated in the same work.
+The primary Social Stream Ninja control skill and its version log were updated in the same work.
 
 ### Linux artifacts could be uploaded without running them
 
@@ -40,7 +40,7 @@ the speech-packaging issue in the first review escape source-only checks.
 Both workflows now run `npm run test:linux-package -- /path/to/app.AppImage` before artifact
 upload. The script extracts the artifact into a temporary installation, exercises its real
 executable and MCP adapter, and removes the installation afterward. It does not require FUSE
-or a neighboring Social Stream checkout. Tests cover:
+or a neighboring Social Stream Ninja checkout. Tests cover:
 
 - offline/display-free MCP discovery;
 - visible setup, settings persistence, headless restart and display-loss shutdown;
@@ -67,7 +67,7 @@ downloadable workflow artifacts. No tags or releases were created to validate th
 | Full gate with the CI-only sandbox override | Passed |
 | MCP control using both the packaged app and packaged adapter | Passed |
 | MCP window capture, semantic interaction, JavaScript prompts and Electron dialogs | Passed in the running app |
-| Linux AppImage build after updating the local Social Stream bundle | Passed |
+| Linux AppImage build after updating the local Social Stream Ninja bundle | Passed |
 | Full npm audit and runtime-only audit | Zero findings |
 | Translation coverage and workflow structure checks | Passed as supporting sanity checks |
 

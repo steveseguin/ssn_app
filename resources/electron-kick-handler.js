@@ -273,7 +273,7 @@ function runKickLoopbackOAuthSession(payload = {}, parentWebContents = null) {
 <html><head><title>Kick Authorization</title>
 <style>body{font-family:sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;background:#1a1a1a;color:#fff}
 .container{text-align:center}h1{color:#53fc18}.success{color:#53fc18}</style></head>
-<body><div class="container"><h1>Success!</h1><p class="success">You can close this window and return to Social Stream.</p></div>
+<body><div class="container"><h1>Success!</h1><p class="success">You can close this window and return to Social Stream Ninja.</p></div>
 <script>setTimeout(()=>window.close(),1500);</script></body></html>`);
                     complete({
                         success: true,

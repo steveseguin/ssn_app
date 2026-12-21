@@ -75,7 +75,7 @@ Those coverage gaps from the earlier reports remain. No release, tag, or upload 
 
 ## Post-sync deletion review
 
-After pulling the latest Social Stream beta changes, an additional real-app workflow exposed
+After pulling the latest Social Stream Ninja beta changes, an additional real-app workflow exposed
 lost focus when removing a saved user agent or browser session. The confirmation was accepted,
 but removing the focused button left `document.activeElement` on `BODY`. Escape then failed to
 close the still-visible settings dialog. This affected both settings dialogs.
