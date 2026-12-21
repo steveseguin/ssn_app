@@ -50,6 +50,41 @@ Var InstallerProgressHints
     !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowInstallerHints
 !macroend
 
+!ifdef BUILD_UNINSTALLER
+    Var LocalProfileToRemove
+
+    ; Use the existing Finish page, after the app has closed and uninstall succeeded.
+    !macro customUninstallPage
+        !define MUI_FINISHPAGE_RUN
+        !define MUI_FINISHPAGE_RUN_NOTCHECKED
+        !define MUI_FINISHPAGE_RUN_TEXT "Delete my local app data"
+        !define MUI_FINISHPAGE_RUN_FUNCTION un.ConfirmProfileRemoval
+        !define MUI_FINISHPAGE_LINK "How to revoke account access"
+        !define MUI_FINISHPAGE_LINK_LOCATION "https://socialstream.ninja/beta/docs/disconnect.html"
+        !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ShowProfileOption
+    !macroend
+
+    Function un.ConfirmProfileRemoval
+        IfSilent done
+        ${If} $LocalProfileToRemove == ""
+        ${OrIf} ${isUpdated}
+            Return
+        ${EndIf}
+        MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Permanently delete your settings, saved logins, chat history and all other files in this folder?$\r$\n$\r$\n$LocalProfileToRemove$\r$\n$\r$\nThis cannot be undone." /SD IDNO IDYES removeProfile
+        Return
+
+        removeProfile:
+        ; Embed the helper in the uninstaller. The install directory is already gone.
+        InitPluginsDir
+        File "/oname=$PLUGINSDIR\installer-remove-profile.ps1" "${PROJECT_DIR}\scripts\installer-remove-profile.ps1"
+        nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-remove-profile.ps1" -ConfirmedPath "$LocalProfileToRemove"'
+        Pop $0
+        StrCmp $0 "0" done
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Some local data may remain in this folder.$\r$\n$\r$\n$LocalProfileToRemove"
+        done:
+    FunctionEnd
+!endif
+
 Function GetInstallerHint
     ${Switch} $0
         ${Case} 0
@@ -100,6 +135,25 @@ FunctionEnd
         LangString uninstallFailed ${LANG_ENGLISH} "Setup couldn't remove the previous version of Social Stream Ninja. A file may still be in use.$\r$\n$\r$\nClose the app and run setup again. If the error returns, restart Windows and run setup before opening Social Stream Ninja.$\r$\n$\r$\nError"
         LangString uninstallFailed ${LANG_SPANISHINTERNATIONAL} "No se pudo desinstalar la versión anterior de Social Stream Ninja. Puede que algún archivo siga en uso.$\r$\n$\r$\nCierra la aplicación y vuelve a ejecutar el instalador. Si el error se repite, reinicia Windows y ejecuta el instalador antes de abrir Social Stream Ninja.$\r$\n$\r$\nError"
         !pragma warning pop
+    !else
+        ; MUI declares the Finish controls before this hook.
+        Function un.ShowProfileOption
+            StrCpy $LocalProfileToRemove ""
+            SetShellVarContext current
+            ${If} ${isUpdated}
+                ShowWindow $mui.FinishPage.Run ${SW_HIDE}
+                ShowWindow $mui.FinishPage.Link ${SW_HIDE}
+                Return
+            ${EndIf}
+            ${If} $APPDATA != ""
+            ${AndIf} ${FileExists} "$APPDATA\SocialStream\*.*"
+                StrCpy $LocalProfileToRemove "$APPDATA\SocialStream"
+                SendMessage $mui.FinishPage.Title ${WM_SETTEXT} 0 "STR:Social Stream Ninja was removed"
+                SendMessage $mui.FinishPage.Text ${WM_SETTEXT} 0 "STR:Leave this unchecked to keep your settings, saved logins and chat history if you reinstall."
+            ${Else}
+                ShowWindow $mui.FinishPage.Run ${SW_HIDE}
+            ${EndIf}
+        FunctionEnd
     !endif
 
     ; electron-builder hides the details list. Use that free space for readable
