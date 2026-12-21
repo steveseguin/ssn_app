@@ -62,8 +62,8 @@ Var InstallerProgressHints
         !define MUI_FINISHPAGE_LINK "How to revoke account access"
         !define MUI_FINISHPAGE_LINK_LOCATION "https://socialstream.ninja/beta/docs/disconnect.html"
         !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ShowProfileOption
-    !macroend
 
+    ; Expand this function after electron-builder registers the StdUtils plugin.
     Function un.ConfirmProfileRemoval
         IfSilent done
         ${If} $LocalProfileToRemove == ""
@@ -83,6 +83,7 @@ Var InstallerProgressHints
         MessageBox MB_OK|MB_ICONEXCLAMATION "Some local data may remain in this folder.$\r$\n$\r$\n$LocalProfileToRemove"
         done:
     FunctionEnd
+    !macroend
 !endif
 
 Function GetInstallerHint
