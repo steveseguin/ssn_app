@@ -13829,15 +13829,15 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 // Show confirmation dialog
                 const result = await dialog.showMessageBox(mainWindow, {
                     type: 'question',
-                    buttons: ['Keep Session (Recommended)', 'Sign Out (Clear Session - Not Recommended)'],
+                    buttons: ['Keep Session (Recommended)', 'Clear Session (Not Recommended)'],
                     defaultId: 0,
                     title: 'Existing Session Detected',
                     message: `You have an existing session for ${domain}.`,
-                    detail: 'Would you like to keep your current session or sign out and start fresh?\n\nKeeping your session is recommended as it preserves your login state and preferences.',
+                    detail: 'Keeping this session preserves your preferences and any saved login. Clearing it may sign you out.',
                     cancelId: 0
                 });
 
-                // result.response is 0 for "Keep Session", 1 for "Sign Out"
+                // result.response is 0 for "Keep Session", 1 for "Clear Session"
                 shouldClearSession = result.response === 1;
             }
 
@@ -14760,6 +14760,20 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         persistentSession = session.fromPartition(sessionPartition);
         createdPartitions.add(sessionPartition); // Track this partition
         log(`[ACTIVATE] URL: ${args.url}, Domain: ${domain}, Platform: ${platform}, Session: ${sessionPartition}, CustomSession: ${args.customSession}`);
+
+        // Closing a source parks it. Reopen a matching Stream Info editor with its
+        // drafts and broadcast intact, without adding another reader for the account.
+        if (args.streamInfoOnly && visibibility) {
+            for (const [id, view] of Object.entries(browserViews)) {
+                if (!view?.args?.streamInfoOnly || view.__ss_visible !== false || isBrowserViewDestroyed(view)) continue;
+                if (view.args.platform !== args.platform || view.args.url !== args.url ||
+                    view.webContents.session !== persistentSession) continue;
+                if (applySourceWindowVisibility(view, { state: false, userInitiated: true }).newState) {
+                    eventRet.returnValue = id;
+                    return;
+                }
+            }
+        }
 
         // Language is now set globally via command line to match system locale
         // This avoids Electron's en-GB bug for Canadians and should work properly

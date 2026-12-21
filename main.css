@@ -358,8 +358,18 @@ body {
 
 #stream-info-shortcut {
   float: right;
-  font-size: 13px;
   margin: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: 500 14px/1.35 "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+}
+#stream-info-shortcut:is(:hover, :focus-visible) {
+  background: var(--bg-raised);
+  border-color: var(--accent);
 }
 
 #stream-info-tab[hidden], #stream-info-shortcut[hidden] { display: none; }
