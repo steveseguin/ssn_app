@@ -13359,8 +13359,35 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         return frameUrl.startsWith("file://") || isSocialStreamRemoteUrl(frameUrl);
     }
 
+    // YouTube replaces the whole snippet. Two source windows for the same
+    // video can use different session partitions, which don't share Web Locks.
+    const youtubeStreamInfoSaves = new Map();
+    function youtubeStreamInfoLock(event, { video, release }) {
+        const frame = event.senderFrame;
+        if (!frame || frame !== event.sender.mainFrame ||
+            !matchesSocialStreamPagePath(frame.url, "sources/websocket/youtube") ||
+            !Object.values(browserViews).some(view => view?.args?.platform === "youtube" && view.webContents === event.sender) ||
+            typeof video !== "string" || !/^[a-zA-Z0-9_-]{11}$/.test(video)) {
+            return { ok: false, error: "Invalid YouTube editor or video." };
+        }
+        const pending = youtubeStreamInfoSaves.get(video);
+        if (release) {
+            if (pending?.frame === frame) {
+                clearTimeout(pending.timer);
+                youtubeStreamInfoSaves.delete(video);
+            }
+            return { ok: true };
+        }
+        if (pending) return { ok: false, error: "Another change is in progress." };
+        // Also release if the renderer closes mid-save and never sends its reply.
+        const timer = setTimeout(() => youtubeStreamInfoSaves.delete(video), 35000);
+        youtubeStreamInfoSaves.set(video, { frame, timer });
+        return { ok: true };
+    }
+
     ipcMain.handle("ssapp:background-command", async (event, request = {}) => {
         const command = request && typeof request.cmd === "string" ? request.cmd : "";
+        if (command === "youtubeStreamInfoLock") return youtubeStreamInfoLock(event, request);
         const handler = backgroundCommandHandlers[command];
         if (!handler) {
             return { ok: false, error: "Unsupported background command" };
