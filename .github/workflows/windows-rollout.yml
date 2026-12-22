@@ -63,15 +63,22 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
         run: |
           if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numbered desktop release' }
           $repo = 'steveseguin/social_stream'
           $tag = "v$env:VERSION"
-          $locked = gh api "repos/$repo/releases/tags/$tag" --jq '.immutable'
-          if ($LASTEXITCODE -ne 0 -or $locked -ne 'true') { throw 'Expected an immutable release' }
+          $release = gh api "repos/$repo/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$release.immutable) { throw 'Expected an immutable release' }
           $file = "socialstreamninja-setup-$env:VERSION.exe"
           gh release download $tag -R $repo -D dist -p latest.yml -p $file -p "$file.sig" -p "$file.blockmap"
           if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          # Promotion keeps the immutable prerelease files. Verify them before issuing a stable approval.
+          if ($env:OPERATION -eq 'sign' -and $env:CHANNEL -eq 'stable' -and $release.prerelease) {
+            gh release download $tag -R $repo -D dist -p socialstreamninja-portable.exe -p "socialstreamninja_win_${tag}_*.zip"
+            if ($LASTEXITCODE -ne 0) { throw 'Windows download failed' }
+            ./scripts/verify-windows-release.ps1 -Directory dist -Version $env:VERSION
+          }
           npm install --prefix "$env:RUNNER_TEMP/checks" --ignore-scripts --no-audit --no-fund '@noble/hashes@1.8.0' 'js-yaml@4.3.2'
           if ($LASTEXITCODE -ne 0) { throw 'Could not install release check dependencies' }
           "NODE_PATH=$env:RUNNER_TEMP/checks/node_modules" >> $env:GITHUB_ENV

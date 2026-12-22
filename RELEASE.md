@@ -65,12 +65,10 @@ npm run test:tiktok-dom-replay
 
 - A title saying the build is untested does not replace basic build and regression checks. It means the package has not completed broad real-world user testing.
 
-### 4. Create a safe artifact folder
-
-Both platform prebuilds clean `dist/`. Copy the Windows files elsewhere before starting Linux.
+### 4. Stage the release outside the build directory
 
 ```powershell
-$version = "0.4.12"
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $socialStreamSha = git -C ..\social_stream rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $socialStreamSha -notmatch '^[a-f0-9]{40}$') { throw "Check the tested beta commit" }
 $releaseRoot = Join-Path $env:TEMP ("ssapp-v{0}-release-{1}" -f $version, [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
@@ -79,89 +77,48 @@ $linuxArtifacts = Join-Path $releaseRoot "linux"
 New-Item -ItemType Directory -Path $windowsArtifacts, $linuxArtifacts | Out-Null
 ```
 
-### 5. Build Windows from Social Stream Ninja beta
+### 5. Build and sign the Windows downloads
 
-For a numbered beta-backed pre-release, these environment variables are required. Plain `npm run build:win32` defaults to `social_stream/main` and can omit unreleased fixes.
-
-```powershell
-cd C:\Users\steve\Code\ssapp
-$env:SSN_SOCIALSTREAM_BRANCH = "beta"
-$env:SSN_SOCIALSTREAM_OUTPUT_BRANCH = "main"
-$env:SSN_SOCIALSTREAM_REVISION = $socialStreamSha
-npm run build:win32
-if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
-npm run check:windows-update
-if ($LASTEXITCODE -ne 0) { throw "Windows update verification failed" }
-```
-
-The build output must say that it cloned `social_stream.git#beta` and updated the bundled `main` source.
-
-Expected files:
-
-```txt
-dist/socialstreamninja-setup-0.4.12.exe
-dist/socialstreamninja-setup-0.4.12.exe.blockmap
-dist/socialstreamninja-setup-0.4.12.exe.sig
-dist/latest.yml
-dist/socialstreamninja-portable.exe
-dist/socialstreamninja_win_v0.4.12_installer.zip
-dist/socialstreamninja_win_v0.4.12_portable.zip
-```
-
-Submit the two executables to VirusTotal:
+For every numbered prerelease and stable release, run **Publish Desktop Builds** on `ssn_app/main` with **build_release** selected. It builds Linux and starts Azure signing for Windows automatically. Pass the tested beta commit so both platforms bundle the same revision.
 
 ```powershell
-npm run submit:virustotal
+gh workflow run release-builds.yml -R steveseguin/ssn_app --ref main -f build_release=true -f social_stream_sha=$socialStreamSha
 ```
 
-Copy all seven Windows files before Linux cleans `dist/`:
+Open that run in Actions. Review the desktop commit, beta commit and signing input SHA-256 in the summary before approving the **windows-signing** environment. Wait for the build, signing and verification jobs to succeed. If any fail, fix the failure before uploading. Local Windows builds use a development certificate and are for testing only.
 
 ```powershell
-Copy-Item -LiteralPath "dist/socialstreamninja-setup-$version.exe" -Destination $windowsArtifacts
-Copy-Item -LiteralPath "dist/socialstreamninja-setup-$version.exe.blockmap" -Destination $windowsArtifacts
-Copy-Item -LiteralPath "dist/socialstreamninja-setup-$version.exe.sig" -Destination $windowsArtifacts
-Copy-Item -LiteralPath "dist/latest.yml" -Destination $windowsArtifacts
-Copy-Item -LiteralPath "dist/socialstreamninja-portable.exe" -Destination $windowsArtifacts
-Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_installer.zip" -Destination $windowsArtifacts
-Copy-Item -LiteralPath "dist/socialstreamninja_win_v${version}_portable.zip" -Destination $windowsArtifacts
+$run = Read-Host "Successful Publish Desktop Builds run ID"
+$build = gh run view $run -R steveseguin/ssn_app --json conclusion,headSha,workflowName | ConvertFrom-Json
+if ($build.conclusion -ne 'success' -or $build.workflowName -ne 'Publish Desktop Builds' -or $build.headSha -ne (git rev-parse HEAD)) { throw "Check the release run and commit" }
+gh run download $run -R steveseguin/ssn_app -n release-windows -D $windowsArtifacts
+if ($LASTEXITCODE -ne 0) { throw "Windows download failed" }
+if ((Get-Content "$windowsArtifacts/social-stream-revision.txt" -Raw).Trim() -cne $socialStreamSha) { throw "Unexpected beta revision" }
 ```
 
-### 6. Build Linux from the same Social Stream Ninja beta
+### 6. Stage Linux from the same beta commit
 
-Build under WSL2 after saving the Windows files:
+```powershell
+gh run download $run -R steveseguin/ssn_app -n release-linux -D $linuxArtifacts
+if ($LASTEXITCODE -ne 0) { throw "Linux download failed" }
+```
+
+For a requested local WSL2 build, use the following commands in place of the Linux download. Save any local Windows files first because the build cleans `dist/`.
 
 ```powershell
 wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/Users/steve/Code/ssapp && export SSN_SOCIALSTREAM_BRANCH=beta SSN_SOCIALSTREAM_OUTPUT_BRANCH=main SSN_SOCIALSTREAM_REVISION=$socialStreamSha && npm run build:linux"
-```
-
-The output must again say it cloned `social_stream.git#beta` and updated the bundled `main` source.
-
-Copy the AppImage:
-
-```powershell
+if ($LASTEXITCODE -ne 0) { throw "Linux build failed" }
 Copy-Item -LiteralPath "dist/socialstreamninja_linux_v${version}_x86_64.AppImage" -Destination $linuxArtifacts
 ```
 
 ### 7. Validate the packages
 
-- Run `npm run check:windows-update -- "$windowsArtifacts"` against the staged Windows directory. It checks the version, installer name, byte size, SHA-512, every block map checksum and the signed SHA-256 digest. The numbered Windows workflow runs the same check on `dist` before uploading artifacts. Keep the printed digest for the GitHub comparison.
-- Confirm there are seven Windows files and one Linux file.
-- Keep the signed installer, its `.sig`, its `.blockmap` and `latest.yml` from the same build. Rebuilding or re-signing the installer changes its digest. The block map enables differential downloads. Leave all three update files out of the user-facing downloads table.
-- Confirm the Windows executables report the requested version and contain the expected signer.
-- A local self-signed certificate may report an untrusted or unknown trust status; the presence and identity of the signature are the important local checks.
-- Test both ZIP indexes and record SHA-256 hashes:
+The Windows check verifies the publisher, Microsoft issuer, timestamp, version and matching executable in each ZIP. The updater check verifies the signed installer digest, block map and metadata. Keep the two executables, two ZIPs and three updater files together. Keep both text files out of the downloads.
 
 ```powershell
-Get-ChildItem -LiteralPath $windowsArtifacts -Filter "*.exe" | ForEach-Object {
-    $_.VersionInfo | Select-Object FileName, ProductVersion
-    Get-AuthenticodeSignature -LiteralPath $_.FullName | Select-Object Status, SignerCertificate
-}
-
-Get-ChildItem -LiteralPath $windowsArtifacts -Filter "*.zip" | ForEach-Object {
-    tar -tf $_.FullName *> $null
-    if ($LASTEXITCODE -ne 0) { throw "Invalid ZIP: $($_.Name)" }
-}
-
+.\scripts\verify-windows-release.ps1 -Directory $windowsArtifacts
+npm run check:windows-update -- "$windowsArtifacts"
+if ($LASTEXITCODE -ne 0) { throw "Windows update verification failed" }
 Get-ChildItem -LiteralPath $releaseRoot -Recurse -File | Get-FileHash -Algorithm SHA256
 ```
 
@@ -176,7 +133,7 @@ Get-ChildItem -LiteralPath $releaseRoot -Recurse -File | Get-FileHash -Algorithm
 - State plainly that the build has not completed broad real-world testing and may contain issues.
 - Summarize all important user-facing changes since the previous release.
 - Include the standard screenshot and a downloads table containing only files that will actually be uploaded.
-- Append the single signed Windows update approval at the end of the Markdown source. The Windows Actions artifact includes this line in `windows-rollout.txt`. Copy its contents into the notes and keep the text file out of the downloads. To generate it locally, run `npm run --silent sign:windows-update -- "$windowsArtifacts" prerelease`. The signing script checks the complete build first. Keep the line intact when editing notes.
+- Append the signed update approval from `windows-rollout.txt` at the end of the release notes. Keep that line intact when editing notes.
 
 ### 9. Publish only to Social Stream Ninja
 
@@ -194,7 +151,7 @@ gh release create "v$version" `
     "$linuxArtifacts/socialstreamninja_linux_v${version}_x86_64.AppImage" `
     -R steveseguin/social_stream `
     --target "$socialStreamSha" `
-    --title "v$version PRE-RELEASE — Untested Build" `
+    --title "v$version PRE-RELEASE - Untested Build" `
     --notes-file RELEASE_NOTES.md `
     --prerelease --draft
 if ($LASTEXITCODE -ne 0) { throw "Draft creation failed" }
@@ -202,7 +159,7 @@ if ($LASTEXITCODE -ne 0) { throw "Draft creation failed" }
 
 Never run this command against `steveseguin/ssn_app`.
 
-Attach any planned macOS files now, using the procedure below. Check the file list against the release scope, sizes and hashes of the staged packages. The draft check reads the private draft through the authorized GitHub CLI. It checks all four updater digests, expected channel and signed approval. Publish only after confirming the draft includes all intended downloads.
+Attach any planned macOS files now, using the procedure below. Check the file list against the release scope, sizes and hashes of the staged packages. The draft check reads the private draft through the authorized GitHub CLI. It checks all seven Windows file digests, the channel and the signed approval. Run this check on Windows to verify the Azure signatures. Publish only after confirming the draft includes all intended downloads.
 
 ```powershell
 gh release view "v$version" -R steveseguin/social_stream --json isDraft,isPrerelease,assets,targetCommitish
@@ -237,23 +194,17 @@ Both Linux build workflows now validate the extracted AppImage before uploading 
 The gate covers headless setup/recovery, MCP discovery/control and transport failures,
 navigation/localization, and packaged speech. A successful build alone is not a passing gate.
 
-The publish job is restricted to `steveseguin/social_stream`. In `ssn_app`, even the tag and
-developer lanes can only build/upload workflow artifacts; they cannot create GitHub releases
-or release tags. Publishing permissions are granted only to the guarded publish job.
-
-The manual numbered build in `release-builds.yml` packages Social Stream Ninja beta into the bundled main fallback. Pass the full tested beta commit to the manual workflow as `social_stream_sha`. Check the source commit printed by both builds against the intended release tag before publishing.
-
-The manual commands above are the known-good process used for v0.4.12.
+The desktop workflow builds artifacts in `ssn_app`. Publish in `steveseguin/social_stream` only. Stable promotion keeps the verified Azure-signed files. Change only the channel approvals and prerelease flag as described below.
 
 ## Build Artifacts
 
-Run Windows builds from `ssapp`:
+For local testing, run the Windows build from `ssapp`.
 
 ```powershell
 npm run build:win32
 ```
 
-To package the current Social Stream Ninja `beta` branch as the app's `main` fallback for a numbered release:
+For a local test with Social Stream Ninja `beta` bundled as the app's `main` fallback, set the branch before building.
 
 ```powershell
 $env:SSN_SOCIALSTREAM_BRANCH = "beta"
@@ -281,7 +232,7 @@ Run `npm run test:desktop-updates:fuzz` after changing the updater, installer, s
 
 For the live encoder check, put FFmpeg with SRT and libx264 support on PATH and set `$env:SSAPP_TEST_UPDATE_FFMPEG = "1"` before running the test. The app should keep receiving the local stream, hide the restart option and skip installation if the user exits while streaming.
 
-The Windows signing hook uses the same PFX to sign the version and SHA-256 digest of the finished installer. The updater checks this signature against the public key in `resources/desktop-update-signature.js`. Before rotating keys, ship support for the new key in an update signed by the existing key. Users need to install a build with the updater once, then can enable automatic downloads under **Help → Desktop updates**.
+Azure signs the Windows executables. A separate updater key signs the version and SHA-256 digest of the finished installer. The updater checks this signature against the public key in `resources/desktop-update-signature.js`. Before rotating keys, ship support for the new key in an update signed by the existing key. Users need to install a build with the updater once, then can enable automatic downloads under **Help → Desktop updates**.
 
 Use the same `latest.yml` filename for each numbered release. The app checks the GitHub prerelease flag, then requests metadata from the selected release tag. Promoting a release keeps its existing assets. The desktop prerelease preference is separate from the Beta toggle for web content.
 
@@ -292,7 +243,7 @@ Every approved update is available immediately to **all eligible installations**
 The signed release comment binds the version, SHA-256, SHA-512, channel, issue time and expiry. The app remembers newer instructions for that version. It requires an immutable release and rechecks the live tag before installing. A missing, expired or invalid approval stops automatic installation. Manual downloads stay available. The fixed value included for older clients is part of the signed format. Do not edit it.
 
 1. Test an upgrade between two signed builds in a clean Windows profile. Check version, signature, launch, preserved settings, live streaming protection and uninstall.
-2. For a stable release, generate the approval with `npm run --silent sign:windows-update -- "$windowsArtifacts" stable`. When promoting, replace the prerelease comment and clear the prerelease flag in the same edit. Keep the other platforms' approvals intact. Verify with `npm run check:published-update -- "$windowsArtifacts" stable`.
+2. To promote a prerelease, run **Windows desktop updates** with operation **sign** and channel **stable**. It checks the Azure signatures and both ZIPs again before signing the stable approval. Replace the prerelease comment and clear the prerelease flag in the same edit. Keep the other platforms' approvals intact. Verify with `npm run check:published-update -- "$windowsArtifacts" stable`.
 3. To stop new installs, remove the Windows approval comment. To resume or renew, generate a fresh signed approval for the same files and current channel, then verify again. Approvals expire after 180 days. Installed apps continue working. Publish a higher version to correct a faulty package.
 
 In GitHub Actions use **Windows desktop updates** in `ssn_app` on main. The **sign** operation takes the published version without the v and the intended channel. It prints a replacement approval for review. Paste the single signed line into the corresponding release, then run **verify** for that version and channel. The workflow cannot edit releases. The separate **test** operation runs the Windows installer and recovery tests using disposable packages and a local feed. It needs no signing credentials or published version.
@@ -405,10 +356,10 @@ npm run submit:virustotal
 
 ## Platform Build Order
 
-1. Build Windows in `ssapp`.
-2. Submit the Windows installer and portable `.exe` files to VirusTotal.
-3. Stage the Windows files outside the build output directory.
-4. Build the Linux AppImage via WSL2 after the Windows build is finished.
+1. Start **Publish Desktop Builds** on `ssn_app/main` with **build_release** enabled.
+2. Review and approve Azure signing, then wait for verification and VirusTotal submission.
+3. Stage the verified Windows files outside the build output directory.
+4. Stage the Linux AppImage from the same beta commit.
 5. Attach all intended Windows, Linux and macOS files to the same draft. Steve handles the Mac builds.
 6. Verify the draft, publish the prerelease and verify the public downloads.
 
@@ -417,8 +368,8 @@ npm run submit:virustotal
 1. Confirm the requested release version and target with Steve.
 2. Make and test the `ssapp` code changes.
 3. Commit and push `ssapp` code changes if Steve asked to push; include all dirty tracked changes unless Steve explicitly excludes something.
-4. Build release artifacts in `ssapp`.
-5. Submit the Windows installer and portable `.exe` files to VirusTotal.
+4. Run **Publish Desktop Builds** for the numbered release and approve Azure signing.
+5. Verify the signed downloads and the VirusTotal submission for both executables.
 6. Publish tags and artifacts to `steveseguin/social_stream`, not `steveseguin/ssn_app`; mark the GitHub release as a pre-release.
 7. Verify the public release/download URLs point at `steveseguin/social_stream/releases`.
 

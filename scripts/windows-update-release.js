@@ -19,7 +19,7 @@ function verifyPolicy(build, body, key) {
 	assert.equal(policy.sha512, build.sha512, 'Approved checksum differs from the package');
 }
 
-async function verifyRelease(dir, build, release, { draft = false, key, download = fetch } = {}) {
+async function verifyRelease(dir, build, release, { draft = false, key, download = fetch, extraFiles = [] } = {}) {
 	const tag = 'v' + build.version;
 	assert.equal(release.tag_name, tag, 'Wrong release tag');
 	assert.equal(release.prerelease, build.channel === 'prerelease', 'Wrong release channel');
@@ -28,7 +28,7 @@ async function verifyRelease(dir, build, release, { draft = false, key, download
 	verifyPolicy(build, release.body, key);
 	const base = 'https://github.com/' + REPO + '/releases/download/' + tag + '/';
 	const files = build.macArch ? [build.name] : [build.name, build.name + '.sig', build.name + '.blockmap', 'latest.yml'];
-	for (const name of files) {
+	for (const name of files.concat(extraFiles)) {
 		const matches = release.assets.filter(a => a.name === name && a.state === 'uploaded');
 		assert.equal(matches.length, 1, 'Expected one upload of ' + name);
 		const [asset] = matches;
@@ -56,11 +56,12 @@ async function verifyRelease(dir, build, release, { draft = false, key, download
 }
 
 function loadDraft(tag) {
-	const result = execFileSync('gh', ['release', 'view', tag, '--repo', REPO, '--json',
-		'tagName,isDraft,isPrerelease,body,assets'], { encoding: 'utf8', windowsHide: true });
-	const data = JSON.parse(result);
-	return { tag_name: data.tagName, draft: data.isDraft, prerelease: data.isPrerelease, body: data.body,
-		assets: data.assets.map(asset => ({ ...asset, state: asset.state.toLowerCase() })) };
+	// Older gh versions omit asset digests from release view. Read the draft by its numeric ID.
+	const options = { encoding: 'utf8', windowsHide: true };
+	const url = execFileSync('gh', ['release', 'view', tag, '--repo', REPO, '--json', 'apiUrl', '--jq', '.apiUrl'], options).trim();
+	const id = url.split('/').pop();
+	assert(/^\d+$/.test(id), 'Expected a GitHub release ID');
+	return JSON.parse(execFileSync('gh', ['api', 'repos/' + REPO + '/releases/' + id], options));
 }
 
 async function main([mode, folder, channel, option, ...extra]) {
@@ -86,6 +87,18 @@ async function runRelease(mode, dir, build, option) {
 	}
 	const tag = 'v' + version;
 	const draft = option === '--draft';
+	const extraFiles = [];
+	if (draft && !build.macArch) {
+		// A valid updater signature alone also accepts a local development build.
+		if (process.platform === 'win32') {
+			const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+			const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+				'-File', path.join(__dirname, 'verify-windows-release.ps1'), '-Directory', dir, '-Version', version];
+			execFileSync(powershell, args, { windowsHide: true, stdio: 'inherit' });
+		}
+		extraFiles.push('socialstreamninja-portable.exe', 'socialstreamninja_win_v' + version + '_installer.zip',
+			'socialstreamninja_win_v' + version + '_portable.zip');
+	}
 	let release;
 	if (draft) release = loadDraft(tag);
 	else {
@@ -94,7 +107,7 @@ async function runRelease(mode, dir, build, option) {
 		assert(response.ok, 'GitHub release lookup failed with HTTP ' + response.status);
 		release = await response.json();
 	}
-	await verifyRelease(dir, build, release, { draft });
+	await verifyRelease(dir, build, release, { draft, extraFiles });
 	console.log('Verified', tag, channel, 'update approval and', draft ? 'draft digests' : 'immutable release and public downloads');
 }
 

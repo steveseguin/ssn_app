@@ -15,16 +15,16 @@ on:
         type: boolean
         default: false
       build_release:
-        description: Build numbered release artifacts without publishing them in this repository
+        description: Build Azure-signed Windows and Linux release artifacts from main without publishing
         required: false
         type: boolean
         default: false
       social_stream_sha:
-        description: Optional exact Social Stream beta commit for the numbered build
+        description: Tested Social Stream beta commit (defaults to the current beta commit)
         required: false
         type: string
       ref:
-        description: Optional branch, tag, or SHA to build
+        description: Optional developer build ref. Numbered builds use the selected main commit.
         required: false
         type: string
 
@@ -46,58 +46,74 @@ jobs:
       release_name: ${{ steps.meta.outputs.release_name }}
       checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
       commit_sha: ${{ steps.meta.outputs.commit_sha }}
+      social_stream_sha: ${{ steps.meta.outputs.social_stream_sha }}
     steps:
+      - name: Require an owner-initiated numbered build from main
+        if: inputs.build_release || github.ref_type == 'tag'
+        env:
+          BUILD_REF: ${{ inputs.ref }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != steveseguin/ssn_app || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_ACTOR" != steveseguin || "$TRIGGERING_ACTOR" != steveseguin ||
+                ( -n "$BUILD_REF" && "$BUILD_REF" != main && "$BUILD_REF" != refs/heads/main && "$BUILD_REF" != "$GITHUB_SHA" ) ]]; then
+            echo "::error::Run the numbered build on ssn_app main. Release tags belong in social_stream."
+            exit 1
+          fi
+
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref || github.ref }}
+          ref: ${{ inputs.build_release && github.sha || inputs.ref || github.ref }}
           fetch-depth: 0
           submodules: recursive
           ssh-key: ${{ secrets.SUBMODULE_SSH_KEY }}
         continue-on-error: true
 
       - name: Checkout code (fallback without submodules)
-        if: failure()
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.ref || github.ref }}
+          ref: ${{ inputs.build_release && github.sha || inputs.ref || github.ref }}
           fetch-depth: 0
 
       - name: Resolve publish metadata
         id: meta
         shell: bash
+        env:
+          SOCIAL_STREAM_SHA: ${{ inputs.social_stream_sha }}
         run: |
           set -euo pipefail
 
           VERSION="$(node -p "require('./package.json').version")"
           COMMIT_SHA="$(git rev-parse HEAD)"
           REF_NAME="${GITHUB_REF_NAME}"
-          REF_TYPE="${GITHUB_REF_TYPE}"
           EVENT_NAME="${GITHUB_EVENT_NAME}"
           PUBLISH=false
           CHANNEL=""
           RELEASE_TAG=""
           RELEASE_NAME=""
 
-          if [[ "$REF_TYPE" == "tag" ]]; then
-            if [[ "$REF_NAME" != "$VERSION" && "$REF_NAME" != "v$VERSION" ]]; then
-              echo "::error::Git tag '$REF_NAME' does not match package.json version '$VERSION'"
-              exit 1
-            fi
-            PUBLISH=true
-            CHANNEL="stable"
-            RELEASE_TAG="$REF_NAME"
-            RELEASE_NAME="Social Stream Ninja $REF_NAME"
-          elif [[ "$EVENT_NAME" == "push" && "$REF_NAME" == "main" && "$VERSION" == "0.0.0" ]]; then
+          if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == "main" && "$VERSION" == "0.0.0" ]]; then
             PUBLISH=true
             CHANNEL="dev"
             RELEASE_TAG="dev-build"
             RELEASE_NAME="Social Stream Ninja developer build"
           elif [[ "$EVENT_NAME" == "workflow_dispatch" && "${{ github.event.inputs.build_release }}" == "true" ]]; then
-            if [[ "$VERSION" == "0.0.0" ]]; then
-              echo "::error::Numbered release builds require a non-development package version"
+            if [[ "$VERSION" == "0.0.0" || ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$COMMIT_SHA" != "$GITHUB_SHA" ]]; then
+              echo "::error::Numbered builds require the selected main commit and a release version"
               exit 1
             fi
+            # Resolve beta once so both packages use the same sources even if beta moves.
+            if [[ -z "$SOCIAL_STREAM_SHA" ]]; then
+              SOCIAL_STREAM_SHA="$(git ls-remote --exit-code https://github.com/steveseguin/social_stream.git refs/heads/beta | cut -f1)"
+            fi
+            if [[ ! "$SOCIAL_STREAM_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Expected the full lowercase Social Stream beta commit"
+              exit 1
+            fi
+            echo "social_stream_sha=$SOCIAL_STREAM_SHA" >> "$GITHUB_OUTPUT"
             PUBLISH=true
             CHANNEL="artifact"
             RELEASE_TAG="v$VERSION"
@@ -123,30 +139,33 @@ jobs:
           echo "checkout_ref=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.channel == 'artifact'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/windows-sign.yml
+    with:
+      social_stream_sha: ${{ needs.prepare.outputs.social_stream_sha }}
+    secrets:
+      SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      WIN_CSC_PFX_BASE64: ${{ secrets.WIN_CSC_PFX_BASE64 }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+
   build:
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.id == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - id: windows
-            os: windows-latest
-            build_command: npm.cmd run prebuild:win32
-            artifact_name: release-windows
-            artifact_path: |
-              dist/*.exe
-              dist/*.zip
-              dist/latest.yml
-              dist/*.exe.blockmap
-              dist/*.exe.sig
-              dist/windows-rollout.txt
-          - id: linux
-            os: ubuntu-latest
-            build_command: npm run build:linux -- --publish never
-            artifact_name: release-linux
-            artifact_path: dist/*.AppImage
+        # The local certificate is only for rolling 0.0.0 developer builds.
+        id: ${{ fromJSON(needs.prepare.outputs.channel == 'dev' && '["windows","linux"]' || '["linux"]') }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -184,18 +203,18 @@ jobs:
         env:
           SSN_SOCIALSTREAM_BRANCH: ${{ needs.prepare.outputs.channel == 'artifact' && 'beta' || 'main' }}
           SSN_SOCIALSTREAM_OUTPUT_BRANCH: main
-          SSN_SOCIALSTREAM_REVISION: ${{ needs.prepare.outputs.channel == 'artifact' && inputs.social_stream_sha || '' }}
-        run: ${{ matrix.build_command }}
+          SSN_SOCIALSTREAM_REVISION: ${{ needs.prepare.outputs.social_stream_sha }}
+        run: ${{ matrix.id == 'windows' && 'npm.cmd run prebuild:win32' || 'npm run build:linux -- --publish never' }}
 
-      - name: Package and sign Windows
+      - name: Package Windows developer build
         if: matrix.id == 'windows'
         shell: pwsh
         env:
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           WIN_CSC_PFX_BASE64: ${{ secrets.WIN_CSC_PFX_BASE64 }}
-          RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne '0.0.0') { throw 'Expected a developer build' }
           $cert = Join-Path $env:RUNNER_TEMP "ssapp-$([guid]::NewGuid()).pfx"
           $builderArgs = @('--win', '--publish=never')
           try {
@@ -204,19 +223,12 @@ jobs:
               Remove-Item Env:WIN_CSC_PFX_BASE64
               $builderArgs += "--config.win.signtoolOptions.certificateFile=$cert"
               $env:SSAPP_SIGNING_CERT = $cert
-            } elseif ($env:RELEASE_CHANNEL -ne 'dev') {
-              throw 'A numbered release needs the Windows signing certificate'
             }
             & .\node_modules\.bin\electron-builder.cmd @builderArgs
             if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
-            if ($env:SSAPP_SIGNING_CERT -and $env:RELEASE_CHANNEL -eq 'dev' -and
+            if ($env:SSAPP_SIGNING_CERT -and
                 !(Test-Path -LiteralPath 'dist/socialstreamninja-setup-0.0.0.exe.sig' -PathType Leaf)) {
               throw 'Missing signed developer installer signature'
-            }
-            if ($env:RELEASE_CHANNEL -ne 'dev') {
-              $policy = node scripts/windows-update-release.js sign dist prerelease
-              if ($LASTEXITCODE -ne 0) { throw 'Windows update approval signing failed' }
-              $policy | Set-Content -LiteralPath dist/windows-rollout.txt -Encoding utf8NoBOM
             }
           } finally {
             if (Test-Path -LiteralPath $cert) { Remove-Item -LiteralPath $cert }
@@ -241,10 +253,6 @@ jobs:
         if: matrix.id == 'windows'
         shell: pwsh
         run: |
-          if ('${{ needs.prepare.outputs.channel }}' -ne 'dev') {
-            npm run check:windows-update
-            exit $LASTEXITCODE
-          }
           $setup = 'dist/socialstreamninja-setup-${{ needs.prepare.outputs.version }}.exe'
           $assets = @($setup, 'dist/latest.yml', "$setup.blockmap")
           foreach ($asset in $assets) {
@@ -276,11 +284,26 @@ jobs:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: node scripts/submit-virustotal.js --dir dist
 
-      - name: Upload build artifacts
+      - name: Upload Linux AppImage
+        if: matrix.id == 'linux'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: ${{ matrix.artifact_path }}
+          name: release-linux
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows developer build
+        if: matrix.id == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/latest.yml
+            dist/*.exe.blockmap
+            dist/*.exe.sig
           if-no-files-found: error
           retention-days: 14
 

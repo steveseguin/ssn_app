@@ -1,6 +1,29 @@
 name: Build and sign Windows
 
 on:
+  workflow_call:
+    inputs:
+      social_stream_sha:
+        type: string
+        required: true
+      release_artifact:
+        type: string
+        default: release-windows
+    secrets:
+      SUBMODULE_SSH_KEY:
+        required: true
+      WIN_CSC_KEY_PASSWORD:
+        required: true
+      WIN_CSC_PFX_BASE64:
+        required: true
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+      VT_API_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       social_stream_sha:
@@ -17,7 +40,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main' && github.actor == 'steveseguin'
+    if: github.repository == 'steveseguin/ssn_app' && github.ref == 'refs/heads/main' && github.actor == 'steveseguin' && github.triggering_actor == 'steveseguin'
     runs-on: windows-2025
     timeout-minutes: 60
     outputs:
@@ -51,6 +74,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'Install failed' }
           npm.cmd run prebuild:win32
           if ($LASTEXITCODE) { throw 'Resource preparation failed' }
+          if ($env:SSN_SOCIALSTREAM_REVISION) {
+            npm.cmd run test:fallback-dependencies
+            if ($LASTEXITCODE) { throw 'Fallback dependency tests failed' }
+            npm.cmd run test:startup-outage:e2e
+            if ($LASTEXITCODE) { throw 'Startup recovery failed' }
+          }
           ./node_modules/.bin/electron-builder.cmd --win --x64 --dir --config .github/windows/builder.cjs --publish=never
           if ($LASTEXITCODE) { throw 'App build failed' }
           if (!(Test-Path dist/win-unpacked/socialstream.exe)) { throw 'Missing app' }
@@ -150,7 +179,7 @@ jobs:
         run: Set-Content dist/social-stream-revision.txt $env:SOURCE_REVISION -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-windows
+          name: ${{ inputs.release_artifact || 'signed-windows' }}
           path: |
             dist/socialstreamninja-*.exe
             dist/socialstreamninja-*.exe.sig
@@ -173,20 +202,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-windows
+          name: ${{ inputs.release_artifact || 'signed-windows' }}
           path: signed
       - name: Check final downloads
         shell: pwsh
-        run: |
-          $exes = @(Get-ChildItem signed -Recurse -Filter *.exe -File)
-          if (!$exes.Count) { throw 'No signed executables' }
-          foreach ($file in $exes) {
-            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
-            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') {
-              throw "Missing trusted signature on $file"
-            }
-            "$($file.Name) SHA-256 $((Get-FileHash $file.FullName).Hash)" >> $env:GITHUB_STEP_SUMMARY
-          }
+        run: ./scripts/verify-windows-release.ps1 -Directory signed
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -221,6 +241,14 @@ jobs:
           $env:SSAPP_TEST_APP = (Resolve-Path app/socialstream.exe).Path
           $env:SSAPP_TEST_EXECUTABLE = $env:SSAPP_TEST_APP
           $env:SSAPP_TEST_BUNDLED = '1'
+          npm.cmd run test:emotes:e2e
+          if ($LASTEXITCODE) { throw 'Bundled emote tests failed' }
           npm.cmd run test:offline-assets:e2e
           if ($LASTEXITCODE) { throw 'Offline assets failed' }
           npm.cmd run test:source-mirrors:e2e
+          if ($LASTEXITCODE) { throw 'Source mirrors failed' }
+      - name: Submit the verified Windows downloads to VirusTotal
+        if: inputs.release_artifact != ''
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: node scripts/submit-virustotal.js --dir signed
