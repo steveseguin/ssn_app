@@ -59,15 +59,69 @@ function escapeHtml(value) {
 	return String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 
+function emoteImage(code, url) {
+	const name = escapeHtml(code);
+	return `<img class="emote" src="${escapeHtml(url)}" alt="${name}" title="${name}">`;
+}
+
+// SharePlay's web chat has a built-in list for codes that arrive with an empty emotes array.
+// The filenames match the picker, including the spellings of kewk.gif and squritle.webp.
+const GLOBAL_EMOTES = new Map([
+	[':2024:', '2024.png'],
+	[':beatdrop:', 'beatdrop.gif'],
+	[':bigl:', 'bigl.png'],
+	[':bigw:', 'bigw.png'],
+	[':blitz:', 'blitz.png'],
+	[':blobdance:', 'blobdance.gif'],
+	[':blueberries:', 'blueberries.png'],
+	[':catjam:', 'catjam.gif'],
+	[':charchar:', 'charchar.gif'],
+	[':clap:', 'clap.gif'],
+	[':concerned:', 'concerned.png'],
+	[':couldyounot:', 'couldyounot.gif'],
+	[':dogedoge:', 'dogedoge.gif'],
+	[':explodinghead:', 'exploding-head.gif'],
+	[':eyes:', 'eyes.gif'],
+	[':feelsbad:', 'feelsbad.png'],
+	[':feelsgood:', 'feelsgood.png'],
+	[':gg:', 'gg.png'],
+	[':ghost:', 'ghost.gif'],
+	[':hype:', 'shareplayhype.png'],
+	[':hypehype:', 'hypehype.gif'],
+	[':joy:', 'face-with-tears-of-joy.gif'],
+	[':kekleo:', 'kekleo.png'],
+	[':kekw:', 'kewk.gif'],
+	[':letsgo:', 'lets_go.webp'],
+	[':lfg:', 'lfg.png'],
+	[':oops:', 'oops.png'],
+	[':partyparrot:', 'partyparrot.gif'],
+	[':peeposhy:', 'peeposhy.gif'],
+	[':pikahi:', 'pikahi.gif'],
+	[':pikapika:', 'pikapika.gif'],
+	[':rage:', 'rage.png'],
+	[':raisedeyebrow:', 'face-with-raised-eyebrow.gif'],
+	[':rollingeyes:', 'face-with-rolling-eyes.gif'],
+	[':saltyshower:', 'saltyshower.gif'],
+	[':shock:', 'shock.png'],
+	[':squirtle:', 'squritle.webp'],
+	[':sus:', 'sus.png'],
+	[':sway:', 'sway.gif'],
+	[':w:', 'win.webp'],
+	[':wesmart:', 'wesmart.gif'],
+	[':what:', 'what.gif'],
+	[':wiggle:', 'wiggle.gif'],
+	[':wowee:', 'wowee.png'],
+].map(([code, file]) => [code, emoteImage(code, `https://shareplay-tv.us-east-1.linodeobjects.com/emotes/global/${file}`)]));
+
 function renderChat(content, emotes, textonly) {
 	if (textonly) return String(content || '');
 	const images = new Map();
 	for (const emote of Array.isArray(emotes) ? emotes : []) {
 		if (!emote.name || !/^https?:\/\//i.test(emote.url || '')) continue;
 		const name = `:${String(emote.name).replace(/^:|:$/g, '')}:`;
-		images.set(name, `<img class="emote" src="${escapeHtml(emote.url)}" alt="${escapeHtml(name)}" title="${escapeHtml(name)}">`);
+		images.set(name, emoteImage(name, emote.url));
 	}
-	return String(content || '').split(/(:[^:\s]+:)/g).map((part) => images.get(part) || escapeHtml(part)).join('');
+	return String(content || '').split(/(:[^:\s]+:)/g).map((part) => images.get(part) || GLOBAL_EMOTES.get(part) || escapeHtml(part)).join('');
 }
 
 class SharePlayClient extends EventEmitter {
