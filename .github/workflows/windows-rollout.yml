@@ -73,8 +73,9 @@ jobs:
           $file = "socialstreamninja-setup-$env:VERSION.exe"
           gh release download $tag -R $repo -D dist -p latest.yml -p $file -p "$file.sig" -p "$file.blockmap"
           if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
-          # Promotion keeps the immutable prerelease files. Verify them before issuing a stable approval.
-          if ($env:OPERATION -eq 'sign' -and $env:CHANNEL -eq 'stable' -and $release.prerelease) {
+          # Only the existing immutable v0.4.73 stable release predates Azure signing.
+          $legacyRenewal = $tag -ceq 'v0.4.73' -and $release.id -eq 486525276 -and $release.prerelease -eq $false
+          if ($env:OPERATION -eq 'sign' -and $env:CHANNEL -eq 'stable' -and !$legacyRenewal) {
             gh release download $tag -R $repo -D dist -p socialstreamninja-portable.exe -p "socialstreamninja_win_${tag}_*.zip"
             if ($LASTEXITCODE -ne 0) { throw 'Windows download failed' }
             ./scripts/verify-windows-release.ps1 -Directory dist -Version $env:VERSION

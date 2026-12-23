@@ -168,7 +168,7 @@ If port `3001` is already in use, Event Flow's local media features remain unava
 To send just one upload from home, follow [Self-host your multistream server](https://socialstream.ninja/docs/self-host-multistream.html). Run SSApp on the server and expand **OBS on another computer** to copy the private SSH tunnel command and the matching OBS server URL.
 
 1. Open **Multistream > From OBS or an encoder** and turn on **Enable RTMP input**. The default SSApp server URL is `rtmp://127.0.0.1:1935/live`. If the port is in use, choose another under **RTMP input settings**.
-2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Copy the server URL and stream key from SSApp into the matching OBS fields. Use H.264 video and AAC audio, then click **Start Streaming**. SSApp shows **Receiving video** when the feed arrives.
+2. In OBS on the same computer, open **Settings > Stream** and select **Custom**. Leave **Multitrack Video** off. Copy the server URL and stream key from SSApp into the matching OBS fields. Use H.264 video and AAC audio, then click **Start Streaming**. SSApp shows **Receiving video** when the feed arrives.
 3. Under **Send to destinations**, click **Add destination...** and choose a platform. For Twitch, YouTube, or Kick, use the dashboard button to get your publishing settings. Click **Save destination**. Repeat for each channel. Give destinations a name if you use several accounts on one platform.
 
    | Destination | What to enter |
@@ -190,6 +190,10 @@ To send just one upload from home, follow [Self-host your multistream server](ht
 Allow upload bandwidth for each destination. **Stop** ends one destination. Turning off **Enable RTMP input** disconnects OBS and stops every destination using that input.
 
 For [one upload to several channels](https://socialstream.ninja/docs/video-restreaming.html#relays), start just the relay. Check which channels it will publish to first. For manual Meshcast and Cloudflare Stream destinations, set up **Channel controls** to show **Channels** in SSN.
+
+### Send video from VDO.Ninja Studio
+
+Choose **Multistream > From OBS or an encoder > WHIP** and click **Enable input**. On the same computer, paste the endpoint into [VDO.Ninja Studio](https://vdo.ninja/studio/) under **Output > Custom WHIP endpoint**. Click **Open WHIP Publisher**, paste the bearer token into **Auth Token** and share the publisher tab with audio. In SSN, click **Start** beside each destination you want live.
 
 ### Connect Meshcast
 

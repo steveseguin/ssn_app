@@ -544,7 +544,10 @@ function showVideoRestreamStats(panel, stats) {
     const measured = stats.outputs.filter(output => output.kbps != null);
     panel.querySelector('[data-output-rate]').textContent = measured.length ?
         rate(measured.reduce((sum, output) => sum + output.kbps, 0)) : stats.outputs.length ? 'Measuring' :
-        input?.bytes ? 'No active destinations' : 'Idle';
+        input?.bytes ? 'Not sending' : 'Idle';
+    const start = panel.querySelector('[data-destinations] [data-action="start"]:enabled');
+    panel.querySelector('[data-output-hint]').textContent = input?.bytes && !stats.outputs.length && start ?
+        'Click ' + start.textContent + ' beside a destination.' : '';
     const outputById = new Map(stats.outputs.map(output => [output.id, output]));
     for (const row of panel.querySelectorAll('[data-destination-id]')) {
         const output = outputById.get(row.dataset.destinationId);
@@ -607,14 +610,14 @@ function updateRtmpAddress(panel) {
     command.hidden = !command.textContent;
 }
 
-async function copyRemoteObs(field, message) {
+async function copyRestreamText(field, message, title = 'Remote OBS') {
     try {
         await navigator.clipboard.writeText(field.value || field.textContent);
-        Toast.success('Remote OBS', message);
+        Toast.success(title, message);
     } catch (_) {
         if (field.select) field.select();
         else window.getSelection().selectAllChildren(field);
-        Toast.error('Remote OBS', 'Copy the selected text manually.');
+        Toast.error(title, 'Copy the selected text manually.');
     }
 }
 
@@ -630,7 +633,7 @@ function setupRemoteObs(panel) {
             panel.querySelector('[data-rtmp-port]').reportValidity();
             return;
         }
-        return copyRemoteObs(command, 'SSH command copied.');
+        return copyRestreamText(command, 'SSH command copied.');
     };
 }
 
@@ -1040,7 +1043,7 @@ function renderVideoDestinations(panel, status) {
         const limits = effective.mode === 'transcode' ? 'Transcode up to ' + effective.height + 'p / ' +
             (effective.fps || 30) + ' fps / ' + effective.kbps.toLocaleString() + ' kbps' : 'Passthrough';
         mode.textContent = (showService ? service + ' · ' : '') + (quality.mode === 'auto' ?
-            'Auto' + (entry.active ? ' · ' + limits : '') : limits);
+            (entry.active ? 'Auto · ' + limits : 'Auto quality') : limits);
         mode.title = quality.mode === 'auto' ? 'Copies compatible video. If this upload falls behind, only this destination retries at lower quality.' :
             quality.mode === 'transcode' ? 'Re-encode video with these limits.' : 'Forward the original H.264 video. Audio is converted if needed.';
         if (chunkcast) {
@@ -1176,6 +1179,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     const pull = protocol === 'rtsp' || protocol === 'srt-caller';
     const whip = protocol === 'whip';
     const srt = protocol === 'srt' || protocol === 'srtla';
+    const encoderToggle = `<div class="field-row">
+        <button type="button" data-toggle-encoder></button>
+        <span role="status" class="field-hint" data-network-status></span>
+    </div>`;
     const source = row && stateManager.getSource(row.dataset.sourceId);
     let key = direct ? 'rtmp-input' : network ? 'encoder-input' : source?.localVideoFeedKey;
     if (!video && !key) return;
@@ -1187,21 +1194,26 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             <div class="restream-heading"><h2 id="restream-input-heading">${encoder ? 'Encoder input' : video ? 'Live broadcast' : 'Local video feed'}</h2>
                 ${encoder ? '<select class="modal-input" data-protocol aria-label="Input protocol"></select>' :
                     '<button type="button" class="btn-secondary" data-choose-input>Change live source</button>'}</div>
-            ${network ? `<div class="modal-body" data-network>
+            ${network ? `<div class="modal-body" data-network${whip ? ' data-whip' : ''}>
                 ${pull ? '<label>Source URL<input class="modal-input" data-pull type="password" autocomplete="off" spellcheck="false" required></label>' :
                     `<div class="field-row">
                         ${srt ? '<label>Receive on<select data-host class="modal-input"></select></label>' : ''}
                         <label>Port<input class="modal-input" type="number" min="1024" max="65535" data-port required></label>
+                        ${whip ? encoderToggle : ''}
                     </div>
                     ${srt ? '<label>SRT passphrase<input type="password" class="modal-input" autocomplete="off" data-passphrase minlength="10" maxlength="64" placeholder="Optional on this computer"></label>' : ''}
-                    <label>${whip ? 'OBS WHIP server' : 'Encoder address'}<input class="modal-input" readonly data-encoder-address></label>`}
-                ${whip ? '<span class="field-hint">In OBS, choose WHIP, H.264 and Opus. Set Total Layers to send multiple resolutions.</span>' :
-                    '<label class="rtmp-input-toggle" title="Use a silent track for a camera without audio."><input type="checkbox" data-silent> Use silent audio</label>'}
-                <div class="field-row">
-                    <button type="button" data-toggle-encoder></button>
-                    ${whip ? '<button type="button" data-action="copy-whip-token" class="btn-secondary" disabled>Copy bearer token</button>' : ''}
-                    <span role="status" class="field-hint" data-network-status></span>
+                    <label>${whip ? 'WHIP endpoint' : 'Encoder address'}<input class="modal-input" readonly data-encoder-address></label>`}
+                ${whip ? `<div class="field-row">
+                    <button type="button" data-copy-endpoint class="btn-secondary" disabled>Copy endpoint</button>
+                    <button type="button" data-action="copy-whip-token" class="btn-secondary" disabled>Copy bearer token</button>
                 </div>
+                <span class="field-hint" data-whip-obs>In OBS, choose WHIP, H.264 and Opus. Set Total Layers to send multiple resolutions.</span>
+                <details data-studio><summary>VDO.Ninja Studio</summary>
+                    <p>On this computer, open <a href="https://vdo.ninja/studio/" target="_blank" rel="noopener noreferrer">Studio</a> and paste the endpoint under <strong>Output &gt; Custom WHIP endpoint</strong>.</p>
+                    <p>Click <strong>Open WHIP Publisher</strong>, paste the bearer token into <strong>Auth Token</strong> and share the publisher tab with audio. Allow local network access if prompted.</p>
+                </details>` :
+                    `<label class="rtmp-input-toggle" title="Use a silent track for a camera without audio."><input type="checkbox" data-silent> Use silent audio</label>
+                    ${encoderToggle}`}
                 <small class="field-hint restream-numbers" data-layer-rates></small>
             </div>` : ''}
             ${direct ? `<div class="modal-body">
@@ -1223,7 +1235,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <p class="restream-instructions">Run the command in a terminal on the OBS computer. Keep it open while streaming.</p>
                 </details>
                 <div data-rtmp-connection>
-                    <p class="restream-instructions" data-obs-instructions>In OBS<span data-obs-local> on this computer</span>, choose <strong>Settings &gt; Stream &gt; Custom...</strong>. Paste the server and key, then click <strong>Start Streaming</strong>.</p>
+                    <p class="restream-instructions" data-obs-instructions>In OBS<span data-obs-local> on this computer</span>, choose <strong>Settings &gt; Stream &gt; Custom...</strong>. Leave <strong>Multitrack Video</strong> off. Paste the server and key, then click <strong>Start Streaming</strong>.</p>
                     <label><span data-rtmp-url-label>SSApp server URL</span><input class="modal-input" data-rtmp-address readonly spellcheck="false"></label>
                     <div class="field-row rtmp-input-copy">
                         <button type="button" data-action="copy-rtmp-server" class="btn-secondary" disabled>Copy server URL</button>
@@ -1337,6 +1349,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 </div>
                 <div title="Combined output across these destinations, averaged over five seconds.">
                     <span class="field-hint">Total outgoing</span><strong data-output-rate class="restream-numbers">Measuring</strong>
+                    <small data-output-hint class="field-hint"></small>
                 </div>
             </div>
             <p data-error role="alert" class="settings-menu-note error"></p>
@@ -1856,6 +1869,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const toggle = controls.querySelector('[data-toggle-encoder]');
         const label = controls.querySelector('[data-network-status]');
         const token = controls.querySelector('[data-action="copy-whip-token"]');
+        const copyEndpoint = controls.querySelector('[data-copy-endpoint]');
+        if (whip) copyEndpoint.onclick = () => copyRestreamText(address, 'Endpoint copied.', 'WHIP');
         if (url) url.placeholder = protocol === 'rtsp' ? 'rtsp://camera/stream' : 'srt://host:port';
         if (host) {
             for (const ip of await ipcRenderer.invoke('video-feed:restream', 'encoder-addresses', key)) {
@@ -1886,13 +1901,17 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             for (const field of [host, port, url, secret, silent]) if (field) field.disabled = enabled;
             toggle.disabled = !enabled && !status.hasFFmpeg;
             toggle.textContent = enabled ? 'Stop input' : pull ? 'Connect' : 'Enable input';
-            if (token) token.disabled = !enabled || !same;
+            if (whip) {
+                copyEndpoint.disabled = token.disabled = !enabled || !same;
+                controls.querySelector('[data-whip-obs]').hidden = same && state.message === 'Receiving';
+            }
             if (enabled && secret) {
                 secret.value = '';
                 secret.placeholder = state.encrypted ? 'Passphrase set' : 'No passphrase';
             } else if (secret) secret.placeholder = 'Optional on this computer';
             if (!state?.layers?.length) controls.querySelector('[data-layer-rates]').textContent = '';
             label.textContent = same ? state.message : enabled ? encoderProtocols[state.protocol] + ' enabled' : 'Off';
+            if (whip && same && state.message === 'Waiting for OBS') label.textContent = 'Waiting for video';
             label.classList.toggle('restream-live', same && state.message === 'Receiving');
             updateAddress();
         };
@@ -1949,7 +1968,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         }
         if (button.dataset.action === 'copy-rtmp-server') {
             if (!panel.querySelector('[data-remote-obs]').open) return run('copy-rtmp-server', { port: panel.querySelector('[data-rtmp-port]').valueAsNumber });
-            return copyRemoteObs(panel.querySelector('[data-rtmp-address]'), 'Server URL copied.');
+            return copyRestreamText(panel.querySelector('[data-rtmp-address]'), 'Server URL copied.');
         }
         if (button.dataset.action === 'view-input') {
             const entry = videoRestreamStatus.destinations.find(item => item.id === button.dataset.id);

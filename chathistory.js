@@ -852,6 +852,27 @@ function loadAllMessagesMatchingFilters(activeFilters) {
     });
 }
 
+// The packaged history page uses the same local bundle as its viewer actions.
+async function filterHistoryExport(rows) {
+    if (!localStorage.getItem('ssn.chatRetention.v1')) return rows;
+    if (!window.SSNChatRetention) {
+        const config = await window.ssappHistoryNotes({ op: 'init' });
+        if (!config.script) throw new Error('Chat retention rules are unavailable.');
+        await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.onload = resolve;
+            script.onerror = reject;
+            script.src = new URL('utils/chatRetention.js', config.script).href;
+            document.head.appendChild(script);
+        });
+    }
+    const retention = window.SSNChatRetention;
+    const version = retention.version;
+    const filtered = await retention.filterRows(rows);
+    if (version !== retention.version) throw new Error('Chat logging preferences changed. Restart the export.');
+    return filtered;
+}
+
 function exportMessages(format) {
     const timeframe = exportTimeframe.value;
     const { startTimestamp, endTimestamp } = getDateRangeFromTimeframe(timeframe);
@@ -866,6 +887,7 @@ function exportMessages(format) {
     exportButton.textContent = 'Exporting...';
 
     loadAllMessagesMatchingFilters(exportFilters)
+        .then(filterHistoryExport)
         .then(allMessages => {
             const sorted = allMessages.sort((a, b) => b.timestamp - a.timestamp);
             let content = '';

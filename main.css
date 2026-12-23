@@ -3742,6 +3742,15 @@ input:checked + .slider:before {
 #video-restream .restream-heading h2 { margin: 0; }
 #video-restream [data-protocol] { width: auto; margin: 0; padding: 6px 10px; }
 #video-restream [data-network] .field-row { align-items: end; }
+#video-restream [data-whip] .field-row .field-row { align-items: center; }
+#video-restream [data-whip] button { margin: 0; }
+#video-restream [data-whip] [data-encoder-address] { font-family: monospace; }
+#video-restream [data-whip] [data-layer-rates]:empty { display: none; }
+#video-restream [data-whip] [data-layer-rates] { margin-bottom: 10px; }
+#video-restream [data-studio] { font-size: 14px; color: var(--text-secondary); }
+#video-restream [data-studio] summary { cursor: pointer; width: fit-content; }
+#video-restream [data-studio] p { line-height: 1.5; margin: 8px 0 0; }
+#video-restream [data-studio] a { color: var(--text-primary); text-decoration: underline; }
 #video-restream [data-network] select { display: block; margin: 4px 0 0; }
 #video-restream [data-port] { width: 7em; }
 #video-restream [data-silent] { width: auto; margin: 0; }

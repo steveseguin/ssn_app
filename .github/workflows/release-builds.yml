@@ -32,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-builds-${{ github.ref_name }}
+  group: ${{ inputs.build_release && 'numbered-builds' || 'release-builds' }}-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:

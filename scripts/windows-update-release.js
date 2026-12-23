@@ -94,7 +94,11 @@ async function runRelease(mode, dir, build, option) {
 			const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 			const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
 				'-File', path.join(__dirname, 'verify-windows-release.ps1'), '-Directory', dir, '-Version', version];
-			execFileSync(powershell, args, { windowsHide: true, stdio: 'inherit' });
+			// Let Windows PowerShell load its own signing modules when Node was started from PowerShell 7.
+			const env = Object.fromEntries(
+				Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath')
+			);
+			execFileSync(powershell, args, { env, windowsHide: true, stdio: 'inherit' });
 		}
 		extraFiles.push('socialstreamninja-portable.exe', 'socialstreamninja_win_v' + version + '_installer.zip',
 			'socialstreamninja_win_v' + version + '_portable.zip');

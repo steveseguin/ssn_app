@@ -103,6 +103,7 @@ class WhipLayer {
 			}
 		} else if (type > 0 && type < 24) this.nal(payload);
 		if (!marker || this.fragment || !this.parts.length) return;
+		this.ssrc = header.ssrc;
 		this.lastFrame = performance.now();
 		const time = timeMs(this.clock, timestamp, 90, this.parent.started);
 		if (this.keyframe && this.sps && this.pps && this.format?.height) {
@@ -127,6 +128,8 @@ class WhipLayer {
 		job.waitForKeyframe = true;
 		this.parent.relay.writeInput(job, Flv.createHeader(true, true));
 		this.parent.relay.writeInput(job, OPUS_HEADER);
+		// A shared tab can go many seconds without another keyframe after joining.
+		this.parent.studioReceiver?.sendRtcpPLI(this.ssrc).catch(() => {});
 	}
 }
 
@@ -202,8 +205,26 @@ class WhipInput {
 	}
 
 	async handle(req, res) {
+		const resource = /^\/whip\/[0-9a-f-]{36}$/.test(req.url);
+		const studio = req.headers.origin === 'https://vdo.ninja';
+		// Studio's publisher sends the bearer on POST and DELETE, never on preflight.
+		res.setHeader('Vary', 'Origin');
+		if (studio && (req.url === '/whip' || resource)) {
+			res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+			res.setHeader('Access-Control-Expose-Headers', 'Location');
+			if (req.method === 'OPTIONS') {
+				const method = resource ? 'DELETE' : 'POST';
+				if (req.headers['access-control-request-method'] !== method) return res.writeHead(405).end();
+				res.setHeader('Access-Control-Allow-Methods', method);
+				res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+				if (req.headers['access-control-request-private-network'] === 'true') {
+					res.setHeader('Access-Control-Allow-Private-Network', 'true');
+				}
+				return res.writeHead(204).end();
+			}
+		}
 		if (req.headers.authorization !== 'Bearer ' + this.secret) return res.writeHead(401).end();
-		if (req.method === 'DELETE' && /^\/whip\/[0-9a-f-]{36}$/.test(req.url)) {
+		if (req.method === 'DELETE' && resource) {
 			if (this.peer && req.url === this.location) this.disconnect();
 			return res.writeHead(200, { 'Content-Length': 0 }).end();
 		}
@@ -278,6 +299,7 @@ class WhipInput {
 			}
 			await peer.setLocalDescription(await peer.createAnswer());
 			if (peer !== this.peer) return res.writeHead(410).end();
+			if (studio) this.studioReceiver = peer.getReceivers().find(receiver => receiver.kind === 'video');
 			const answer = peer.localDescription.sdp;
 			res.writeHead(201, { 'Content-Type': 'application/sdp', 'Content-Length': Buffer.byteLength(answer), Location: this.location }).end(answer);
 		} catch (_) {
@@ -290,6 +312,7 @@ class WhipInput {
 		clearInterval(this.monitor);
 		const peer = this.peer;
 		this.peer = null;
+		this.studioReceiver = null;
 		peer?.close().catch(() => {});
 		if (!retry) {
 			for (const layer of this.interrupted) this.relay.endRtmpJobs(layer, error);
