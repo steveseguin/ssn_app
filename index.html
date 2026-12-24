@@ -12169,6 +12169,10 @@
             }
             const message = clean(data.error || data.reason || data.disconnectReason || data.message || '');
             const method = clean(data.connectionMethod || data.effectiveMode || '');
+            if (data.status === 'connecting' && source.tiktokSigningProvider === 'custom' && method && method !== record.method) {
+                // Keep the old attempt in recent events, not in the current Euler status.
+                record.lastFailure = '';
+            }
             if (method) record.method = method;
             if (data.status === 'connected') record.hasSession = data.hasSession ?? null;
             if (['error', 'failed', 'fatal_error', 'euler_rate_limit', 'disconnected'].includes(data.status)

@@ -3263,7 +3263,7 @@ function loadTikTokEnvironment() {
     if (tikTokEnvironment !== undefined) return tikTokEnvironment;
 
     const localSignerImplementation = {
-	        checkLiveStatus: async (username, signal, onDiagnostic = () => {}, fresh = false) => {
+	        checkLiveStatus: async (username, signal, onDiagnostic = () => {}, fresh = false, roomApiTimeout = 0) => {
                 configureTikTokAuthPartition();
                 const fetchSession = session.fromPartition(TIKTOK_AUTH_PARTITION);
                 const user = encodeURIComponent(username);
@@ -3271,11 +3271,14 @@ function loadTikTokEnvironment() {
                     `https://www.tiktok.com/api-live/user/room/?aid=1988&uniqueId=${user}&sourceType=54`,
                     `https://www.tiktok.com/@${user}/live`
                 ];
+                let timedOut = false;
                 for (const url of urls) {
                     if (signal.aborted) return null;
                     const endpoint = url.includes('/api-live/') ? 'room_api' : 'live_page';
+                    const requestSignal = roomApiTimeout && endpoint === 'room_api'
+                        ? AbortSignal.any([signal, AbortSignal.timeout(roomApiTimeout)]) : signal;
                     try {
-                        const options = { signal, redirect: 'error' };
+                        const options = { signal: requestSignal, redirect: 'error' };
                         if (fresh) options.cache = 'no-store';
                         const response = await fetchSession.fetch(url, options);
                         if (!response.ok) {
@@ -3312,11 +3315,12 @@ function loadTikTokEnvironment() {
                             return { live: status === 2, roomId: roomInfo.user?.roomId };
                         }
                     } catch (error) {
-                        onDiagnostic({ endpoint, outcome: signal.aborted ? 'aborted' : 'request_failed', reason: error?.message || 'Lookup failed' });
+                        if (requestSignal.aborted && !signal.aborted) timedOut = true;
+                        onDiagnostic({ endpoint, outcome: requestSignal.aborted ? 'aborted' : 'request_failed', reason: error?.message || 'Lookup failed' });
                         // Try the other direct TikTok lookup.
                     }
                 }
-                return null;
+                return timedOut ? { live: null, timedOut: true } : null;
 	        },
 	        sign: async (url, options) => {
 	            if (!tikTokSignerHelper) {

@@ -6301,7 +6301,7 @@ class ConnectionManager {
             : null;
     }
 
-    restartConnectionAttempt(primaryError = null, context = 'fallback_restart') {
+    restartConnectionAttempt(primaryError = null, context = 'fallback_restart', confirmedRoomId = null) {
         this.recordConnectionDiagnostic('reconnect_requested', null, { reason: context });
         const reconnectPromise = (async () => {
             const delayMs = this.getFallbackRestartDelayMs();
@@ -6323,7 +6323,7 @@ class ConnectionManager {
                 console.error('[TikTok] Failed to prepare connection before restart:', error);
                 return false;
             }
-            return this.connect({ bypassActivePromise: !!this.activeConnectPromise });
+            return this.connect({ bypassActivePromise: !!this.activeConnectPromise, confirmedRoomId });
         })();
         if (primaryError && typeof primaryError === 'object') {
             primaryError.__ssappTikTokFallbackReconnectPromise = reconnectPromise;
@@ -8326,19 +8326,22 @@ class ConnectionManager {
                     attemptInProgress: true
                 });
 
-                const watch = !options.manual && this.autoActivate && this.supportsEulerLiveWatch();
-                this.eulerAttemptRoomId = null;
+                const eulerSigning = this.supportsEulerLiveWatch();
+                const watch = !options.manual && this.autoActivate && eulerSigning;
+                this.eulerAttemptRoomId = eulerSigning ? normalizeTikTokRoomId(options.confirmedRoomId) : null;
                 this.eulerReservedAt = 0;
-                if (watch && !await this.checkEulerBeforeAutoConnect(options.regularEulerCheckAt)) return false;
+                if (watch && !this.eulerAttemptRoomId && !await this.checkEulerBeforeAutoConnect(options.regularEulerCheckAt)) return false;
                 const checkedAt = Date.now();
                 try {
-                    emitStatus({
-                        wssID: this.wssID,
-                        status: 'connecting',
-                        message: usingLocalSigner
-                            ? 'Preparing TikTok local signer. This usually takes 10-15 seconds.'
-                            : null
-                    });
+                    const status = { wssID: this.wssID, status: 'connecting', message: null };
+                    if (usingLocalSigner) {
+                        status.message = 'Preparing TikTok local signer. This usually takes 10-15 seconds.';
+                    } else if (eulerSigning) {
+                        status.connectionMethod = this.getConnectionMethodForDisplay();
+                        if (options.confirmedRoomId) status.message = 'TikTok confirmed the LIVE. Connecting with its room ID.';
+                        else if (!this.signingConfig?.apiKey && !defaultEulerApiKey) status.message = 'Connecting via Euler Signing without an API key.';
+                    }
+                    emitStatus(status);
                 } catch (_) { /* renderer may be gone */ }
 
                 // Determine signing strategy for logging/cleanup
@@ -8374,9 +8377,16 @@ class ConnectionManager {
                         if (Date.now() - checkedAt > 5000 && !await this.checkEulerBeforeAutoConnect(options.regularEulerCheckAt)) return false;
                         if (this.isStopped || !this.autoActivate || !this.isActiveSourceConnection()) return false;
                         if (!this.checkEulerRoomAllowance(this.eulerAttemptRoomId, true)) return false;
+                    } else if (this.eulerAttemptRoomId) {
+                        // A different source can hit a limit while this recovery waits for its slot.
+                        const cooldown = this.getEulerAutoCooldown(this.signingConfig?.apiKey || defaultEulerApiKey);
+                        if (cooldown?.blockedUntil > Date.now()) return this.finishEulerRetries('Euler is rate limited.');
+                        if (this.isEulerBackupReconnectBlocked(this.eulerAttemptRoomId)) {
+                            return this.finishEulerRetries('Euler Signing attempts paused for this LIVE.');
+                        }
                     }
                     // Reuse the room confirmed by TikTok instead of asking the connector to find it again.
-                    if (watch && this.eulerAttemptRoomId) await activeConnection.connect(this.eulerAttemptRoomId);
+                    if (this.eulerAttemptRoomId) await activeConnection.connect(this.eulerAttemptRoomId);
                     else await activeConnection.connect();
                 } finally {
                     if (restoreBootstrap) restoreBootstrap();
@@ -9165,15 +9175,18 @@ class ConnectionManager {
             && this.usesEulerForConnection() && typeof this.updateEulerAutoBudget === 'function';
     }
 
-    async readDirectTikTokLiveStatus() {
+    async readDirectTikTokLiveStatus(recoverRoom = false) {
         const controller = new AbortController();
         this.eulerLiveCheckAbortController = controller;
-        const timeout = setTimeout(() => controller.abort(), 20000);
+        // Keep the full API timeout. Only room recovery gets extra time for the LIVE page.
+        const timeoutMs = 20000;
+        const timeout = setTimeout(() => controller.abort(), recoverRoom ? timeoutMs + 5000 : timeoutMs);
         try {
             if (!this.isStopped && this.localSigner?.checkLiveStatus) {
                 const result = await this.localSigner.checkLiveStatus(this.username, controller.signal,
                     details => this.recordConnectionDiagnostic('direct_live_lookup', null, details),
-                    this.autoActivate && this.supportsEulerLiveWatch());
+                    recoverRoom || (this.autoActivate && this.supportsEulerLiveWatch()), recoverRoom ? timeoutMs : 0);
+                if (controller.signal.aborted || result?.timedOut) return { live: null, roomId: null, timedOut: true };
                 if (result && typeof result === 'object') {
                     return { live: result.live, roomId: normalizeTikTokRoomId(result.roomId) };
                 }
@@ -9185,7 +9198,7 @@ class ConnectionManager {
             clearTimeout(timeout);
             this.eulerLiveCheckAbortController = null;
         }
-        return { live: null, roomId: null };
+        return { live: null, roomId: null, timedOut: controller.signal.aborted };
     }
 
     checkOfflineEulerSourceEarly() {
@@ -9221,7 +9234,7 @@ class ConnectionManager {
     }
 
     async checkEulerBeforeAutoConnect(regularCheckAt = 0) {
-        const { live, roomId } = await this.readDirectTikTokLiveStatus();
+        const { live, roomId, timedOut } = await this.readDirectTikTokLiveStatus();
         if (this.isStopped || !this.autoActivate || !this.isActiveSourceConnection()) return false;
         if (live === false) {
             this.noteEulerRoomOffline();
@@ -9229,7 +9242,8 @@ class ConnectionManager {
             const delay = remaining > 0 ? Math.min(remaining, 60000) : 60000;
             return this.scheduleEulerLiveCheck(delay, 'TikTok reports the stream is offline.', { offline: true, allowEarlyCheck: true });
         }
-        if (live !== true) return this.scheduleEulerLiveCheck(120000, 'Could not confirm whether TikTok is live.');
+        if (live !== true) return this.scheduleEulerLiveCheck(120000, timedOut
+            ? 'TikTok live check timed out. Try Standard mode.' : 'Could not confirm whether TikTok is live.');
         this.eulerAttemptRoomId = roomId;
         return this.checkEulerRoomAllowance(roomId, false);
     }
@@ -9297,12 +9311,12 @@ class ConnectionManager {
         return true;
     }
 
-    finishEulerRetries(detail, allowCompatibility = false) {
+    finishEulerRetries(detail, allowCompatibility = false, showQuotaNotice = true) {
         this.recordConnectionDiagnostic('stopped', null, { reason: detail });
         this.isStopped = true;
         this.eulerRetriesStopped = true;
         this.eulerAllowCompatibility = allowCompatibility;
-        this.eulerStopReason = `${detail} Euler retries paused to protect your quota. Activate the source to try again.`;
+        this.eulerStopReason = showQuotaNotice ? `${detail} Euler retries paused to protect your quota. Activate the source to try again.` : detail;
         emitStatus({
             wssID: this.wssID,
             status: 'failed',
@@ -9339,6 +9353,8 @@ class ConnectionManager {
         const limit = this.getEulerRateLimitInfo(primaryError);
         const signStatus = /unexpected sign server status\s+(\d{3})\b/i.exec(primaryError?.message || '');
         const status = Number(primaryError?.status || primaryError?.response?.status || websocketStatus || signStatus?.[1]);
+        const roomLookupFailed = origin === 'connect' && this.supportsEulerLiveWatch() && !limit && !status && !websocketStatus
+            && primaryError?.config?.routeId === 'fetchRoomIdRoute';
         let rateDelay = 0;
         if (!deviceBlocked && this.supportsEulerLiveWatch() && (limit || (!websocketStatus && status === 429))) {
             const seconds = this.getRetryAfterSeconds(primaryError);
@@ -9354,12 +9370,13 @@ class ConnectionManager {
             }
         }
         if (limit) emitStatus({ wssID: this.wssID, status: 'euler_rate_limit', error: this.getEulerRateLimitMessage(limit), eulerLimit: limit });
-        if (!deviceBlocked) emitStatus({ wssID: this.wssID, status: 'connecting', message: 'Checking TikTok directly without using Euler quota.' });
+        if (!deviceBlocked) emitStatus({ wssID: this.wssID, status: 'connecting', message: roomLookupFailed
+            ? 'Room lookup failed. Checking the LIVE directly with TikTok.' : 'Checking TikTok directly without using Euler quota.' });
         connectionStates.set(this.wssID, { isConnected: false, lastAttempt: Date.now(), isReconnecting: false, attemptInProgress: true });
         let liveStatus;
         try {
             await this.teardownConnection({ silent: true });
-            if (!deviceBlocked) liveStatus = await this.readDirectTikTokLiveStatus();
+            if (!deviceBlocked) liveStatus = await this.readDirectTikTokLiveStatus(roomLookupFailed);
         } catch (error) {
             this.recordConnectionDiagnostic('direct_live_lookup_failed', error);
         } finally {
@@ -9376,12 +9393,14 @@ class ConnectionManager {
             liveStatus: live === true ? 'live' : (live === false ? 'offline' : 'unknown'),
             allowLiveReconnect: !!allowLiveReconnect, reconnectUsed: !!this.eulerBackupReconnectUsed
         });
-        // An offline response or a dropped healthy connection gets one chat
-        // reconnect only after TikTok independently confirms the stream is live.
         const watch = this.autoActivate && this.supportsEulerLiveWatch();
-        if (!watch && live === true && allowLiveReconnect && !limit && !this.eulerBackupReconnectUsed
+        // A failed room lookup precedes signing. Use the direct check's ID once,
+        // without repeating the lookup or bypassing an existing room watch.
+        const recoveredRoomId = roomLookupFailed && !this.eulerReservedAt ? liveStatus?.roomId : null;
+        if (live === true && (recoveredRoomId || (!watch && allowLiveReconnect)) && !limit && !this.eulerBackupReconnectUsed
             && !(this.supportsEulerLiveWatch() && this.isEulerBackupReconnectBlocked(liveStatus.roomId))) {
             this.eulerBackupReconnectUsed = true;
+            if (recoveredRoomId) return this.restartConnectionAttempt(primaryError, 'euler.room_confirmed', recoveredRoomId);
             const apiKey = this.signingConfig?.apiKey;
             if (primaryError?.code === 4404 && this.signingProvider === EULER_WS_PROVIDER
                 && !this.autoMode && !this.autoEulerProxyFallbackActive
@@ -9399,8 +9418,17 @@ class ConnectionManager {
             }
             return this.restartConnectionAttempt(primaryError, 'euler.live_confirmed');
         }
-        const lookupDetail = live === false ? 'TikTok reports that this stream is offline.'
+        let lookupDetail = live === false ? 'TikTok reports that this stream is offline.'
             : (live === true ? 'TikTok is live, but the Euler connection failed.' : 'The backup TikTok live check failed.');
+        if (roomLookupFailed && live !== false) {
+            const denied = primaryError.config.requestErrs?.some(error => /lack of permission.*Euler Stream/i.test(error?.message));
+            lookupDetail = liveStatus?.timedOut ? 'TikTok room lookup timed out.'
+                : liveStatus?.roomId ? 'TikTok is live, but the connection retry is paused.'
+                : 'Could not get the TikTok LIVE room ID.';
+            if (denied) lookupDetail += ' Euler denied the backup room lookup.';
+            if (!this.signingConfig?.apiKey && !defaultEulerApiKey) lookupDetail += ' No Euler API key is set.';
+            lookupDetail += ' Try Standard mode.';
+        }
         const rejectedKey = ((!websocketStatus || this.signingProvider === EULER_WS_PROVIDER) && (status === 401 || status === 403))
             || primaryError?.code === 4401 || primaryError?.code === 4403
             || /invalid.*(?:api key|jwt)|unauthorized/i.test(primaryError?.message || '');
@@ -9445,7 +9473,7 @@ class ConnectionManager {
         }
         const allowCompatibility = this.autoMode && !this.autoSharedFallback && !limit && !rejectedKey && !planRestricted
             && this.isBrokenSignerBootstrapError(primaryError, primaryError?.message || '');
-        return this.finishEulerRetries(detail, allowCompatibility);
+        return this.finishEulerRetries(detail, allowCompatibility, !roomLookupFailed || live === false);
     }
 
     getEulerRateLimitInfo(primaryError) {
