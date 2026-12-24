@@ -288,7 +288,7 @@
 
         <div id="multistream-page" style="display:none;" aria-label="Multistream">
             <div class="multistream-workspace">
-                <h1>Multistream <button type="button" id="stream-info-shortcut" hidden>&#9998; Stream Info</button></h1>
+                <h1>Multistream <button type="button" id="stream-info-shortcut" title="Open Stream Info" hidden>&#9998; Edit title &amp; game</button></h1>
                 <div class="multistream-inputs" role="group" aria-label="Multistream view">
                     <button type="button" data-input-mode="rtmp" aria-pressed="true"
                         onclick="if (this.getAttribute('aria-pressed') !== 'true') openVideoRestream(null, null, videoRestreamStatus?.encoder?.enabled ? videoRestreamStatus.encoder.protocol : 'rtmp')"><span aria-hidden="true">🖥️</span> From OBS or an encoder</button>
@@ -4382,6 +4382,10 @@
 
         function getMatchedSourceTarget(scripts) {
             if (scripts[0] === "sources/inject/loco-history.js" && scripts.includes("sources/loco.js")) return "loco";
+            if (scripts[0] === "shared/utils/chatRetention.js") {
+                if (scripts.includes("sources/kick.js")) return "kick";
+                if (scripts.includes("sources/twitch.js")) return "twitch";
+            }
             return scripts[0].split(".js")[0].split("/").pop();
         }
 
@@ -9794,7 +9798,7 @@
             if (!sourceId) { console.error("No sourceId on entry for createWindow"); return false; }
 
             const source = stateManager.getSource(sourceId);
-            console.log(`[CREATEWINDOW DEBUG] Source ID: ${sourceId}, Source:`, source);
+            if (!source?.rumbleApiUrl) console.log(`[CREATEWINDOW DEBUG] Source ID: ${sourceId}, Source:`, source);
             if (!source) { console.error("Source not found in stateManager:", sourceId); return false; }
 
             if (automatic && usesTikTokEulerAutoWatch(source) && pendingTikTokActivations.has(sourceId)) return false;
@@ -10978,12 +10982,33 @@
             return candidates[0] || null;
         }
 
+        async function resolvePilledChatUrl(value) {
+            const url = parseSourcePageUrl(value);
+            if (url?.origin !== 'https://pilled.net' || url.searchParams.get('user')) return value;
+            const match = url.pathname.match(/^\/comment\/(\d+)\/?$/);
+            if (!match) return value;
+
+            // Pilled doesn't start the popout chat without the topic owner's user ID.
+            try {
+                const response = await fetchWithDeadline('https://pilled-lqs-api.pilled.net/topic/getTopicByTopicIDNew/' + match[1]);
+                if (!response.ok) return value;
+                const topic = await response.json();
+                if (String(topic?.topicID) !== match[1] || !Number.isSafeInteger(topic.userID) || topic.userID <= 0) return value;
+                url.searchParams.set('user', topic.userID);
+                return url.href;
+            } catch (_) {
+                return value;
+            }
+        }
+
         async function createClassicWindowFromSource(source, tabid = false) {
             if (!ipcRenderer) return false;
             let urlToLoad = source.url;
             let forceVisibleForFallback = false;
 
-            if (source.target?.startsWith("youtube") && source.videoId && (!urlToLoad || !urlToLoad.includes(source.videoId))) {
+            if (source.target === 'pilled' && urlToLoad) {
+                urlToLoad = await resolvePilledChatUrl(urlToLoad);
+            } else if (source.target?.startsWith("youtube") && source.videoId && (!urlToLoad || !urlToLoad.includes(source.videoId))) {
                 const isShort = source.target === "youtubeshorts";
                 if (source.videoId) {
                     urlToLoad = `https://www.youtube.com/live_chat?is_popout=1&v=${source.videoId}${isShort ? '&shorts' : ''}`;
@@ -13037,7 +13062,7 @@
             const source = sourceId ? stateManager.getSource(sourceId) : null;
             const groupId = entry.dataset.groupId;
             const group = !source && groupId ? stateManager.getGroup(groupId) : null;
-            console.log(`[SIGNIN DEBUG] Source ID: ${sourceId}, Source:`, source);
+            if (!source?.rumbleApiUrl) console.log(`[SIGNIN DEBUG] Source ID: ${sourceId}, Source:`, source);
             if (!source && !group && !entry.dataset.target) {
                 console.error('Cannot signin: no source data or target on element.'); return;
             }
@@ -13965,7 +13990,7 @@
 
             // Listen for source updates to keep UI in sync
             stateManager.on('sourceUpdated', ({ sourceId, updates }) => {
-                console.log(`Source ${sourceId} updated:`, updates);
+                if (!('rumbleApiUrl' in updates)) console.log(`Source ${sourceId} updated:`, updates);
                 const sourceElement = entryForSourceId(sourceId);
                 if (sourceElement) {
                     const source = stateManager.getSource(sourceId);
@@ -14462,6 +14487,65 @@
         frame2.addEventListener('load', checkInfoSupport);
         checkInfoSupport();
 
+        const infoPlatforms = ['twitch', 'kick', 'youtube', 'joystick', 'vpzone'];
+
+        function streamInfoSessions() {
+            const sessions = new Map();
+            for (const platform of infoPlatforms) sessions.set(platform + ':AUTO', { platform, session: 'AUTO' });
+            for (const source of stateManager.getSources()) {
+                const platform = getWebSocketManifestTarget(source.target);
+                const session = source.customSession;
+                if (!infoPlatforms.includes(platform) || typeof session !== 'string' || !session.trim() || session === 'AUTO' || session === 'default-' + platform ||
+                    normalizeAccountRole(source.accountRole) === 'bot' || session.startsWith('youtube-owner-api-')) continue;
+                sessions.set(platform + ':' + session, { platform, session, sourceId: source.id });
+            }
+            return sessions;
+        }
+
+        async function streamInfoProfiles(editors) {
+            const result = await getYouTubeOwnerBridge()?.listYouTubeOwnerAuth();
+            const profiles = (result?.profiles || []).filter(p => p.accessLevel === 'admin')
+                .map(p => ({ id: p.channelId, label: p.channelTitle }));
+            // Older dashboards only know the YouTube owner picker.
+            if (!Array.isArray(editors)) return { profiles };
+            const sessions = streamInfoSessions();
+            const active = new Set();
+            const waiting = new Set();
+            const key = 'streamInfoAccounts';
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch (_) {}
+            // A saved name is only a shortcut. The editor must confirm the owner again on reopen.
+            for (const editor of editors) {
+                const session = editor.session === 'default-' + editor.platform ? 'AUTO' : editor.session;
+                const id = editor.platform + ':' + session;
+                if (editor.waiting) waiting.add(id);
+                if (!sessions.has(id) || !editor.owner || !editor.label) continue;
+                active.add(id);
+                saved[id] = { owner: editor.owner, label: editor.label };
+            }
+            const accounts = [];
+            const owners = new Set(profiles.map(p => p.id));
+            for (const profile of profiles) {
+                const open = editors.some(e => e.platform === 'youtube' && e.owner === profile.id);
+                accounts.push({ platform: 'youtube', owner: profile.id, label: profile.label, inPicker: open });
+            }
+            for (const [id, entry] of sessions) {
+                // Named sessions also need a way to bring back a parked editor with its draft.
+                if (active.has(id) && !entry.sourceId) continue;
+                const account = saved[id];
+                if (!entry.sourceId && entry.platform === 'youtube' && owners.has(account?.owner)) continue;
+                if (account) {
+                    const suffix = entry.sourceId ? ' (' + entry.session + ')' : '';
+                    accounts.push({ ...entry, label: account.label + suffix, inPicker: active.has(id), reconnect: waiting.has(id) });
+                } else if (entry.sourceId) {
+                    accounts.push({ ...entry, label: entry.session, inPicker: true });
+                }
+            }
+            for (const id of Object.keys(saved)) if (!sessions.has(id)) delete saved[id];
+            try { localStorage.setItem(key, JSON.stringify(saved)); } catch (_) {}
+            return { profiles, accounts };
+        }
+
         async function streamInfoAction(data) {
             if (data.op === 'link') {
                 await ensurePopupPanelLoaded();
@@ -14472,19 +14556,19 @@
                     frame1.contentWindow.postMessage({ streamInfoLink: true }, '*', [channel.port2]);
                 });
             }
-            if (data.op === 'profiles') {
-                const result = await getYouTubeOwnerBridge().listYouTubeOwnerAuth();
-                return { profiles: (result.profiles || []).filter(p => p.accessLevel === 'admin')
-                    .map(p => ({ id: p.channelId, label: p.channelTitle })) };
-            }
+            if (data.op === 'profiles') return streamInfoProfiles(data.editors);
             const platform = data.platform;
-            if (data.op !== 'connect' || !['twitch', 'kick', 'youtube', 'joystick', 'vpzone'].includes(platform)) {
+            if (data.op !== 'connect' || !infoPlatforms.includes(platform)) {
                 throw new Error('Unsupported channel.');
             }
             const resolved = await resolveWebSocketHtml(platform, { streaminfo: '1', ssapp: '1' });
             if (!resolved) throw new Error('Unable to open the sign-in page.');
             let customSession = 'AUTO';
-            if (platform === 'youtube' && data.owner) {
+            if (data.sourceId || (data.session && data.session !== 'AUTO')) {
+                const entry = streamInfoSessions().get(platform + ':' + data.session);
+                if (!entry?.sourceId || entry.sourceId !== data.sourceId) throw new Error('Source session changed. Refresh and try again.');
+                customSession = entry.session;
+            } else if (platform === 'youtube' && data.owner) {
                 const result = await getYouTubeOwnerBridge().listYouTubeOwnerAuth();
                 const owner = result.profiles?.find(p => p.channelId === data.owner && p.accessLevel === 'admin');
                 if (!owner) throw new Error('Sign in as the owner again.');
@@ -14500,6 +14584,7 @@
             const id = ipcRenderer.sendSync('createWindow', {
                 url: rewriteKickUrl(resolved.url), platform, configs: config, config: conf, muted: true, visible: true,
                 source: 'sources/websocket/' + platform + '.js', streamInfoEditor: true, streamInfoOnly: true,
+                reopenStreamInfo: data.reopen === true,
                 filesource: sourcemode || undefined, tab: false, customSession, wss: true,
                 isBetaMode, assetBranch: resolved.branch
             });
@@ -14943,6 +15028,12 @@
                 const SOURCE_NAVIGATION_SUCCESS_MESSAGE_DELAY_MS = 4000;
                 const SOURCE_NAVIGATION_STABLE_RESET_MS = 30000;
                 const sourceNavigationRecoveries = new Map();
+
+                ipcRenderer.on('rumble-api-url-changed', (_event, { sourceId, tabID, url }) => {
+                    const source = stateManager.getSource(sourceId);
+                    if (source?.target !== 'rumble' || !source.rumbleApiTracker || Number(source.vid) !== Number(tabID)) return;
+                    stateManager.updateSource(sourceId, { rumbleApiUrl: url });
+                });
 
                 ipcRenderer.on('source-renderer-state', (_event, payload) => {
                     const source = getSourceForWindowPayload(payload || {});

@@ -17,7 +17,8 @@ const requiredSpeechFiles = [
 
 function isExcludedFallbackPath(file) {
     const normalized = file.replace(/\\/g, '/');
-    return normalized === 'cloud' || normalized.startsWith('cloud/');
+    return normalized === 'cloud' || normalized.startsWith('cloud/') ||
+        /(^|\/)(?:ssn-)?viewer-privacy(?:\/|$)/.test(normalized);
 }
 
 function globToRegExp(pattern) {

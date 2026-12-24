@@ -3740,6 +3740,8 @@ input:checked + .slider:before {
 #restream-picker .modal-body { display: grid; gap: 14px; }
 #video-restream .restream-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 #video-restream .restream-heading h2 { margin: 0; }
+#video-restream .restream-heading #stream-info-shortcut { margin: 0 0 0 auto; padding: 6px 10px; font-size: 14px; }
+#video-restream [data-live-count]:empty { display: none; }
 #video-restream [data-protocol] { width: auto; margin: 0; padding: 6px 10px; }
 #video-restream [data-network] .field-row { align-items: end; }
 #video-restream [data-whip] .field-row .field-row { align-items: center; }
@@ -3761,6 +3763,8 @@ input:checked + .slider:before {
 #video-restream [data-input-info] { overflow-wrap: anywhere; }
 #video-restream[data-playback-ready="true"] [data-preview-status] { color: var(--success, #76d8a1); }
 #video-restream .restream-instructions { margin: 0 0 12px; color: var(--text-secondary); line-height: 1.5; }
+#video-restream [data-ffmpeg-error]:not(:empty) { display: block; color: var(--danger, #ff9b90); font-size: 13px; }
+#video-restream [data-ffmpeg-error]:not(:empty) + button { margin: 8px 0 0; }
 #video-restream .restream-live, #meshcast-monitor .restream-live { color: var(--success, #76d8a1); }
 #video-restream [data-relay-tools] { font-size: 14px; color: var(--text-secondary); }
 #video-restream [data-no-destinations]:not([hidden]) + .restream-actions [data-add] {
@@ -3807,6 +3811,13 @@ input:checked + .slider:before {
 #video-restream .rtmp-input-copy { flex-wrap: wrap; margin-top: 6px; }
 #video-restream .rtmp-input-copy button { margin: 0; }
 #video-restream .restream-destination-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#video-restream [data-encoder-guide] { margin-top: 14px; font-size: 14px; }
+#video-restream [data-encoder-guide] select { width: auto; margin: 6px 10px 0 0; padding: 4px 6px; }
+#video-restream [data-video-target] { white-space: pre-line; line-height: 1.6; }
+#video-restream [data-bitrate-warning]:not([hidden]) { display: block; margin-top: 4px; color: #ffc978; }
+#video-restream [data-bitrate-warning] button {
+  background: none; border: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline;
+}
 #video-restream [data-flow-stats]:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px 0; margin-bottom: 10px; border-block: 1px solid var(--border-subtle); }
 #video-restream .restream-numbers { font-variant-numeric: tabular-nums; }
 #video-restream .modal-footer { flex-wrap: wrap; }

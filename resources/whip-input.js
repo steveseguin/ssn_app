@@ -5,6 +5,7 @@ const { randomUUID } = require('crypto');
 const Flv = require('node-media-server/src/protocol/flv');
 const { parseH264Sps } = require('node-media-server/src/protocol/sps_info');
 const { RTCPeerConnection, useH264, useOPUS, useSdesMid, useSdesRTPStreamId } = require('werift');
+const { InputVideoRate } = require('./input-video-rate');
 
 function tag(type, dts, data) {
 	return Flv.createMessage({ codec_type: type, dts, size: data.length, data });
@@ -40,6 +41,7 @@ class WhipLayer {
 		this.audio = 'opus';
 		this.jobs = new Set();
 		this.rate = input.newRate();
+		this.videoRate = new InputVideoRate();
 		this.sequenceGaps = 0;
 		this.clock = {};
 		this.resetFrame();
@@ -105,6 +107,7 @@ class WhipLayer {
 		if (!marker || this.fragment || !this.parts.length) return;
 		this.ssrc = header.ssrc;
 		this.lastFrame = performance.now();
+		this.videoRate.add(this.bytes, this.format);
 		const time = timeMs(this.clock, timestamp, 90, this.parent.started);
 		if (this.keyframe && this.sps && this.pps && this.format?.height) {
 			this.header = configuration(this.sps, this.pps);
@@ -237,8 +240,9 @@ class WhipInput {
 		}
 		if (this.peer || !this.server.listening) return res.writeHead(409).end();
 		const h264 = /^a=rtpmap:(\d+) H264\/90000/im.exec(offer);
+		const ridCount = (offer.match(/^a=rid:/gm) || []).length;
 		if (!h264 || !/^a=rtpmap:\d+ opus\/48000/im.test(offer) || (offer.match(/^m=/gm) || []).length !== 2 ||
-			(offer.match(/^a=rid:/gm) || []).length > 4) {
+			ridCount > 4) {
 			this.message = 'Use H.264 and Opus with up to four layers.';
 			this.relay.notify();
 			return res.writeHead(406).end();
@@ -250,7 +254,9 @@ class WhipInput {
 			iceServers: [], iceUseDefaultStunServer: false, iceUseIpv6: false, iceUseTcp: false, iceTcpPassive: false,
 			iceInterfaceAddresses: { udp4: '127.0.0.1' }, iceAdditionalHostAddresses: ['127.0.0.1'],
 			codecs: { video: [useH264(parameters ? { parameters } : {})], audio: [useOPUS()] },
-			headerExtensions: { video: [useSdesMid(), useSdesRTPStreamId()], audio: [useSdesMid()] },
+			// Single-layer OBS sends RID "0" without declaring it. Let werift
+			// route by SSRC unless the offer actually declares layer IDs.
+			headerExtensions: { video: ridCount ? [useSdesMid(), useSdesRTPStreamId()] : [useSdesMid()], audio: [useSdesMid()] },
 		});
 		this.started = performance.now();
 		this.lastAudio = this.started;

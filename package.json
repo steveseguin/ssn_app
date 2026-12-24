@@ -1,6 +1,6 @@
 {
   "name": "SocialStream",
-  "version": "0.4.74",
+  "version": "0.4.75",
   "description": "Standalone version of Social Stream Ninja",
   "author": "Steve Seguin <steve@seguin.email>",
   "desktopName": "socialstreamninja.desktop",
@@ -249,6 +249,8 @@
       "!**/artifacts/**",
       "!**/webstore/**",
       "!**/monetization-server/**",
+      "!**/viewer-privacy{,/**}",
+      "!**/ssn-viewer-privacy{,/**}",
       "!**/[Mm]eta-[Aa]pp-[Rr]eview*",
       "!**/[Mm]eta-[Aa]pp-[Rr]eview*/**",
       "!**/[Mm]eta-[Rr]eview*",

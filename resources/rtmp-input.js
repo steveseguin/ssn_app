@@ -6,6 +6,7 @@ const Rtmp = require('node-media-server/src/protocol/rtmp');
 const Flv = require('node-media-server/src/protocol/flv');
 const Packet = require('node-media-server/src/core/avpacket');
 const { parseH264Sps } = require('node-media-server/src/protocol/sps_info');
+const { InputVideoRate } = require('./input-video-rate');
 
 const MISSING_MEDIA = 'Set the encoder to H.264 video and AAC audio, then reconnect.';
 
@@ -74,6 +75,7 @@ class RtmpInput {
 			}
 			this.publisher = socket;
 			this.rate.reset();
+			this.videoRate = new InputVideoRate();
 			this.videoStarted = false;
 			this.format = null;
 			this.audioHeader = this.videoHeader = null;
@@ -127,6 +129,7 @@ class RtmpInput {
 		}
 		// Count the FLV tag header and trailer without copying idle media.
 		this.rate.add(packet.size + 15);
+		if (packet.codec_type === 9 && packet.data[1] === 1) this.videoRate.add(packet.size - 5, this.format);
 		const header = packet.flags === Packet.FLAG_AUDIO_SEQUENCE_HEADER || packet.flags === Packet.FLAG_VIDEO_SEQUENCE_HEADER;
 		let tag = header || this.jobs.size ? Flv.createMessage(packet) : null;
 		if (packet.flags === Packet.FLAG_AUDIO_SEQUENCE_HEADER) this.audioHeader = tag;

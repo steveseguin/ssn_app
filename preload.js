@@ -1052,6 +1052,9 @@ function configureContextBridge(){
 			  fetchRumbleJson: async (url) => {
 				return await ipcRenderer.invoke('rumble-fetch-json', { url });
 			  },
+			  ...(location.pathname.endsWith('/sources/websocket/rumble.html') ? {
+				saveRumbleApiUrl: url => ipcRenderer.send('rumble-save-api-url', url)
+			  } : {}),
 
 			  fetchJoystickJson: async (request) => {
 				return await ipcRenderer.invoke('ssapp:background-command', Object.assign({}, request || {}, { cmd: 'joystickFetchJson' }));

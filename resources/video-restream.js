@@ -262,6 +262,12 @@ function findFFmpeg(selected) {
 	return '';
 }
 
+function incompatibleMacFFmpeg(error) {
+	// Darwin EBADARCH is not named by every version of libuv.
+	return process.platform === 'darwin' && (error.errno === -86 || error.code === 'EBADARCH' ||
+		error.code === 'Unknown system error -86');
+}
+
 function publishingUrl(server, key) {
 	server = String(server || '').trim();
 	key = String(key || '').trim();
@@ -365,6 +371,7 @@ class VideoRestream {
 			if (savedPath) selected = safeStorage.decryptString(Buffer.from(savedPath, 'base64'));
 		} catch (_) {}
 		this.executable = findFFmpeg(selected);
+		this.ffmpegError = '';
 	}
 
 	// The underlying feed key can be part of a private playback URL.
@@ -448,7 +455,7 @@ class VideoRestream {
 				message: encoder.message, silent: encoder.silent, encrypted: encoder.encrypted,
 				layers: encoder.available?.().map(layer => layer.format) || [],
 			},
-			hasFFmpeg: !!this.executable, canSave: this.canSaveKeys(), hasLog: !!this.logEntries.length,
+			hasFFmpeg: !!this.executable, ffmpegError: this.ffmpegError, canSave: this.canSaveKeys(), hasLog: !!this.logEntries.length,
 			rtmp: {
 				enabled: !!this.rtmp?.server?.listening, port: this.rtmpPort,
 				startOnLaunch: this.rtmpStartup, startupError: this.rtmpStartupError || null,
@@ -484,7 +491,8 @@ class VideoRestream {
 				continuity: job.continuity?.stats(now), queuedBytes: job.pipe.writableLength });
 		}
 		return { input: input ? { ...input.rate.read(now), format: input.format, video: input.video, audio: input.audio, activeLinks: input.activeLinks?.(),
-			layers: input.available?.().map(layer => ({ ...layer.format, ...layer.rate.read(now) })) } : null, outputs };
+			...(input.videoRate && { videoRate: input.videoRate.read(now) }),
+			layers: input.available?.().map(layer => ({ ...layer.format, ...layer.rate.read(now), videoRate: layer.videoRate.read(now) })) } : null, outputs };
 	}
 
 	async enableEncoder(config) {
@@ -603,8 +611,9 @@ class VideoRestream {
 			if (entry.rtmpAutoStart !== true || entry.meshcast || entry.service === 'Chunkcast' || this.jobs.has(entry.id)) continue;
 			try {
 				this.start(input.key, entry.id);
-			} catch (_) {
-				const message = this.executable ? 'Automatic start failed. Check the saved connection.' : 'Choose FFmpeg before streaming.';
+			} catch (error) {
+				const message = error?.incompatibleFFmpeg ? 'FFmpeg could not start.' :
+					this.executable ? 'Automatic start failed. Check the saved connection.' : 'Choose FFmpeg before streaming.';
 				this.results.set(entry.id, { key: input.key, message, failed: true });
 				this.inputLog(entry.id.slice(0, 8) + ' | ' + message, true);
 			}
@@ -723,6 +732,7 @@ class VideoRestream {
 		if (!selected || findFFmpeg(selected) !== selected) throw Error('Choose the ' + binary + ' executable.');
 		if (this.canSaveKeys()) this.store.set('ffmpeg', safeStorage.encryptString(selected).toString('base64'));
 		this.executable = selected;
+		this.ffmpegError = '';
 	}
 
 	destinationUrl(entry) {
@@ -887,6 +897,9 @@ class VideoRestream {
 		if (service === 'SRT') url = srtDestination(server, key);
 		else if (service === 'WHIP') url = whipDestination(server, key);
 		else if (!chunkcast && !grant) url = publishingUrl(server, key);
+		if (service === 'Facebook' && /^\/rtmp\/*$/i.test(new URL(url).pathname)) {
+			throw Error('Paste the Facebook stream key from Live Producer.');
+		}
 		if (service === 'Self-hosted SSN') {
 			if (!key) throw Error('Enter the stream key from the other SSN.');
 			this.checkRemoteSsn(url);
@@ -900,7 +913,7 @@ class VideoRestream {
 			if (urlId === publishingUrlId(existing)) throw Error('This destination is already in the list.');
 		}
 		let label = String(name || current?.name || '').trim().slice(0, 80);
-		if (!label && ['Twitch', 'YouTube', 'Kick', 'TikTok', 'Chunkcast', 'SRT', 'Self-hosted SSN', 'Meshcast', 'Cloudflare Stream'].includes(service)) {
+		if (!label && ['Twitch', 'YouTube', 'Kick', 'Facebook', 'Rumble', 'TikTok', 'Chunkcast', 'SRT', 'Self-hosted SSN', 'Meshcast', 'Cloudflare Stream'].includes(service)) {
 			const names = new Set(this.saved.map(entry => entry.name));
 			label = service;
 			for (let number = 2; names.has(label); number++) label = service + ' ' + number;
@@ -1207,7 +1220,10 @@ class VideoRestream {
 	reconnectDestination(job) {
 		if (this.jobs.get(job.id) !== job || job.stopping || job.ended) return;
 		try { this.start(job.key, job.id, job); }
-		catch (_) { this.finish(job, 'Could not reconnect this destination. Check its connection and start it again.', true); }
+		catch (error) {
+			this.finish(job, error?.incompatibleFFmpeg ? 'FFmpeg could not start.' :
+				'Could not reconnect this destination. Check its connection and start it again.', true);
+		}
 	}
 
 	adjustAutoUpload(job, reason) {
@@ -1366,7 +1382,23 @@ class VideoRestream {
 		// FFREPORT dumps command lines, including the publishing URL, to disk.
 		const env = { ...process.env };
 		delete env.FFREPORT;
-		const child = spawn(this.executable, args, { windowsHide: true, env, stdio: [stdin, 'pipe', 'pipe'] });
+		let child;
+		try {
+			child = spawn(this.executable, args, { windowsHide: true, env, stdio: [stdin, 'pipe', 'pipe'] });
+		} catch (error) {
+			if (!incompatibleMacFFmpeg(error)) throw error;
+			const build = process.arch === 'arm64' || app.runningUnderARM64Translation ? 'Apple silicon (arm64)' : 'Intel (x86_64)';
+			this.ffmpegError = 'This FFmpeg build cannot run on this Mac. Choose FFmpeg for ' + build + '.';
+			this.writeLog(this.ffmpegError + ' [macOS -86]', true);
+			this.notify();
+			// Network inputs treat system error codes as socket failures.
+			throw Object.assign(Error(this.ffmpegError), { incompatibleFFmpeg: true });
+		}
+		if (this.ffmpegError) {
+			// The executable may have been replaced in place.
+			this.ffmpegError = '';
+			this.notify();
+		}
 		createInterface({ input: child.stderr }).on('line', line => {
 			if (readHeader) readHeader(line);
 			const reason = mediaError(line);

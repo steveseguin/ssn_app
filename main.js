@@ -10060,6 +10060,8 @@ ipcMain.handle('video-feed:destination-dashboard', (event, service, stream) => {
         ['YouTube', 'https://studio.youtube.com/'],
         ['Twitch', 'https://dashboard.twitch.tv/settings/stream'],
         ['Kick', 'https://dashboard.kick.com/channel/stream'],
+        ['Facebook', 'https://www.facebook.com/live/producer/'],
+        ['Rumble', 'https://rumble.com/live'],
         ['Meshcast', 'https://app.meshcast.io/studio'],
         ['Cloudflare Stream', 'https://dash.cloudflare.com/']
     ]);
@@ -12899,6 +12901,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             if (eventRet.sender && eventRet.sender.getURL) {
                 sender.tab.url = eventRet.sender.getURL();
             }
+            if (args[0]?.cmd === "getChatOptOuts" && browserViews[tabID]?.chatOptOutSource) {
+                sender.tab.chatOptOutSource = browserViews[tabID].chatOptOutSource;
+            }
 
             let backgroundPayload = dockResponsePayload !== undefined ? dockResponsePayload : args[0];
             backgroundPayload = attachSourceAccountMetaToPayload(backgroundPayload, tabID);
@@ -13238,6 +13243,21 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             data
         };
     }
+
+    ipcMain.on('rumble-save-api-url', (event, value) => {
+        const view = BrowserWindow.fromWebContents(event.sender);
+        const args = view?.args;
+        if (!args?.rumbleApiTracker || args.platform !== 'rumble' || !args.wss || !args.sourceId ||
+            browserViews[view.tabID] !== view || event.senderFrame !== event.sender.mainFrame ||
+            event.senderFrame.url !== args.url || !matchesSocialStreamPagePath(args.url, 'sources/websocket/rumble')) return;
+
+        const url = normalizeRumbleApiUrlValue(value);
+        if (!/^https:\/\/(?:www\.)?rumble\.com\/-livestream-api\/get-data\?./i.test(url) || url === args.rumbleApiUrl) return;
+        const list = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+        if (!list || list.isDestroyed() || !isSourceListUrl(list.getURL())) return;
+        args.rumbleApiUrl = url;
+        list.send('rumble-api-url-changed', { sourceId: args.sourceId, tabID: view.tabID, url });
+    });
 
     ipcMain.handle("rumble-fetch-json", async (_event, args = {}) => {
         try {
@@ -14792,9 +14812,18 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         // drafts and broadcast intact, without adding another reader for the account.
         if (args.streamInfoOnly && visibibility) {
             for (const [id, view] of Object.entries(browserViews)) {
-                if (!view?.args?.streamInfoOnly || view.__ss_visible !== false || isBrowserViewDestroyed(view)) continue;
+                if (!view?.args?.streamInfoOnly || isBrowserViewDestroyed(view)) continue;
                 if (view.args.platform !== args.platform || view.args.url !== args.url ||
                     view.webContents.session !== persistentSession) continue;
+                if (view.__ss_visible !== false) {
+                    // Reconnect may point at a sign-in window that is already open.
+                    // Add account can still open a second editor for another broadcast.
+                    if (!args.reopenStreamInfo) continue;
+                    if (view.isMinimized()) view.restore();
+                    view.show();
+                    eventRet.returnValue = id;
+                    return;
+                }
                 if (applySourceWindowVisibility(view, { state: false, userInitiated: true }).newState) {
                     eventRet.returnValue = id;
                     return;
@@ -15729,6 +15758,13 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 if (args.streamInfoEditor && selectedSourceFiles.length === 1 &&
                     /^sources\/websocket\/(twitch|kick|vpzone|joystick)\.js$/.test(selectedSourceFiles[0])) {
                     selectedSourceFiles.unshift("shared/stream-info/source.js");
+                }
+                // Saved sources and stream editors can supply just the capture script without its manifest helpers.
+                const chatIndex = selectedSourceFiles.findIndex(file => /^sources\/(websocket\/)?(twitch|kick)\.js$/.test(file));
+                // "Other site" can run a selected chat script on a URL outside the manifest.
+                if (chatIndex !== -1) view.chatOptOutSource = path.basename(selectedSourceFiles[chatIndex], ".js");
+                if (chatIndex !== -1 && !selectedSourceFiles.includes("shared/utils/chatRetention.js")) {
+                    selectedSourceFiles.splice(chatIndex, 0, "shared/utils/chatRetention.js");
                 }
                 // Standard TikTok capture needs the native gift reader in the same world.
                 const tikTokSourceIndex = selectedSourceFiles.indexOf("sources/tiktok.js");
@@ -16886,6 +16922,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 tabs.push({
                     id: parseInt(key),
                     url: url,
+                    ...(view.chatOptOutSource ? { chatOptOutSource: view.chatOptOutSource } : {}),
                     virtualSourceTarget: view.isVirtualSource ? view.virtualSourceTarget || null : null,
                     accountRole: normalizeSourceAccountRole(viewArgs.accountRole),
                     sourceId: viewArgs.sourceId || view.sourceId || null,

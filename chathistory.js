@@ -853,6 +853,8 @@ function loadAllMessagesMatchingFilters(activeFilters) {
 }
 
 // The packaged history page uses the same local bundle as its viewer actions.
+// This page bypasses the shared export code. Recheck older rows against current
+// opt-outs before formatting any download, even when those rows remain visible.
 async function filterHistoryExport(rows) {
     if (!localStorage.getItem('ssn.chatRetention.v1')) return rows;
     if (!window.SSNChatRetention) {

@@ -10,11 +10,43 @@ const encoderProtocols = {
 const destinationServers = {
     YouTube: ['Stream URL from YouTube Studio', 'rtmps://...'],
     Kick: ['Kick server URL', 'rtmps://...'],
+    Facebook: ['Facebook server (optional)', 'rtmps://rtmp-api.facebook.com:443/rtmp/'],
+    Rumble: ['Stream URL from Rumble', 'rtmp://...'],
     Meshcast: ['RTMP server from Meshcast Studio', 'rtmp://host:1935'],
     'Self-hosted SSN': ['Server URL for OBS', 'rtmp://127.0.0.1:11935/live'],
     SRT: ['SRT listener URL', 'srt://host:9000?streamid=live'],
     WHIP: ['WHIP endpoint', 'https://...']
 };
+
+// H.264 video kbps at 30 and 60 fps. These are setup hints only. They
+// must never change Auto recovery, saved quality settings or stream keys.
+const restreamBitrates = {
+    // https://help.twitch.tv/s/article/broadcasting-guidelines
+    Twitch: { 720: [3000, 4500], 1080: [4500, 6000] },
+    // https://support.google.com/youtube/answer/2853702
+    YouTube: { 480: [4000], 720: [8000, 8000], 1080: [14000, 17000], 1440: [21000, 34000], 2160: [42000, 50000] },
+    // https://rumble.support/en/help/how-to-use-rumble-studios-direct-rtmp-feature
+    Rumble: { 360: [4000, 6000], 480: [4000, 6000], 720: [4000, 6000], 1080: [8000, 10000],
+        1440: [12000, 20000], 2160: [24000, 30000] },
+    // OBS Studio's Facebook Live bitrate matrix in plugins/rtmp-services/data/services.json.
+    Facebook: { 360: [1000, 1500], 480: [2000, 3000], 720: [4000, 6000], 1080: [6000, 9000] },
+    // https://help.kick.com/en/articles/14994318-obs-or-streamlabs-not-connecting-to-kick
+    Kick: { maximum: 8000 },
+};
+
+function restreamVideoGuide(service, size, fps) {
+    const profile = restreamBitrates[service];
+    if (!profile || !size || !fps) return null;
+    // Show the reference format, including for intermediate sizes such as
+    // 900p. A larger input must not drop a lower-resolution destination.
+    const sizes = profile.maximum ? [360, 480, 720, 1080] : Object.keys(profile).map(Number);
+    const height = sizes.find(h => h >= size) || sizes.at(-1);
+    const frameRate = fps > 40 && (profile.maximum || profile[height][1]) ? 60 : 30;
+    const kbps = profile.maximum || profile[height][frameRate === 60 ? 1 : 0];
+    const label = profile.maximum ? 'maximum' : service === 'Facebook' ? 'OBS preset' :
+        service === 'Rumble' ? 'Studio target' : 'target';
+    return { service, height, fps: frameRate, kbps, text: kbps.toLocaleString() + ' kbps ' + label };
+}
 
 function createRestreamIcon(target) {
     const platform = (target || '').toLowerCase();
@@ -29,7 +61,7 @@ function createRestreamIcon(target) {
         icon.replaceChildren(image);
         return icon;
     }
-    if (!Object.hasOwn(restreamPlatforms, platform) && platform !== 'tiktok') return icon;
+    if (!Object.hasOwn(restreamPlatforms, platform) && !['tiktok', 'facebook', 'rumble'].includes(platform)) return icon;
 
     if (!restreamIconUrls.has(platform)) {
         const bundled = platform !== 'meshcast' && window.ssappFallback?.resolveUrl('sources/images/' + platform + '.png', { branch: 'main' });
@@ -248,6 +280,7 @@ function updateMultistreamPage(pageName) {
         }
     } else {
         page.style.display = 'none';
+        placeStreamInfoShortcut();
         host.querySelector('[data-cloud-channels]')?.closeChannels?.();
         host.firstElementChild?.cancelMeshcast?.();
         host.firstElementChild?.releaseRestreamPreview?.();
@@ -255,11 +288,18 @@ function updateMultistreamPage(pageName) {
     }
 }
 
+function placeStreamInfoShortcut(panel) {
+    const shortcut = document.getElementById('stream-info-shortcut');
+    const heading = panel?.querySelector('.restream-outputs .restream-heading') || document.querySelector('#multistream-page h1');
+    if (shortcut && heading && shortcut.parentElement !== heading) heading.append(shortcut);
+}
+
 function showRestreamPanel(content, mode) {
     const page = document.getElementById('multistream-page');
     const host = document.getElementById('multistream-view');
     const view = document.createElement('div');
     view.innerHTML = content;
+    placeStreamInfoShortcut(view);
     host.querySelector('[data-cloud-channels]')?.closeChannels?.();
     host.firstElementChild?.cancelMeshcast?.();
     host.firstElementChild?.releaseRestreamPreview?.();
@@ -524,15 +564,79 @@ function restreamTransfer({ bytes, seconds }) {
     return time + ' · ' + (bytes / 1000000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MB';
 }
 
+function updateEncoderGuide(panel, status, input) {
+    const guide = panel.querySelector('[data-encoder-guide]');
+    if (!guide || !status) return;
+    const whip = !!panel.querySelector('[data-whip]');
+    const preview = guide.querySelector('select');
+    const live = whip ? status.encoder?.protocol === 'whip' && status.encoder.message === 'Receiving' :
+        status.rtmp.enabled && status.rtmp.message === 'Receiving';
+    const [height, fps] = preview.value.split('p').map(Number);
+    const layers = !live ? [{ height, videoRate: { fps } }] : whip ? input?.layers || [] :
+        input?.format ? [{ ...input.format, videoRate: input.videoRate }] : [];
+    const targets = new Map();
+    const warnings = new Map();
+    const entries = new Map(status.destinations.map(entry => [entry.id, entry]));
+    for (const row of panel.querySelectorAll('[data-destination-id]')) {
+        const warning = row.querySelector('[data-bitrate-warning]');
+        const entry = entries.get(row.dataset.destinationId);
+        if (!warning || !entry) continue;
+        const selected = live && whip && (entry.active ? entry.inputFormat?.height : entry.sourceHeight);
+        const layer = selected ? layers.find(item => item.height === selected) : layers[0];
+        const rate = layer?.videoRate;
+        const size = layer && Math.min(layer.width || layer.height, layer.height);
+        const limit = rate && restreamVideoGuide(entry.service, size, rate.fps);
+        if (limit) {
+            const current = targets.get(layer);
+            if (!current || limit.kbps < current.kbps) targets.set(layer, limit);
+        }
+        // Ignore short bursts and avoid flicker near the warning threshold.
+        const threshold = entry.service === 'Kick' ? 1.05 : 1.1;
+        const previous = panel.bitrateWarnings?.get(entry.id);
+        const tolerance = previous?.layer === layer?.height && previous?.kbps === limit?.kbps ? 1.02 : threshold;
+        warning.hidden = !live || !limit || rate.sustainedKbps <= limit.kbps * tolerance;
+        if (warning.hidden) continue;
+        warnings.set(entry.id, { layer: layer.height, kbps: limit.kbps });
+        const lower = whip && layers.find(candidate => {
+            if (candidate.height >= layer.height || !candidate.videoRate) return false;
+            const pixels = Math.min(candidate.width, candidate.height);
+            const other = restreamVideoGuide(entry.service, pixels, candidate.videoRate.fps);
+            return other && pixels <= other.height && candidate.videoRate.kbps <= other.kbps * threshold;
+        });
+        const suggestion = lower ? (entry.active ? 'Stop to select ' : 'Select ') + lower.height + 'p.' :
+            entry.active ? 'Stop to edit.' : '';
+        warning.querySelector('span').textContent = 'Above ' + limit.text + '. ' + suggestion;
+        if (!entry.active) {
+            const button = warning.querySelector('button');
+            button.hidden = !!lower;
+            button.suggestion = restreamVideoGuide(entry.service, Math.min(1080, size), rate.fps);
+        }
+    }
+    panel.bitrateWarnings = warnings;
+    preview.hidden = live || !targets.size;
+    const text = Array.from(targets, ([layer, limit]) => {
+        const source = live && layers.length > 1 ? layer.height + 'p layer · ' : '';
+        const format = live ? ' ' + limit.height + 'p' + limit.fps : '';
+        return source + limit.text + ' (' + limit.service + format + ')';
+    }).join('\n');
+    guide.querySelector('[data-video-target]').textContent = text;
+    guide.hidden = live && !text;
+}
+
 function showVideoRestreamStats(panel, stats) {
     const rate = kbps => kbps == null ? 'Measuring' : kbps.toLocaleString() + ' kb/s';
     const input = stats.input;
+    if (panel.querySelector('[data-encoder-guide]')) {
+        panel.encoderInput = input;
+        updateEncoderGuide(panel, videoRestreamStatus, input);
+    }
     const format = input?.format;
     panel.querySelector('[data-input-rate]').textContent = input?.bytes ? rate(input.kbps) : 'Waiting for media';
     const formatParts = [];
     if (format) {
         formatParts.push(format.width + '×' + format.height);
-        if (format.fps) formatParts.push(format.fps + ' fps');
+        const fps = format.fps || input.videoRate?.fps || input.layers?.[0]?.videoRate?.fps;
+        if (fps) formatParts.push(fps + ' fps');
     }
     if (input?.bytes) formatParts.push((input.video === 'h264' ? 'H.264' : input.video || 'H.264').toUpperCase() + ' / ' + (input.audio || 'AAC').toUpperCase());
     if (input?.activeLinks != null) formatParts.push(input.activeLinks + (input.activeLinks === 1 ? ' link' : ' links'));
@@ -546,7 +650,7 @@ function showVideoRestreamStats(panel, stats) {
         rate(measured.reduce((sum, output) => sum + output.kbps, 0)) : stats.outputs.length ? 'Measuring' :
         input?.bytes ? 'Not sending' : 'Idle';
     const start = panel.querySelector('[data-destinations] [data-action="start"]:enabled');
-    panel.querySelector('[data-output-hint]').textContent = input?.bytes && !stats.outputs.length && start ?
+    panel.querySelector('[data-output-hint]').textContent = input?.bytes && !stats.outputs.length && start && !videoRestreamStatus?.ffmpegError ?
         'Click ' + start.textContent + ' beside a destination.' : '';
     const outputById = new Map(stats.outputs.map(output => [output.id, output]));
     for (const row of panel.querySelectorAll('[data-destination-id]')) {
@@ -1062,6 +1166,24 @@ function renderVideoDestinations(panel, status) {
         }
         if (entry.active && entry.audioMode && entry.audioMode !== 'copy') mode.textContent += ' · Audio to ' + entry.audioMode.toUpperCase();
         const elsewhere = entry.active && panel.dataset.key !== entry.key;
+        if (!elsewhere && effective.mode !== 'transcode' && Object.hasOwn(restreamBitrates, service) &&
+            panel.querySelector('[data-encoder-guide]')) {
+            const warning = document.createElement('small');
+            warning.dataset.bitrateWarning = '';
+            warning.hidden = true;
+            warning.append(document.createElement('span'));
+            if (!entry.active) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.dataset.action = 'suggest-transcode';
+                button.dataset.id = entry.id;
+                button.textContent = 'Transcode';
+                button.title = 'Review lower video settings before saving.';
+                button.disabled = !panel.querySelector('form').classList.contains('hidden');
+                warning.append(button);
+            }
+            label.append(warning);
+        }
         let missingLayer = false;
         if (!elsewhere && encoder?.protocol === 'whip' && (encoder.layers.length || entry.sourceHeight)) {
             const select = document.createElement('select');
@@ -1073,7 +1195,7 @@ function renderVideoDestinations(panel, status) {
             if (missingLayer) select.add(new Option(entry.sourceHeight + 'p unavailable', entry.sourceHeight));
             select.value = entry.sourceHeight;
             select.title = chunkcast ? 'Choose the incoming WHIP resolution.' :
-                'Choose the incoming WHIP resolution. Auto source can step down if this upload falls behind.';
+                'Selecting a layer saves it for future streams. Auto source can step down if this upload falls behind.';
             select.disabled = entry.active;
             select.onchange = () => panel.selectLayer(entry.id, Number(select.value));
             label.append(select);
@@ -1152,9 +1274,13 @@ function renderVideoDestinations(panel, status) {
     group.hidden = status.destinations.length < 2;
     group.querySelector('[data-action="start-all"]').disabled = !list.querySelector('[data-action="start"]:enabled');
     group.querySelector('[data-action="stop-all"]').disabled = !list.querySelector('[data-action="stop"]:enabled');
-    ffmpegHelp.hidden = status.hasFFmpeg;
+    ffmpegHelp.hidden = status.hasFFmpeg && !status.ffmpegError;
+    ffmpegHelp.querySelector('[data-ffmpeg-setup]').hidden = !!status.ffmpegError;
+    const ffmpegError = ffmpegHelp.querySelector('[data-ffmpeg-error]');
+    if (ffmpegError.textContent !== (status.ffmpegError || '')) ffmpegError.textContent = status.ffmpegError || '';
+    if (status.ffmpegError) panel.querySelector('[data-output-hint]').textContent = '';
     const ffmpegButton = panel.querySelector('[data-action="choose-ffmpeg"]');
-    const placement = status.hasFFmpeg ? panel.querySelector('[data-relay-tools] .field-row') : ffmpegHelp;
+    const placement = ffmpegHelp.hidden ? panel.querySelector('[data-relay-tools] .field-row') : ffmpegHelp;
     if (ffmpegButton.parentElement !== placement) placement.append(ffmpegButton);
     panel.querySelector('[data-storage-help]').hidden = status.canSave || panel.querySelector('[name="service"]').value === 'Chunkcast';
     panel.querySelector('[data-action="copy-log"]').disabled = !status.hasLog;
@@ -1168,6 +1294,8 @@ function renderVideoDestinations(panel, status) {
     panel.querySelector('[data-retry]').textContent = active ? 'Check playback' : 'Retry playback';
     const showStats = active || !!receiving || (direct && status.rtmp.enabled && status.rtmp.message === 'Receiving');
     panel.querySelector('[data-flow-stats]').hidden = !showStats;
+    if (!showStats) panel.encoderInput = null;
+    updateEncoderGuide(panel, status, panel.encoderInput);
     if (showStats) panel.refreshStats?.();
 }
 
@@ -1207,7 +1335,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <button type="button" data-copy-endpoint class="btn-secondary" disabled>Copy endpoint</button>
                     <button type="button" data-action="copy-whip-token" class="btn-secondary" disabled>Copy bearer token</button>
                 </div>
-                <span class="field-hint" data-whip-obs>In OBS, choose WHIP, H.264 and Opus. Set Total Layers to send multiple resolutions.</span>
+                <span class="field-hint" data-whip-obs>In OBS, choose WHIP. Set Total Layers to send multiple resolutions.</span>
                 <details data-studio><summary>VDO.Ninja Studio</summary>
                     <p>On this computer, open <a href="https://vdo.ninja/studio/" target="_blank" rel="noopener noreferrer">Studio</a> and paste the endpoint under <strong>Output &gt; Custom WHIP endpoint</strong>.</p>
                     <p>Click <strong>Open WHIP Publisher</strong>, paste the bearer token into <strong>Auth Token</strong> and share the publisher tab with audio. Allow local network access if prompted.</p>
@@ -1262,13 +1390,22 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 <button type="button" data-site-signin class="btn-secondary" hidden></button>
                 <button type="button" data-open-player class="btn-secondary" hidden>Show YouTube player</button>
             </div>
+            ${direct || whip ? `<div data-encoder-guide hidden title="Based on saved destinations using the original video. Transcoded outputs have separate limits.">
+                <div class="field-hint">OBS · H.264 + ${whip ? 'Opus' : 'AAC'} · CBR · 2-second keyframes</div>
+                <select class="modal-input" aria-label="Preview video recommendations">
+                    <option>1080p60</option><option>1080p30</option><option>720p60</option><option>720p30</option>
+                </select><strong data-video-target></strong>
+            </div>` : ''}
             <div class="field-row" data-preview-controls hidden><span role="status" data-preview-status>Checking playback...</span>
                 <button type="button" class="btn-secondary" data-retry hidden>Retry playback</button></div>
            </section>
            <section class="restream-outputs" aria-labelledby="restream-outputs-heading">
             <div class="restream-heading"><h2 id="restream-outputs-heading">Send to destinations</h2>
                 <small data-live-count role="status" class="restream-live"></small></div>
-            <p data-ffmpeg-help class="restream-instructions" hidden>To enable Start, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">get FFmpeg</a> and select the extracted executable. </p>
+            <p data-ffmpeg-help class="restream-instructions" hidden>
+                <span data-ffmpeg-setup>To enable Start, <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">get FFmpeg</a> and select the extracted executable.</span>
+                <span data-ffmpeg-error role="alert"></span>
+            </p>
             <div data-destinations class="modal-body"></div>
             ${cloudChannelsSection()}
             <p data-no-destinations class="restream-instructions" hidden>Add a channel, then choose Start when you're ready to send it video.</p>
@@ -1285,7 +1422,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                     <label><span id="restream-service-label">Destination</span>
                         <span class="restream-service-choice"><span data-service-icon></span>
                             <select name="service" class="modal-input" aria-labelledby="restream-service-label">
-                                <option>Twitch</option><option>YouTube</option><option>Kick</option><option>Chunkcast</option>
+                                <option>Twitch</option><option>YouTube</option><option>Kick</option>
+                                <option value="Facebook">Facebook Live</option><option>Rumble</option><option>Chunkcast</option>
                                 <option value="TikTok">TikTok LIVE</option><option value="WHIP">WHIP / WebRTC</option>
                                 <option>Meshcast</option><option>Cloudflare Stream</option><option>Self-hosted SSN</option>
                                 <option value="SRT">SRT / MPEG-TS</option><option value="">Custom RTMP</option>
@@ -1546,7 +1684,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             const saved = stateManager.getSource(source.id);
             if (!hasLocalVideoFeed(saved) || saved.localVideoFeedKey !== key) return chooseRestreamInput();
         }
-        if (!modal.isConnected) document.getElementById('multistream-view').replaceChildren(modal);
+        if (!modal.isConnected) {
+            placeStreamInfoShortcut(modal);
+            document.getElementById('multistream-view').replaceChildren(modal);
+        }
         showSource.hidden = !savedId || !document.getElementById('source-' + savedId);
         if (video) {
             delete panel.dataset.key;
@@ -1604,6 +1745,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         }
     };
     const form = panel.querySelector('form');
+    const guidePreview = panel.querySelector('[data-encoder-guide] select');
+    if (guidePreview) guidePreview.onchange = () => updateEncoderGuide(panel, videoRestreamStatus, panel.encoderInput);
     if (typeof process !== 'undefined' && process.platform === 'darwin') {
         form.elements.encoder.add(new Option('Apple VideoToolbox', 'videotoolbox'), 1);
     }
@@ -1630,6 +1773,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         const { service, name, server, key, account, stream, token, unlink } = form.elements;
         form.querySelector('[data-service-icon]').replaceChildren(createRestreamIcon(service.value));
         const twitch = service.value === 'Twitch';
+        const facebook = service.value === 'Facebook';
         const chunkcast = service.value === 'Chunkcast';
         const srt = service.value === 'SRT';
         const hosted = service.value === 'Self-hosted SSN';
@@ -1671,8 +1815,9 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         unlink.onchange();
         if (!editing && !modeChosen) form.elements.mode.value = srt || hosted || mesh || cloudflare ? 'passthrough' : 'auto';
         form.querySelector('[data-storage-help]').hidden = chunkcast || !!videoRestreamStatus?.canSave;
-        dashboard.hidden = !!connection || !['Twitch', 'YouTube', 'Kick', 'Meshcast', 'Cloudflare Stream'].includes(service.value);
+        dashboard.hidden = !!connection || !['Twitch', 'YouTube', 'Kick', 'Facebook', 'Rumble', 'Meshcast', 'Cloudflare Stream'].includes(service.value);
         dashboard.textContent = mesh ? 'Open Meshcast Studio' : cloudflare ? 'Open Cloudflare' :
+            service.value === 'Facebook' ? 'Open Live Producer' : service.value === 'Rumble' ? 'Open Rumble Live' :
             service.value === 'YouTube' ? 'Open YouTube Studio' : 'Open ' + service.value + ' dashboard';
         form.querySelector('[data-tiktok-help]').hidden = service.value !== 'TikTok';
         name.placeholder = service.value || 'Destination name';
@@ -1686,13 +1831,18 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
         server.disabled = key.disabled = chunkcast || !!connection;
         server.value = twitch ? 'rtmps://ingest.global-contribute.live-video.net/app' : '';
         key.value = '';
-        key.required = (fixed || hosted || mesh) && !keepConnection;
-        server.required = !chunkcast && !fixed && !keepConnection;
-        key.oninput = () => { server.required = !fixed && (!keepConnection || !!key.value.trim()); };
-        server.oninput = () => { if (hosted || mesh) key.required = !keepConnection || !!server.value.trim(); };
-        server.placeholder = keepConnection ? 'Leave blank to keep the saved connection' : example;
-        key.placeholder = srt ? '10 to 64 characters' : fixed || hosted || mesh || webRtc ? '' : 'Optional for a complete publishing URL';
+        key.required = (fixed || hosted || mesh || facebook) && !keepConnection;
+        server.required = !chunkcast && !fixed && !facebook && !keepConnection;
+        key.oninput = () => { server.required = !fixed && !facebook && (!keepConnection || !!key.value.trim()); };
+        server.oninput = () => {
+            if (hosted || mesh) key.required = !keepConnection || !!server.value.trim();
+            if (facebook) key.required = (!keepConnection && !server.value.trim()) ||
+                /^rtmps?:\/\/[^/]+\/rtmp\/*$/i.test(server.value.trim());
+        };
+        server.placeholder = keepConnection && !facebook ? 'Leave blank to keep the saved connection' : example;
+        key.placeholder = srt ? '10 to 64 characters' : fixed || hosted || mesh || webRtc || facebook ? '' : 'Optional for a complete publishing URL';
         if (keepConnection && fixed) key.placeholder = 'Leave blank to keep the saved key';
+        if (keepConnection && facebook) key.placeholder = 'Leave both fields blank to keep the saved connection';
         showQuality();
     }
     form.elements.service.onchange = () => {
@@ -1711,16 +1861,24 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             passthrough: 'Copy video without re-encoding. Convert audio only if needed.',
             transcode: 'Re-encode video with these limits. If the selected GPU encoder cannot start, SSApp tries the CPU.',
         }[mode.value];
+        if (!bitrate.disabled) {
+            const guide = restreamVideoGuide(form.elements.service.value, Number(form.elements.resolution.value),
+                Number(form.elements.fps.value));
+            if (guide) form.querySelector('[data-mode-help]').textContent += ' ' + guide.service + ' · ' + guide.text + '.';
+        }
     }
     form.elements.mode.onchange = () => { modeChosen = true; showQuality(); };
     form.elements.resolution.onchange = () => {
         form.elements.bitrate.value = { 1080: 5500, 720: 3000, 480: 1400, 360: 800 }[form.elements.resolution.value];
+        showQuality();
     };
+    form.elements.fps.onchange = showQuality;
     showQuality();
     const error = panel.querySelector('[data-error]');
     const add = panel.querySelector('[data-add]');
     function showForm(show) {
         form.classList.toggle('hidden', !show);
+        for (const button of panel.querySelectorAll('[data-action="suggest-transcode"]')) button.disabled = show;
         add.setAttribute('aria-expanded', String(show));
         add.hidden = show;
         panel.querySelector('[data-no-destinations]').hidden = show || !!videoRestreamStatus?.destinations.length;
@@ -1806,7 +1964,8 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                         updateVideoRestreamStatus(status);
                     } catch (err) {
                         const name = videoRestreamStatus.destinations.find(entry => entry.id === id)?.name || 'Destination';
-                        failures.push(name + ': ' + actionError(err));
+                        const message = actionError(err);
+                        if (message !== videoRestreamStatus?.ffmpegError) failures.push(name + ': ' + message);
                     }
                 }
                 error.textContent = failures.join(' ');
@@ -1833,7 +1992,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 problem.textContent = message;
                 problem.hidden = false;
                 panel.querySelector('[data-rtmp-port]').focus();
-            } else error.textContent = message;
+            } else if (message !== videoRestreamStatus?.ffmpegError) error.textContent = message;
         } finally {
             busy = false;
             panel.updateSessionChoice?.();
@@ -1988,9 +2147,11 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             if (name === null || name === entry.name) return;
             return run('rename', { id: entry.id, name });
         }
-        if (button.dataset.action === 'edit') {
+        if (button.dataset.action === 'edit' || button.dataset.action === 'suggest-transcode') {
             const entry = videoRestreamStatus.destinations.find(item => item.id === button.dataset.id);
             if (!entry || entry.active || busy) return;
+            const suggested = button.suggestion;
+            if (suggested && !form.classList.contains('hidden')) return;
             modal.cancelMeshcast();
             editing = entry;
             form.elements.service.value = entry.service;
@@ -2001,6 +2162,12 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.elements.fps.value = entry.quality.fps || 30;
             form.elements.bitrate.value = entry.quality.kbps || 3000;
             form.elements.encoder.value = entry.encoder || 'cpu';
+            if (suggested) {
+                form.elements.mode.value = 'transcode';
+                form.elements.resolution.value = suggested.height;
+                form.elements.fps.value = suggested.fps;
+                form.elements.bitrate.value = Math.min(12000, suggested.kbps);
+            }
             showQuality();
             const title = form.querySelector('[data-edit-title]');
             title.textContent = 'Edit ' + entry.name;
@@ -2008,6 +2175,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             form.querySelector('[type=submit]').textContent = 'Save changes';
             error.textContent = '';
             showForm(true);
+            if (suggested) return form.elements.bitrate.focus();
             (entry.service === 'Chunkcast' || entry.meshcast ? form.elements.name : form.elements.server.parentElement.classList.contains('hidden') ? form.elements.key : form.elements.server).focus();
             return;
         }
@@ -2030,8 +2198,10 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             quality.kbps = bitrate.valueAsNumber;
         }
         const keepTwitchKey = editing?.service === 'Twitch' && service.value === 'Twitch' && !key.value;
+        const useFacebookServer = service.value === 'Facebook' && !server.value.trim() && key.value.trim();
         run(editing ? 'edit' : 'add', { id: editing?.id, name: name.value || meshGrant?.label, service: service.value, channels, connection: meshGrant?.connection,
-            server: keepTwitchKey ? '' : server.value, key: key.value, quality, encoder: form.elements.encoder.value });
+            server: keepTwitchKey ? '' : useFacebookServer ? destinationServers.Facebook[1] : server.value,
+            key: key.value, quality, encoder: form.elements.encoder.value });
     });
     return resumePanel();
 }
