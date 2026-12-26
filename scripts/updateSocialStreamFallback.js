@@ -39,7 +39,6 @@ const BASE_PATTERNS = [
     '/input.html',
     '/local-browser-model-host.html',
     '/map.html',
-    '/message-ai-export.html',
     '/midimonitor.html',
     '/monetization.html',
     '/multi-alerts.html',
