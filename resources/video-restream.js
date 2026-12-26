@@ -27,6 +27,7 @@ const YOUTUBE_RECOVERY_MS = 5 * 60 * 1000;
 const YOUTUBE_TIMESTAMPS = ['-copyts', '-start_at_zero'];
 const CHUNKCAST_FRAGMENT_MS = 400;
 const TLS_CERTIFICATE_ERROR = 'TLS certificate verification failed';
+let statusSequence = 0;
 const AUTO_LIMITS = [
 	{ mode: 'transcode', height: 720, kbps: 3000 },
 	{ mode: 'transcode', height: 480, kbps: 1400 },
@@ -283,6 +284,13 @@ function publishingUrl(server, key) {
 	return result;
 }
 
+// YouTube Studio's server URL has an application path, even without a stream key.
+function checkYoutubeKey(url) {
+	if (/^rtmps?:\/\/[ab]\.rtmps?\.youtube\.com(?::\d+)?\/live2\/*(?:\?backup=1)?$/i.test(url)) {
+		throw Error('Paste the YouTube stream key from YouTube Studio.');
+	}
+}
+
 function whipDestination(server, key) {
 	const endpoint = String(server || '').trim();
 	const token = String(key || '').trim();
@@ -450,6 +458,7 @@ class VideoRestream {
 	status() {
 		const encoder = this.encoder;
 		return {
+			sequence: ++statusSequence,
 			encoder: encoder && {
 				enabled: !encoder.closed, protocol: encoder.platform, port: encoder.port, host: encoder.host,
 				message: encoder.message, silent: encoder.silent, encrypted: encoder.encrypted,
@@ -742,6 +751,7 @@ class VideoRestream {
 			catch (_) { throw Error('Edit this destination and enter its publishing details again.'); }
 		}
 		if (entry.service === 'Self-hosted SSN') this.checkRemoteSsn(url);
+		if (entry.service === 'YouTube') checkYoutubeKey(url);
 		// Older presets stored only the URL and a user-editable destination name.
 		return entry.service === undefined ? kickPublishingUrl(url) : url;
 	}
@@ -897,6 +907,7 @@ class VideoRestream {
 		if (service === 'SRT') url = srtDestination(server, key);
 		else if (service === 'WHIP') url = whipDestination(server, key);
 		else if (!chunkcast && !grant) url = publishingUrl(server, key);
+		if (service === 'YouTube') checkYoutubeKey(url);
 		if (service === 'Facebook' && /^\/rtmp\/*$/i.test(new URL(url).pathname)) {
 			throw Error('Paste the Facebook stream key from Live Producer.');
 		}
@@ -1136,7 +1147,7 @@ class VideoRestream {
 		}
 	}
 
-	async checkYoutubeReader(input, feed, child, previous) {
+	async checkYoutubeReader(input, feed, child, previous, rejoinLive = false) {
 		// A clean HLS exit also happens when a midroll retires the previous
 		// program's segments. Only the watch player can confirm the broadcast ended.
 		const failed = () => this.stopInput(input, 'YouTube playback did not resume. Open the YouTube player and retry playback.', true);
@@ -1148,9 +1159,12 @@ class VideoRestream {
 				if (job.seconds > 0) job.reconnectUntil = Infinity;
 			}
 		}
+		const wc = feed.window?.webContents;
 		let media;
 		try {
-			media = await feed.window?.webContents.executeJavaScript("window.ssappReadVideoFeed?.('index.m3u8')");
+			if (rejoinLive && (!feed.session || !wc || feed.window.isVisible())) rejoinLive = false;
+			media = await wc?.executeJavaScript(rejoinLive ?
+				"window.ssappReadVideoFeed?.('index.m3u8', true)" : "window.ssappReadVideoFeed?.('index.m3u8')");
 		} catch (_) {}
 		if (this.inputs.get(input.key) !== input || input.child !== child) return;
 		if (media?.ended) return this.drainInput(input);
@@ -1160,7 +1174,6 @@ class VideoRestream {
 		}
 		// Retry the same dedicated watch page only for a playable live broadcast.
 		// Never reload a shared local feed, a sign-in prompt or an operator's visible player.
-		const wc = feed.window?.webContents;
 		if (feed.session && media?.retryable && wc && !wc.isDestroyed() && !feed.window.isVisible() &&
 			!wc.isLoadingMainFrame() && (input.playbackRetries || 0) < 2) {
 			input.playbackRetries = (input.playbackRetries || 0) + 1;
@@ -1174,7 +1187,7 @@ class VideoRestream {
 			}
 			this.notify();
 			wc.reload();
-			input.retry = setTimeout(() => this.checkYoutubeReader(input, feed, child), 3000 * input.playbackRetries);
+			input.retry = setTimeout(() => this.checkYoutubeReader(input, feed, child, null, true), 3000 * input.playbackRetries);
 			return;
 		}
 		if (media?.playerError || (feed.playbackError && !media?.text)) {
@@ -1198,7 +1211,8 @@ class VideoRestream {
 			feed.playbackError = null;
 			return this.startReader(input, feed, input.firstMedia != null);
 		}
-		input.retry = setTimeout(() => this.checkYoutubeReader(input, feed, child, media?.text ? previous || media : null), 2000);
+		input.retry = setTimeout(() => this.checkYoutubeReader(input, feed, child,
+			media?.text ? previous || media : null, rejoinLive && !media?.text && !media?.rejoiningLive), 2000);
 	}
 
 	drainInput(input, sourceError) {
@@ -1613,6 +1627,10 @@ class VideoRestream {
 		const failed = code => {
 			if (this.jobs.get(id) !== job || job.waitingToReconnect) return;
 			if (job.stopping) return this.finish(job, 'Stopped');
+			if (!child.pid && code === 'ENOENT') {
+				this.ffmpegError = 'FFmpeg was not found. Choose its executable again.';
+				return this.finish(job, 'FFmpeg could not start.', true, child, code);
+			}
 			// Switch encoders only before publishing the first frame.
 			// FFmpeg can report nonzero audio time with frame=0 and total_size=0.
 			if (child.encoderFailed && !job.chunkcast?.watchUrl && !job.ended && !job.frames && !job.rate.bytes && !child.mediaError) {
@@ -1710,7 +1728,7 @@ class VideoRestream {
 		});
 		if (input.addJob) {
 			job.continuity = new StreamContinuity(chunk => this.writePublisher(job, chunk),
-				(reason, standby) => this.continuityChanged(job, reason, standby));
+				(reason, standby) => this.continuityChanged(job, reason, standby), input.platform === 'youtube');
 			input.addJob(job);
 		}
 		this.notify();

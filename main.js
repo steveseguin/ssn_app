@@ -10002,6 +10002,7 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
             else if (key === 'encoder-input') active.push({ key, protocol: localMediaService.restream?.encoder?.platform });
             else if (feed?.sourceId) active.push({ key, sourceId: feed.sourceId });
             else if (feed?.session) active.push({ key, target: feed.platform, url: feed.watch, title: feed.label,
+                ...(feed.platform === 'youtube' && { mockUserAgentData: feed.mockUserAgentData, configTarget: feed.configTarget }),
                 customSession: feed.customSession, userAgent: feed.userAgent, youtubeHeight: feed.youtubeHeight });
         }
         return active;
@@ -10009,6 +10010,7 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     const feed = feeds.feeds.get(key);
     if (!feed?.session || feed.previewToken !== token) return;
     const { closeSocialFeed, prepareSocialFeed } = require('./resources/source-video-feed');
+    if (feed.platform === 'youtube' && action !== 'check') feed.rejoinPreview = null;
     if (action === 'release') {
         feed.previewToken = null;
         feeds.releaseInput(key);
@@ -10025,10 +10027,11 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     }
     const wc = feed.window?.webContents;
     if (!wc || wc.isDestroyed()) throw Error('Open the stream again to check playback.');
+    const rejoinLive = feed.rejoinPreview === token && !feed.publishing && !feed.window.isVisible();
     const { message, signedIn } = await wc.executeJavaScript(`({
         signedIn: window.ytcfg?.get?.('LOGGED_IN') === true,
         message: (() => {
-            const media = window.ssappReadVideoFeed?.('index.m3u8');
+            const media = window.ssappReadVideoFeed?.('index.m3u8', ${rejoinLive});
             if (media?.ended) return 'Broadcast ended';
             const player = document.getElementById('movie_player');
             const state = player?.getPlayerResponse?.()?.playabilityStatus?.status;
@@ -10043,9 +10046,11 @@ ipcMain.handle('video-feed:preview', async (event, action, key, token) => {
     })`);
     if (feed.previewToken === token && feed.window?.webContents === wc) {
         feed.readyPreview = message === 'Ready to restream' ? token : null;
+        if (!rejoinLive || message !== 'Waiting for video') feed.rejoinPreview = null;
     }
     if (message === 'YouTube stopped playback' && action === 'recover' && feed.previewToken === token &&
         !feed.publishing && feed.window?.webContents === wc && !feed.window.isVisible() && !wc.isLoadingMainFrame()) {
+        feed.rejoinPreview = token;
         wc.reload();
         return { message: 'Waiting for video', signedIn };
     }
@@ -15365,84 +15370,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                         }, 500);
                     }
 
-                    if (view.args?.config && view.args.config.userAgent && view.args.config.mockUserAgentData) {
-                        const userAgent = view.args.config.userAgent;
-
-                        const mockData = view.args.config.mockUserAgentData;
-                        executeJavaScriptQuietly(view.webContents, `
-					  Object.defineProperty(navigator, 'userAgent', {
-						get: () => '${userAgent}',
-						configurable: true
-					  });
-					  
-					  Object.defineProperty(navigator, 'appVersion', {
-						get: () => '${userAgent.replace('Mozilla/', '')}',
-						configurable: true
-					  });
-					  
-					  Object.defineProperty(navigator, 'platform', {
-						get: () => '${mockData.platform === 'macOS' ? 'MacIntel' : mockData.platform === 'Linux' ? 'Linux x86_64' : 'Win32'}',
-						configurable: true
-					  });
-					  
-					  Object.defineProperty(navigator, 'vendor', {
-						get: () => 'Google Inc.',
-						configurable: true
-					  });
-					  
-					  const mockUserAgentData = {
-						brands: ${JSON.stringify(mockData.brands)},
-						mobile: ${mockData.mobile},
-						platform: "${mockData.platform}",
-						getHighEntropyValues: async function(hints) {
-						  const values = {
-							brands: this.brands,
-							mobile: this.mobile,
-							platform: this.platform
-						  };
-						  
-						  // Add specific high entropy values based on hints
-						  if (hints.includes('fullVersionList') && ${JSON.stringify(mockData.fullVersionList)}) {
-							values.fullVersionList = ${JSON.stringify(mockData.fullVersionList)};
-						  }
-						  if (hints.includes('architecture')) {
-							values.architecture = "${mockData.architecture || 'x86'}";
-						  }
-						  if (hints.includes('bitness')) {
-							values.bitness = "${mockData.bitness || '64'}";
-						  }
-						  if (hints.includes('model')) {
-							values.model = "${mockData.model || ''}";
-						  }
-						  if (hints.includes('platformVersion')) {
-							values.platformVersion = "${mockData.platformVersion || '19.0.0'}";
-						  }
-						  if (hints.includes('uaFullVersion')) {
-                            values.uaFullVersion = "${mockData.uaFullVersion || '142.0.7444.163'}";
-						  }
-						  if (hints.includes('wow64')) {
-							values.wow64 = ${mockData.wow64 || false};
-						  }
-						  
-						  return Promise.resolve(values);
-						},
-						toJSON: function() {
-						  return {
-							brands: this.brands,
-							mobile: this.mobile,
-							platform: this.platform
-						  };
-						}
-					  };
-					  
-					  Object.defineProperty(navigator, 'userAgentData', {
-						get: () => mockUserAgentData,
-						configurable: true
-					  });
-					  
-					  // Return a simple value to avoid serialization issues
-					  true;
-					`, 'source.mock_user_agent');
+                    const config = view.args?.config;
+                    if (config?.userAgent && config.mockUserAgentData) {
+                        const sourceUserAgentScript = require('./resources/source-user-agent');
+                        executeJavaScriptQuietly(view.webContents,
+                            sourceUserAgentScript(config.userAgent, config.mockUserAgentData), 'source.mock_user_agent');
                     }
                 });
 
@@ -15764,12 +15696,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     selectedSourceFiles.unshift("shared/stream-info/source.js");
                 }
                 // Saved sources and stream editors can supply just the capture script without its manifest helpers.
-                const chatIndex = selectedSourceFiles.findIndex(file => /^sources\/(websocket\/)?(twitch|kick)\.js$/.test(file));
+                const chatScript = selectedSourceFiles.find(file => /^sources\/(websocket\/)?(twitch|kick)\.js$/.test(file));
+                const retentionScript = "shared/utils/chatRetention.js";
                 // "Other site" can run a selected chat script on a URL outside the manifest.
-                if (chatIndex !== -1) view.chatOptOutSource = path.basename(selectedSourceFiles[chatIndex], ".js");
-                if (chatIndex !== -1 && !selectedSourceFiles.includes("shared/utils/chatRetention.js")) {
-                    selectedSourceFiles.splice(chatIndex, 0, "shared/utils/chatRetention.js");
-                }
+                if (chatScript) view.chatOptOutSource = path.basename(chatScript, ".js");
                 // Standard TikTok capture needs the native gift reader in the same world.
                 const tikTokSourceIndex = selectedSourceFiles.indexOf("sources/tiktok.js");
                 if (tikTokSourceIndex !== -1 && !selectedSourceFiles.includes("sources/inject/tiktok-gift.js")) {
@@ -15778,6 +15708,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 let sourceInjectionHandled = false;
 
                 if (runningLocally && selectedSourceFiles.length && selectedSourceFiles.every((value) => value && !isAbsoluteScriptUrl(value))) {
+                    // A failed local lookup can fall through to a different remote revision.
+                    const localSourceFiles = selectedSourceFiles.slice();
+                    if (chatScript && !localSourceFiles.includes(retentionScript)) {
+                        localSourceFiles.splice(localSourceFiles.indexOf(chatScript), 0, retentionScript);
+                    }
                     const normalizeRoot = (value) => {
                         if (!value || typeof value !== "string") return "";
                         return (value.endsWith("/") || value.endsWith("\\")) ? value : `${value}/`;
@@ -15814,7 +15749,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     const loadedSourceTexts = [];
                     const sourceLoadFailures = [];
 
-                    for (const sourceValue of selectedSourceFiles) {
+                    for (const sourceValue of localSourceFiles) {
                         const rawCandidates = [];
                         const pushRawCandidate = (raw) => {
                             if (!raw || typeof raw !== "string") return;
@@ -16124,7 +16059,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                             const loadedSourceTexts = [];
                             const sourceLoadFailures = [];
 
-                            for (const sourceValue of selectedSourceFiles) {
+                            async function loadSource(sourceValue) {
                                 try {
                                     const isUrlSource = isAbsoluteScriptUrl(sourceValue);
                                     const relativeSource = extractSocialStreamRelativePath(sourceValue) || '';
@@ -16149,6 +16084,12 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                                         queueInjectorToast('warning', 'Classic Mode Fallback', `Using bundled Social Stream Ninja scripts (${reason}).`);
                                     }
 
+                                    // Stable, beta and cached sources can be different revisions. Older
+                                    // Twitch and Kick scripts neither use nor ship the retention helper.
+                                    if (sourceValue === chatScript && !selectedSourceFiles.includes(retentionScript) &&
+                                        text.includes("SSNChatRetention")) {
+                                        await loadSource(retentionScript);
+                                    }
                                     loadedSourceTexts.push({ path: sourceValue, text });
                                 } catch (loadError) {
                                     sourceLoadFailures.push({
@@ -16158,6 +16099,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                                     console.error(`[Injection] Failed to load remote source ${sourceValue}:`, loadError);
                                 }
                             }
+                            for (const sourceValue of selectedSourceFiles) await loadSource(sourceValue);
 
                             if (!loadedSourceTexts.length) {
                                 throw new Error(sourceLoadFailures.map((entry) => `${entry.path}: ${entry.message}`).join("\n"));

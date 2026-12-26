@@ -49,9 +49,10 @@ function isIdr(tag, lengthBytes) {
 }
 
 class StreamContinuity {
-	constructor(send, change) {
+	constructor(send, change, youtube = false) {
 		this.send = send;
 		this.change = change;
+		this.youtube = youtube;
 		this.headers = {};
 		this.queue = [];
 		this.bytes = 0;
@@ -95,6 +96,7 @@ class StreamContinuity {
 		const now = performance.now();
 		const raw = tag.readUIntBE(4, 3) + tag[7] * 0x1000000;
 		const key = video && isIdr(tag, this.lengthBytes);
+		const previousVideo = this.raw;
 		if (video) {
 			if (this.key && this.raw != null && (raw < this.raw - 100 || raw > this.raw + 2500)) {
 				this.hold('Video timestamp jump');
@@ -117,12 +119,23 @@ class StreamContinuity {
 			this.origin = now + this.delay - raw;
 			this.first = raw;
 		}
-		if (video && !this.gap && key) {
+		// Only video can move the playback clock. A late HLS segment can
+		// begin with audio just before the video stall threshold.
+		const fresh = this.youtube && !this.gap && now - this.lastVideo < STALL_MS;
+		if (fresh && video) this.origin = Math.max(this.origin, now - raw);
+		if (video && !this.gap && (key || this.youtube)) {
 			const lead = this.origin + raw - now;
-			if (lead < 0) this.origin += Math.min(25, -lead);
-			else if (lead > this.delay + 100) this.origin -= Math.min(25, lead - this.delay);
+			if (lead < 0 && key) this.origin += Math.min(25, -lead);
+			else if (lead > this.delay + 100) {
+				// The YouTube HLS reader can catch up faster than 25 ms per keyframe.
+				// Drain excess lead gradually without changing either track's timestamps.
+				const step = this.youtube ? Math.min(25, Math.max(0, raw - (previousVideo ?? raw)) / 10) : 25;
+				this.origin -= Math.min(step, lead - this.delay);
+			}
 		}
-		const due = this.origin + raw;
+		// A late packet is due immediately. Keep the original deadlines of
+		// queued packets so a stale backlog after sleep still triggers a hold.
+		const due = fresh ? Math.max(now, this.origin + raw) : this.origin + raw;
 		if (this.gap && raw < this.first) return;
 		if (this.bytes + tag.length > MAX_QUEUE || this.queue.length >= 1024 || due - now > 3500) {
 			this.hold('Recovery buffer limit');

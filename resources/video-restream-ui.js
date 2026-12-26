@@ -124,7 +124,8 @@ function getRestreamSource(source) {
     }
     if (!video) return null;
     return { target: video.platform, url: video.watch, title: source.title || source.username || video.id, savedSourceId: source.id,
-        customSession: source.customSession || 'AUTO', userAgent: source.userAgent };
+        customSession: source.customSession || 'AUTO', userAgent: source.userAgent,
+        ...(video.platform === 'youtube' && { configTarget: source.target, mockUserAgentData: source.mockUserAgentData }) };
 }
 
 function restreamLink(url) {
@@ -407,6 +408,8 @@ async function chooseRestreamInput(group) {
                     savedSourceId: saved.id,
                     customSession: saved.customSession || video.customSession,
                     userAgent: saved.userAgent || video.userAgent,
+                    configTarget: saved.target,
+                    mockUserAgentData: saved.userAgent ? saved.mockUserAgentData : video.mockUserAgentData,
                 });
             }
             openWithSavedSession(video, candidates);
@@ -434,7 +437,8 @@ async function chooseRestreamInput(group) {
             for (const stream of streams) {
                 if (stream.status !== 'live' || stream.actualEndTime) continue;
                 const video = getRestreamSource({ target: group.target, title: stream.title || group.title || group.username,
-                    customSession: group.customSession, userAgent: group.userAgent, url: 'https://www.youtube.com/watch?v=' + stream.videoId });
+                    customSession: group.customSession, userAgent: group.userAgent, mockUserAgentData: group.mockUserAgentData,
+                    url: 'https://www.youtube.com/watch?v=' + stream.videoId });
                 if (video) live.push({ label: video.title, open: () => openBroadcast(video, stream.videoId) });
             }
             if (live.length === 1 && !input.value.trim()) return live[0].open();
@@ -533,6 +537,8 @@ function updateVideoRestreamBadge(row, source) {
 }
 
 function updateVideoRestreamStatus(status) {
+    // An immediate FFmpeg failure can reach the panel before Start's older reply.
+    if (status.sequence < videoRestreamStatus?.sequence) return;
     const panel = document.getElementById('video-restream');
     const picker = document.getElementById('restream-picker');
     if (picker?.refreshActiveInputs && status.destinations.some(entry =>
@@ -1084,6 +1090,12 @@ function renderRtmpAutoStart(panel, status) {
     }
 }
 
+function showPreviewMessage(status, message) {
+    const label = message === 'Ready to restream' && status.hasAttribute('data-standby') ?
+        'Waiting for YouTube video' : message || 'Playback unavailable';
+    if (status.textContent !== label) status.textContent = label;
+}
+
 function renderVideoDestinations(panel, status) {
     const direct = panel.dataset.key === 'rtmp-input';
     const network = panel.dataset.key === 'encoder-input';
@@ -1289,6 +1301,13 @@ function renderVideoDestinations(panel, status) {
     const here = status.destinations.filter(entry => entry.active && entry.key === panel.dataset.key);
     const streaming = here.filter(entry => entry.message === 'Streaming').length;
     const standby = here.filter(entry => entry.message?.startsWith('Standby:')).length;
+    if (panel.checkYoutubePlayback) {
+        // A cached playlist can still be usable for starting another destination
+        // while the running outputs are waiting for fresh video.
+        const preview = panel.querySelector('[data-preview-status]');
+        preview.toggleAttribute('data-standby', standby > 0 && !streaming);
+        if (panel.dataset.playbackReady === 'true') showPreviewMessage(preview, 'Ready to restream');
+    }
     panel.querySelector('[data-live-count]').textContent = [streaming && streaming + ' streaming', standby && standby + ' on standby'].filter(Boolean).join(' · ');
     panel.querySelector('[data-no-destinations]').hidden = !!status.destinations.length || !panel.querySelector('form').classList.contains('hidden');
     panel.querySelector('[data-retry]').textContent = active ? 'Check playback' : 'Retry playback';
@@ -1552,9 +1571,11 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     async function connectPreview() {
         const visit = ++previewVisit;
         const token = crypto.randomUUID();
+        const playback = video.target === 'youtube' ? getClassicSourceConfig({ ...video, target: video.configTarget || video.target }) : null;
         let selected;
         try {
-            selected = await ipcRenderer.invoke('video-feed:select', video, token);
+            const input = playback ? { ...video, userAgent: playback.userAgent, mockUserAgentData: playback.mockUserAgentData } : video;
+            selected = await ipcRenderer.invoke('video-feed:select', input, token);
         } catch (error) {
             if (modal.isConnected && visit === previewVisit) {
                 chooseRestreamInput();
@@ -1606,8 +1627,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
                 }
                 connectionFailures = 0;
                 status.removeAttribute('title');
-                const label = message || 'Playback unavailable';
-                if (status.textContent !== label) status.textContent = label;
+                showPreviewMessage(status, message);
                 panel.dataset.playbackReady = String(message === 'Ready to restream');
                 const waitingForAd = message === 'Waiting for the YouTube ad to finish';
                 const publishing = videoRestreamStatus?.destinations.some(d => d.active && d.key === selected);
@@ -1656,9 +1676,15 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             signin.disabled = true;
             panel.updateSessionChoice?.();
             try {
-                const platform = config[video.target] || {};
+                const platform = config[video.configTarget || video.target] || {};
                 const conf = { ...config.global, ...config.global?.signin, ...platform, ...platform.signin };
-                if (video.userAgent && video.userAgent !== 'AUTO') conf.userAgent = video.userAgent;
+                if (video.userAgent && video.userAgent !== 'AUTO') {
+                    conf.userAgent = video.userAgent;
+                    if (playback && video.mockUserAgentData) conf.mockUserAgentData = video.mockUserAgentData;
+                } else if (playback?.userAgent && conf.userAgent === 'Chrome') {
+                    // Studio rejects the literal "Chrome". Keep the nested sign-in settings for Google login.
+                    conf.userAgent = playback.userAgent;
+                }
                 const id = await ipcRenderer.invoke('signIn', { url: platform.signin?.url || new URL(video.url).origin,
                     platform: video.target, customSession: video.customSession, config: conf, configs: config,
                     userInitiated: true, visible: true, muted: true, source: false });

@@ -148,6 +148,15 @@ async function openSocialFeed(feed, session, userAgent, signal) {
 	if (signal.aborted || wc.isDestroyed()) throw Error('The video feed was stopped.');
 	wc.debugger.attach();
 	if (youtube) {
+		if (feed.session && userAgent && feed.mockUserAgentData) {
+			const script = require('./source-user-agent')(userAgent, feed.mockUserAgentData);
+			wc.on('dom-ready', () => {
+				if (feed.window !== win || wc.isDestroyed()) return;
+				const url = new URL(wc.getURL());
+				if (url.origin !== 'https://www.youtube.com' || url.pathname !== '/watch' || url.searchParams.get('v') !== feed.id) return;
+				wc.executeJavaScript(script).catch(() => {});
+			});
+		}
 		await wc.debugger.sendCommand('Page.enable');
 		await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
 			source: '(' + installYoutubeFeed.toString() + ')(...' + JSON.stringify([feed.id, feed.youtubeHeight || 0, !!feed.session]) + ')'

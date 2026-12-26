@@ -2206,6 +2206,15 @@
             return target;
         }
 
+        function getClassicSourceConfig(source) {
+            const conf = { ...config.global, ...config[getConfigTarget(source.target)] };
+            if (source.userAgent && source.userAgent !== 'AUTO') {
+                conf.userAgent = source.userAgent;
+                if (source.mockUserAgentData) conf.mockUserAgentData = source.mockUserAgentData;
+            }
+            return conf;
+        }
+
         function getWebSocketManifestTarget(target) {
             if (target === 'youtubeshorts') return 'youtube';
             if (target === 'bilibilicom') return 'bilibili';
@@ -3949,6 +3958,7 @@
             let lastError = '';
             let lastInvalidToast = null;
             const promptTargetLabels = {
+                beamstream: "Beamstream username or chat popout URL",
                 chzzk: "CHZZK channel ID",
                 kick: "Kick channel URL or slug",
                 twitch: "Twitch username or channel URL",
@@ -4054,7 +4064,9 @@
                     isChannelName = false;
                 } else {
                     const messageParts = [];
-                    if (target === "kick") {
+                    if (target === "beamstream") {
+                        messageParts.push('If your channel name differs from its address, paste the chat popout URL.');
+                    } else if (target === "kick") {
                         messageParts.push('Paste the Kick channel URL, like https://kick.com/koos-kaap, or enter only the URL slug, like koos-kaap.');
                         messageParts.push('Do not use the display name if it differs from the URL. Kick display names can use underscores while the URL slug uses hyphens.');
                     } else if (target === "twitch") {
@@ -4464,6 +4476,7 @@
         async function newSource(target, username, startup = false, initialState = {}, isChannelName = false) {
             const invalidTikTokSourceMessage = translate('error.tiktok.invalidsource');
             const invalidTwitchSourceMessage = 'Enter a Twitch username or Twitch channel/chat URL.';
+            const beamstreamLink = target === 'beamstream' && String(username).includes('/');
             let partiSourceInfo = null;
 
             try {
@@ -4764,6 +4777,15 @@
                 }
                 if (sourceFile) { // Add sourceFile to the data if it was determined
                     sourceData.sourceFile = sourceFile;
+                }
+
+                // Resolve the name before the duplicate check so a pasted popout and a username match.
+                if (target === 'beamstream' && !startup && !initialState.URL && !initialState.url) {
+                    const chatUrl = beamstreamLink ? sourceUrl : await resolveBeamstreamChatUrl(username);
+                    if (chatUrl) {
+                        sourceData.url = chatUrl;
+                        sourceData.isDirectUrl = true;
+                    }
                 }
 
                 // Offer reply-only bot mode on duplicate URL/videoId
@@ -10600,7 +10622,24 @@
                         windowId = await createWindowWSSFromSource(source, tabid);
                     }
                 } else {
-                    if (resolvedTarget === 'ebay') {
+                    // Older Beamstream sources used the display name as the channel path.
+                    if (resolvedTarget === 'beamstream' && !source.isDirectUrl && source.url === `https://beamstream.gg/${source.username}/chat`) {
+                        const { url, username } = source;
+                        const chatUrl = await resolveBeamstreamChatUrl(username);
+                        if (stateManager.getSource(sourceId) !== source || pendingSourceActivations.get(sourceId) !== activationToken) {
+                            return { success: false, error: new Error('Activation canceled') };
+                        }
+                        if (source.target !== 'beamstream' || source.url !== url || source.username !== username) {
+                            throw new Error('The Beamstream channel changed. Activate the source again.');
+                        }
+                        if (chatUrl && chatUrl !== url) {
+                            const popouts = stateManager.getSources({ target: 'beamstream', url: chatUrl });
+                            if (!source.replyOnly && popouts.some(s => !s.replyOnly && (s.vid || (source.autoActivate && s.autoActivate)))) {
+                                throw new Error('This Beamstream chat already has a popout source. Use just one source for this chat.');
+                            }
+                            stateManager.updateSource(sourceId, { url: chatUrl });
+                        }
+                    } else if (resolvedTarget === 'ebay') {
                         const ebayUrl = source.url;
                         await validateEbayLiveEvent(parseEbayLiveInput(ebayUrl));
                         // A stopped, edited or deleted source must not open a
@@ -10982,6 +11021,34 @@
             return candidates[0] || null;
         }
 
+        async function resolveBeamstreamChatUrl(username) {
+            if (typeof username !== 'string' || !/^[\w.-]+$/.test(username)) return;
+            const original = `https://beamstream.gg/${username}/chat`;
+            if (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(username)) return original;
+
+            // Beamstream can assign a UUID as the channel slug. A working slug always takes priority over a display name.
+            const api = 'https://beamstream.gg/api/main/api/v1/channels/';
+            const name = encodeURIComponent(username);
+            try {
+                const channel = await fetchWithDeadline(api + 'resolve?slug=' + name);
+                if (channel.ok) return original;
+                if (channel.status !== 404 || (await channel.json())?.error?.code !== 'CHANNEL_NOT_FOUND') return;
+
+                const search = await fetchWithDeadline(api + 'search?search=' + name);
+                if (!search.ok) return;
+                const results = await search.json();
+                if (!Array.isArray(results)) return;
+                const matches = results.filter(item => item?.name?.toLowerCase() === username.toLowerCase());
+                if (matches.length !== 1) return;
+                const slug = matches[0].slug;
+                if (typeof slug === 'string' && /^[\w.-]+$/.test(slug) && !/^\.+$/.test(slug)) {
+                    return `https://beamstream.gg/${slug}/chat`;
+                }
+            } catch (_) {
+                // Keep the original chat URL if the lookup is unavailable.
+            }
+        }
+
         async function resolvePilledChatUrl(value) {
             const url = parseSourcePageUrl(value);
             if (url?.origin !== 'https://pilled.net' || url.searchParams.get('user')) return value;
@@ -11208,14 +11275,8 @@
                 return false;
             }
 
-            let conf = config.global ? { ...config.global } : {};
-            const configTarget = getConfigTarget(source.target);
-            if (config[configTarget]) conf = { ...conf, ...config[configTarget] };
-
-            // Apply custom user agent if set
+            const conf = getClassicSourceConfig(source);
             if (source.userAgent && source.userAgent !== 'AUTO') {
-                conf.userAgent = source.userAgent;
-                if (source.mockUserAgentData) conf.mockUserAgentData = source.mockUserAgentData;
                 console.log('[CreateClassicWindow] Using custom user agent:', source.userAgent);
             } else {
                 console.log('[CreateClassicWindow] Using AUTO user agent from config:', conf.userAgent);

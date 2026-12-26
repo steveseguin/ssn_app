@@ -3761,7 +3761,7 @@ input:checked + .slider:before {
 #video-restream [data-input-info] select { margin: 4px 0 0; padding: 5px 8px; }
 #video-restream [data-input-info] select:disabled { opacity: .65; }
 #video-restream [data-input-info] { overflow-wrap: anywhere; }
-#video-restream[data-playback-ready="true"] [data-preview-status] { color: var(--success, #76d8a1); }
+#video-restream[data-playback-ready="true"] [data-preview-status]:not([data-standby]) { color: var(--success, #76d8a1); }
 #video-restream .restream-instructions { margin: 0 0 12px; color: var(--text-secondary); line-height: 1.5; }
 #video-restream [data-ffmpeg-error]:not(:empty) { display: block; color: var(--danger, #ff9b90); font-size: 13px; }
 #video-restream [data-ffmpeg-error]:not(:empty) + button { margin: 8px 0 0; }

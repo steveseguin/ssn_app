@@ -14,7 +14,6 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 		playbackAttempts.set(video, video.currentSrc);
 		if (video.paused) video.play().catch(() => {});
 	}, true);
-	const maxBytes = 12 * 1024 * 1024;
 	const otherCodec = mime => /^(?:video|audio)\//i.test(mime) && /webm|vp0?[89]|av01|hvc1|hev1|dvh[1e]|opus|vorbis/i.test(mime);
 	const supported = MediaSource.isTypeSupported;
 	MediaSource.isTypeSupported = function (mime) { return !otherCodec(mime) && supported.call(this, mime); };
@@ -54,6 +53,7 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 	const tracks = { audio: [], video: [] };
 	const publishPending = { audio: null, video: null };
 	let ended = false;
+	let rejoinedLive = false;
 	let completeSince = null;
 	let bufferingSince = 0;
 	// Keep old segment URLs distinct after a player is opened again.
@@ -199,6 +199,8 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 		const buffer = add.call(this, mime), group = this;
 		const kind = /^video\/mp4.*avc[13]/i.test(mime) ? 'video' : /^audio\/mp4.*mp4a/i.test(mime) ? 'audio' : '';
 		if (!kind) return buffer;
+		// A 30-second video segment at 6 Mbps needs about 21.5 MiB across all appends.
+		const maxBytes = (dedicated && kind === 'video' ? 24 : 12) * 1024 * 1024;
 		const append = buffer.appendBuffer;
 		let parts = [], length = 0, offset = 0;
 		function publish(final = false) {
@@ -214,7 +216,7 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 					rows.push(row);
 					// Keep the entire last advertised window available while clients drain the final segment.
 					const maxRows = final ? 11 : 10;
-					const maxMediaBytes = 48 * 1024 * 1024 + (final ? row.media.length : 0);
+					const maxMediaBytes = 4 * maxBytes + (final ? row.media.length : 0);
 					while (rows.length > maxRows || rows.reduce((n, r) => n + r.media.length, 0) > maxMediaBytes) {
 						if (rows.shift().discontinuity) discontinuities[kind]++;
 					}
@@ -244,7 +246,7 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 		return buffer;
 	};
 	// Read by the main process only in this dedicated playback window.
-	window.ssappReadVideoFeed = name => {
+	window.ssappReadVideoFeed = (name, rejoinLive = false) => {
 		const active = program();
 		const player = document.getElementById('movie_player');
 		const ad = player?.classList.contains('ad-showing');
@@ -276,6 +278,20 @@ module.exports = function installFeed(id, preferredHeight = 0, dedicated = false
 		} else if (!active || active.group !== currentGroup || !tracks.audio.length || !tracks.video.length) return { pending: reason };
 		const video = tracks.video.at(-1), audio = tracks.audio.at(-1);
 		if (name === 'index.m3u8') {
+			// After an automatic reload YouTube can start in the DVR archive. Use
+			// its own live button before the reader waits for fresh segments.
+			if (rejoinLive && !rejoinedLive && dedicated && playable && !current.paused && !current.seeking) {
+				const liveButton = player.querySelector('button.ytp-live-badge:enabled:not(.ytp-live-badge-is-livehead)');
+				if (liveButton) {
+					rejoinedLive = true;
+					liveButton.click();
+					// Flush the unfinished fragments before clearing the old playlist.
+					// Even the first segment advertised to a new reader must be live.
+					for (const publish of Object.values(publishPending)) publish?.();
+					clearTracks();
+					return { rejoiningLive: true };
+				}
+			}
 			const peak = rows => Math.ceil(Math.max(...rows.map(row => row.media.length * 8 / row.duration)));
 			const bandwidth = peak(tracks.audio) + peak(tracks.video);
 			return { audioSequence: audio.number, videoSequence: video.number,
