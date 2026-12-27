@@ -2135,6 +2135,19 @@ button.group-control {
   width: 100%;
 }
 
+#youtubeOwnerAccessModal [hidden] {
+  display: none !important;
+}
+
+.youtube-owner-modal .youtube-policy {
+  font-size: 0.83em;
+  line-height: 1.5;
+}
+
+.youtube-owner-modal .youtube-policy a {
+  white-space: nowrap;
+}
+
 .youtube-owner-access-options {
   display: flex;
   gap: 24px;

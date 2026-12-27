@@ -36,6 +36,13 @@ const ownerTokenRefreshes = new Map();
 const ownerChatPreparations = new Map();
 const verifiedOwnerChats = new WeakMap();
 const ownerAuthStore = new Store({ name: "youtube-owner-auth" });
+const OWNER_POLICY_KEY = "youtubePolicyAccepted";
+
+function requireOwnerAgreement() {
+    if (ownerAuthStore.get(OWNER_POLICY_KEY) !== true) {
+        throw new Error("Open Manage Sign-In to continue with your saved YouTube account.");
+    }
+}
 
 let activeSession = null;
 let activeOwnerAuth = null;
@@ -576,6 +583,7 @@ function waitForWebContentsLoad(webContents, loadUrl, timeoutMs = YOUTUBE_WSS_TO
 }
 
 async function seedYouTubeWebSocketTokenStore(options = {}) {
+    requireOwnerAgreement();
     const tokenStoreUrl = String(options.tokenStoreUrl || "").trim();
     if (!isYouTubeWebSocketTokenStoreUrl(tokenStoreUrl)) {
         return { success: false, skipped: true, reason: "missing_or_invalid_token_store_url" };
@@ -614,6 +622,8 @@ async function seedYouTubeWebSocketTokenStore(options = {}) {
                     accessLevel: ${JSON.stringify(accessLevel)},
                     authSource: ${JSON.stringify(authSource)}
                 };
+                // The owner already agreed in the app before this chat session was prepared.
+                localStorage.setItem('youtubePolicyAccepted', '1');
                 if (window.SSYouTubeAuthStore && typeof window.SSYouTubeAuthStore.seed === 'function') {
                     const seeded = window.SSYouTubeAuthStore.seed(payload);
                     return {
@@ -771,6 +781,7 @@ async function fetchOwnerChannels(accessToken, signal) {
 }
 
 async function startYouTubeOwnerAuth(payload = {}, dependencies = {}) {
+    requireOwnerAgreement();
     prunePendingOwnerAuth();
     ensureOwnerTokenStorageAvailable();
     const requestedScopes = payload.accessLevel === "admin"
@@ -919,6 +930,7 @@ async function getOwnerAccessToken(authRef, rejectedToken) {
     const auths = getStoredOwnerAuths();
     let record = auths[authRef];
     if (!record) throw new Error("YouTube owner sign-in was not found. Please sign in again.");
+    requireOwnerAgreement();
     if (!record.expiresAt || record.expiresAt <= Date.now() + 60000 ||
         (rejectedToken && revealSecret(record.accessToken) === rejectedToken)) {
         let refresh = ownerTokenRefreshes.get(authRef);
@@ -1206,7 +1218,9 @@ function clearYouTubeOwnerAuth(payload = {}) {
 }
 
 async function revokeYouTubeOwnerAccess(record) {
+    const historyHelp = 'Saved chat stays on this device. To clear it for all sources, choose "Switch to full mode" if shown, then go to Settings > Chat history & storage > local message database > Delete All History.';
     const token = revealSecret(record.refreshToken) || revealSecret(record.accessToken);
+    let revoked = false;
     if (token) {
         try {
             const response = await fetch("https://oauth2.googleapis.com/revoke", {
@@ -1215,13 +1229,21 @@ async function revokeYouTubeOwnerAccess(record) {
                 redirect: "error",
                 signal: AbortSignal.timeout(YOUTUBE_API_TIMEOUT_MS)
             });
-            if (response.ok) return;
+            revoked = response.ok;
         } catch (_) { }
+    }
+    if (revoked) {
+        return dialog.showMessageBox({
+            type: "info",
+            message: "YouTube access revoked",
+            detail: historyHelp,
+            buttons: ["Done"]
+        });
     }
     const choice = await dialog.showMessageBox({
         type: "warning",
         message: "Signed out here. Google access removal could not be confirmed.",
-        detail: "Check your Google Account and remove the app's access if it is still listed.",
+        detail: "Check your Google Account and remove the app's access if it is still listed.\n\n" + historyHelp,
         buttons: ["Open Google Account", "Close"],
         cancelId: 1
     });
@@ -1285,6 +1307,14 @@ async function refreshYouTubeOAuthToken(payload = {}) {
 }
 
 function setupYouTubeOAuthHandler(options = {}) {
+    if (ipcMain.listenerCount("youtube-owner-policy") === 0) {
+        ipcMain.handle("youtube-owner-policy", (event, { accept, authRef } = {}) => {
+            assertMainAppOwnerAuthCaller(event);
+            if (accept === true) ownerAuthStore.set(OWNER_POLICY_KEY, true);
+            const accepted = ownerAuthStore.get(OWNER_POLICY_KEY) === true;
+            return { accepted, needsAgreement: !accepted && !!getStoredOwnerAuths()[authRef] };
+        });
+    }
     if (ipcMain.listenerCount("youtube-oauth") === 0) {
         ipcMain.handle('youtube-oauth', async (_event, payload = {}) => {
             if (activeSession && typeof activeSession.fail === 'function') {

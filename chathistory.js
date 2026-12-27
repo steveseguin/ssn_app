@@ -223,6 +223,8 @@ function historyHandle(message) {
 
 function messageMatchesFilters(message, activeFilters = filters) {
     if (!message) return false;
+    const retention = window.SSNChatRetention;
+    if (retention?.isYouTubeApiExpired?.(message)) return false;
 
     if (activeFilters.search) {
         const term = activeFilters.search;
@@ -852,13 +854,10 @@ function loadAllMessagesMatchingFilters(activeFilters) {
     });
 }
 
-// The packaged history page uses the same local bundle as its viewer actions.
-// This page bypasses the shared export code. Recheck older rows against current
-// opt-outs before formatting any download, even when those rows remain visible.
-async function filterHistoryExport(rows) {
-    if (!localStorage.getItem('ssn.chatRetention.v1')) return rows;
+// The direct desktop page reads the database without the background history filters.
+async function loadHistoryRetention(config) {
     if (!window.SSNChatRetention) {
-        const config = await window.ssappHistoryNotes({ op: 'init' });
+        if (!config) config = await window.ssappHistoryNotes({ op: 'init' });
         if (!config.script) throw new Error('Chat retention rules are unavailable.');
         await new Promise((resolve, reject) => {
             const script = document.createElement('script');
@@ -868,7 +867,13 @@ async function filterHistoryExport(rows) {
             document.head.appendChild(script);
         });
     }
-    const retention = window.SSNChatRetention;
+    return window.SSNChatRetention;
+}
+
+// Recheck viewer opt-outs before formatting any download.
+async function filterHistoryExport(rows) {
+    if (!localStorage.getItem('ssn.chatRetention.v1')) return rows;
+    const retention = await loadHistoryRetention();
     const version = retention.version;
     const filtered = await retention.filterRows(rows);
     if (version !== retention.version) throw new Error('Chat logging preferences changed. Restart the export.');
@@ -1062,20 +1067,22 @@ exportTimeframe.addEventListener('change', function () {
     dateFilterContainer.style.display = this.value === 'custom' ? 'inline-flex' : 'none';
 });
 
-initDatabase()
+async function loadHistoryTools() {
+    if (!window.ssappHistoryNotes) return;
+    const config = await window.ssappHistoryNotes({ op: 'init' });
+    if (!config.script) return;
+    const script = document.createElement('script');
+    script.onload = () => HistoryActions.mount(config);
+    script.src = config.script;
+    document.head.appendChild(script);
+    await loadHistoryRetention(config);
+}
+
+loadHistoryTools().catch(error => console.warn('Could not load history tools:', error))
+    .then(initDatabase)
     .then(result => {
         db = result;
         setDefaultExportDates();
         return resetAndLoadMessages();
     })
     .catch(error => console.error('Error initializing app:', error));
-
-if (window.ssappHistoryNotes) {
-    window.ssappHistoryNotes({ op: 'init' }).then(config => {
-        if (!config.script) return;
-        const script = document.createElement('script');
-        script.onload = () => HistoryActions.mount(config);
-        script.src = config.script;
-        document.head.appendChild(script);
-    }).catch(() => {});
-}
