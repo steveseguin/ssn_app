@@ -807,14 +807,28 @@ function shouldUseTransparentWindowForUrl(url) {
     );
 }
 
-function isGameplayChat(url, features) {
-    return /(?:^|,)\s*ssngamechat=1(?:,|$)/.test(features) && hasUrlSearchParam(url, 'transparent') &&
-        (isSocialStreamRemoteUrl(url) || url.startsWith('file:')) &&
-        /\/(?:themes\/(?:compact-(?:clean|classic|glass)|vertical-chat)|stream-chat)\.html$/.test(getUrlPathForMatch(url));
+function getGameplayChatMode(url, features) {
+    if (!/(?:^|,)\s*ssngamechat=1(?:,|$)/.test(features) || !hasUrlSearchParam(url, 'transparent') ||
+        !(isSocialStreamRemoteUrl(url) || url.startsWith('file:')) ||
+        !/\/(?:themes\/(?:compact-(?:clean|classic|glass)|vertical-chat)|stream-chat)\.html$/.test(getUrlPathForMatch(url))) return null;
+    return /(?:^|,)\s*ssnclickthrough=1(?:,|$)/.test(features) ? 'click-through' : 'interactive';
 }
 
-function enableGameplayChat(view, url) {
+function enableGameplayChat(view, url, mode) {
     view.setAlwaysOnTop(true);
+    if (mode === 'click-through') {
+        view.gameplayClickThrough = true;
+        setPopupUnclickableForWindow(view, true);
+        // Let the normal focus handler restore clicks when the user switches back.
+        if (isWaylandSession()) {
+            // Wayland cannot show an inactive window. Ignore only the initial focus.
+            view.gameplayOpening = true;
+            view.once('blur', () => { view.gameplayOpening = false; });
+            view.show();
+        } else {
+            view.showInactive();
+        }
+    }
     // The frame has no title bar. Leave message text available for the
     // existing right-click menu, including per-window click-through.
     view.webContents.on('dom-ready', () => {
@@ -4071,7 +4085,7 @@ function clearUserSessionPersistence(sessionName) {
             console.warn('[History] Unable to clear notes for the removed session.');
         }
     }
-    USER_SESSION_PERSISTED_STORE_KEYS.forEach((key) => {
+    USER_SESSION_PERSISTED_STORE_KEYS.concat('gameplayClickThrough').forEach((key) => {
         try {
             deleteUserSessionStoreValue(key, sessionName);
         } catch (_) { }
@@ -5146,6 +5160,41 @@ ipcMain.handle('socialstream:resolve-cache-url', async (_event, relativePath, op
         console.error('Failed to resolve Social Stream Ninja cache file:', error);
         return { success: false, error: error && error.message ? error.message : 'UNKNOWN' };
     }
+});
+
+function isGameplaySettingsFrame(contents, frame) {
+    if (!frame || frame.detached || !mainWindow || mainWindow.isDestroyed()) return false;
+    if (contents.session !== session.fromPartition(getUserSessionPartitionName(currentSessionName))) return false;
+    if (contents === mainWindow.webContents) {
+        return frame.parent === contents.mainFrame && matchesSocialStreamPagePath(frame.url, 'popup') &&
+            (isSocialStreamRemoteUrl(frame.url) || frame.url.startsWith('file:'));
+    }
+    return frame === contents.mainFrame && isSocialStreamRemoteUrl(frame.url) &&
+        matchesSocialStreamPagePath(frame.url, 'docs/overlay-gallery');
+}
+
+ipcMain.handle('ssapp:gameplay-click-through', (event, preset, enabled) => {
+    if (!isGameplaySettingsFrame(event.sender, event.senderFrame)) return false;
+    // Store just the preset ID, never the overlay link or session.
+    if (typeof preset !== 'string' || preset.length > 128 ||
+        !/^(?:themes\/(?:compact-(?:clean|classic|glass)|vertical-chat)|stream-chat)\.html(?:\?(?:ultra|style=[\w-]+))?$/.test(preset)) return false;
+    const selected = new Set(getUserSessionStoreValue('gameplayClickThrough', []));
+    if (typeof enabled === 'boolean' && enabled !== selected.has(preset)) {
+        if (enabled) selected.add(preset);
+        else selected.delete(preset);
+        setUserSessionStoreValue('gameplayClickThrough', [...selected]);
+        // The settings iframe doesn't always regain focus when the gallery closes.
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
+            const contents = win.webContents;
+            if (contents === event.sender) continue;
+            const frames = win === mainWindow ? contents.mainFrame.frames : [contents.mainFrame];
+            for (const frame of frames) {
+                if (isGameplaySettingsFrame(contents, frame)) frame.send('ssapp:gameplay-click-through-changed');
+            }
+        }
+    }
+    return selected.has(preset);
 });
 
 ipcMain.handle('ssapp:apply-chat-preset', async (event, preset, design) => {
@@ -11510,9 +11559,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 }
             }
 
+            const gameplay = getGameplayChatMode(url, features);
+            if (gameplay === 'click-through') config.show = false;
             const view = new BrowserWindow(config);
             if (historyOwner) historyEditors.set(view.webContents, { ...historyOwner, url: directHistory ? localHistoryUrl : url });
-            if (isGameplayChat(url, features)) enableGameplayChat(view, url);
+            if (gameplay) enableGameplayChat(view, url, gameplay);
 
             if (process.platform === "win32" && restoredWindowBounds) {
                 const applyDesiredBounds = () => {
@@ -11531,7 +11582,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             // Workaround for Electron 36 frameless window titlebar issue
             if (!frame && APPLY_WIN_FRAMELESS_WORKAROUND) {
                 // Show the window immediately but apply fixes
-                view.show();
+                if (gameplay !== 'click-through') view.show();
 
                 // Apply initial fix after a short delay
                 setTimeout(() => {
@@ -20278,10 +20329,12 @@ app.on("ready", () => {
                 overrideBrowserWindowOptions.height = bounds.height;
                 overrideBrowserWindowOptions.webPreferences.preload = path.join(__dirname, 'preload.js');
             }
-            if (isGameplayChat(url, features) && isSocialStreamRemoteUrl(contents.getURL()) &&
+            const gameplay = getGameplayChatMode(url, features);
+            if (gameplay && isSocialStreamRemoteUrl(contents.getURL()) &&
                 matchesSocialStreamPagePath(contents.getURL(), 'docs/overlay-gallery')) {
+                if (gameplay === 'click-through') overrideBrowserWindowOptions.show = false;
                 contents.once('did-create-window', (view, details) => {
-                    if (details.url === url) enableGameplayChat(view, url);
+                    if (details.url === url) enableGameplayChat(view, url, gameplay);
                 });
             }
             return {
@@ -20314,9 +20367,10 @@ app.on("ready", () => {
             try {
                 // Check if window still exists and is not destroyed
                 if (win && !win.isDestroyed() && win.isFocused()) {
-                    if ((popupUnclickableEnabled && win !== mainWindow) || win.heartRateClickThrough === true) {
+                    if ((popupUnclickableEnabled && win !== mainWindow) || win.heartRateClickThrough === true || win.gameplayOpening) {
                         return;
                     }
+                    if (win.gameplayClickThrough) win.mouseEvent = false;
                     win.setIgnoreMouseEvents(false);
                 }
             } catch (e) {

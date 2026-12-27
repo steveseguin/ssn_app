@@ -884,6 +884,19 @@ const ssappLocalModelBridge = {
 	}
 };
 
+if ((!process.isMainFrame && /\/popup(?:\.html)?$/.test(location.pathname) &&
+	(location.protocol === 'file:' || ['socialstream.ninja', 'beta.socialstream.ninja', 'cache.socialstream.ninja'].includes(location.hostname))) ||
+	(process.isMainFrame && /\/docs\/overlay-gallery\.html$/.test(location.pathname) &&
+	['https://socialstream.ninja', 'https://beta.socialstream.ninja'].includes(location.origin))) {
+	const gameplayClickThrough = (preset, enabled) => {
+		if (enabled !== undefined && !navigator.userActivation.isActive) return Promise.resolve(false);
+		return ipcRenderer.invoke('ssapp:gameplay-click-through', preset, enabled);
+	};
+	ipcRenderer.on('ssapp:gameplay-click-through-changed', () => window.dispatchEvent(new Event('ssapp-gameplay-changed')));
+	if (process.contextIsolated) contextBridge.exposeInMainWorld('ssappGameplayClickThrough', gameplayClickThrough);
+	else window.ssappGameplayClickThrough = gameplayClickThrough;
+}
+
 const xLiveBridge = process.argv.includes('--ssapp-x-live') && process.isMainFrame ? {
 	xLiveSignIn: (action, url) => ipcRenderer.invoke('x-live-sign-in', action, url)
 } : {};
