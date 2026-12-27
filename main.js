@@ -22008,7 +22008,7 @@ function createMenu() {
                             'Where does it go?\n' +
                             '  Cloudflare (ssapp-error-logger.vdo.workers.dev) — only the developer can access it.\n\n' +
                             'How long is it kept?\n' +
-                            '  Reports are automatically deleted after 30 days.\n\n' +
+                            '  Reports are automatically deleted after approximately 30 days.\n\n' +
                             'You can turn this off at any time from the Help menu.'
                     });
                     if (response !== 0) {
