@@ -7,35 +7,40 @@ const { RESTREAM_COMMANDS } = require('./restream-control');
 const { DESKTOP_COMMANDS, validDesktopRequest } = require('./desktop-controls');
 const { HumanControlService, HUMAN_COMMANDS, HUMAN_CONTROL_CAPABILITY } = require('./human-control-service');
 
-const CONTROL_API_VERSION = '1.11.0';
+const CONTROL_API_VERSION = '1.12.0';
 const DEFAULT_COMMAND_TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_OPERATIONS = 200;
 const MAX_EVENTS = 500;
+const sourceFilters = { target: 'string?', groupId: 'string?', status: 'string?', activeOnly: 'boolean?' };
 
 const COMMAND_DEFINITIONS = Object.freeze({
 	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS, ...DESKTOP_COMMANDS }).map(([action, command]) => [action, {
 		...definition(command.description, command.readOnly ? 'read-only' : 'mutating', {}, !command.readOnly,
-			DESKTOP_COMMANDS[action] ? '0.4.73' : RESTREAM_COMMANDS[action] ? command.minimumSsappVersion || '0.4.67' :
+			DESKTOP_COMMANDS[action] ? command.minimumSsappVersion || '0.4.73' : RESTREAM_COMMANDS[action] ? command.minimumSsappVersion || '0.4.67' :
 				HUMAN_COMMANDS[action] ? '0.4.40' : EXPORT_COMMANDS[action] ? '0.4.39' : '0.4.38'),
 		inputSchema: command.schema,
 	}])),
 	getCapabilities: definition('Discover commands, schemas, settings, and version compatibility.', 'read-only', {}),
 	getWorkflowTriggers: definition('List enabled, named Stream Deck / API Event Flow triggers.', 'read-only', {}, false, '0.4.73'),
-	getSources: definition('List normalized sources.', 'read-only', { filters: 'object?' }),
+	getSources: definition('List normalized sources.', 'read-only', sourceFilters),
 	getSource: definition('Get one source by stable ID.', 'read-only', { sourceId: 'string' }),
 	getSettings: definition('Get approved settings and definitions.', 'read-only', { keys: 'string[]?' }),
 	getOperation: definition('Get a completed or pending operation.', 'read-only', { operationId: 'string' }),
-	addSource: definition('Add an inactive source.', 'mutating', { target: 'string', username: 'string?', url: 'http-url?', idempotencyKey: 'string?' }),
+	addSource: definition('Add an inactive source.', 'mutating', {
+		target: 'string', username: 'string?', url: 'http-url?', videoId: 'string?', connectionMode: 'string?',
+		isVisible: 'boolean?', isMuted: 'boolean?', autoActivate: 'boolean?', replyOnly: 'boolean?',
+		accountRole: 'string?', customSession: 'string?', idempotencyKey: 'string?',
+	}),
 	updateSource: definition('Update approved properties on an inactive source.', 'mutating', { sourceId: 'string', updates: 'object' }),
 	removeSource: definition('Stop and remove a source.', 'destructive', { sourceId: 'string', confirm: 'boolean' }, true),
 	updateSettings: definition('Update approved settings.', 'mutating', { settings: 'object' }),
 	startSource: definition('Start one source.', 'mutating', { sourceId: 'string' }),
 	stopSource: definition('Stop one source.', 'disruptive', { sourceId: 'string' }),
 	restartSource: definition('Stop and start one source.', 'disruptive', { sourceId: 'string', confirm: 'boolean' }, true),
-	startAllSources: definition('Start sources matching optional filters.', 'mutating', { filters: 'object?' }),
-	stopAllSources: definition('Stop sources matching optional filters.', 'disruptive', { confirm: 'boolean' }, true),
-	restartAllSources: definition('Reload sources matching optional filters.', 'disruptive', { confirm: 'boolean' }, true),
+	startAllSources: definition('Start sources matching optional filters.', 'mutating', sourceFilters),
+	stopAllSources: definition('Stop sources matching optional filters.', 'disruptive', { ...sourceFilters, confirm: 'boolean' }, true),
+	restartAllSources: definition('Reload sources matching optional filters.', 'disruptive', { ...sourceFilters, confirm: 'boolean' }, true),
 	setSourceMute: definition('Set source mute state.', 'mutating', { sourceId: 'string', isMuted: 'boolean' }),
 	toggleSourceMute: definition('Toggle source mute state.', 'mutating', { sourceId: 'string' }),
 	setSourceVisibility: definition('Set source-window visibility.', 'mutating', { sourceId: 'string', isVisible: 'boolean' }),
@@ -283,6 +288,19 @@ function createControlApiRouter(options = {}) {
 		if (!definition) return { ok: false, error: { code: 'UNSUPPORTED_ACTION', message: 'Unsupported control action.' } };
 		if (definition.confirmationRequired && (!command.value || command.value.confirm !== true)) {
 			return { ok: false, error: { code: 'CONFIRMATION_REQUIRED', message: `${command.action} requires confirm: true.` } };
+		}
+		// Older capabilities advertised a nested filters object. Never silently broaden
+		// a bulk operation when a client sends that shape or supplies conflicting filters.
+		if (['getSources', 'startAllSources', 'stopAllSources', 'restartAllSources'].includes(command.action) &&
+			command.value && Object.hasOwn(command.value, 'filters')) {
+			const { filters, ...fields } = command.value;
+			if (!filters || typeof filters !== 'object' || Array.isArray(filters) ||
+				Object.entries(filters).some(([key, item]) => !Object.hasOwn(sourceFilters, key) ||
+					(key === 'activeOnly' ? typeof item !== 'boolean' : typeof item !== 'string' || !item.trim()) ||
+					(Object.hasOwn(fields, key) && fields[key] !== item))) {
+				return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Use unambiguous target, groupId, status or activeOnly filters.' } };
+			}
+			command = { ...command, value: { ...fields, ...filters } };
 		}
 		if (Object.hasOwn(DESKTOP_COMMANDS, command.action) && !validDesktopRequest(command.action, command.value ?? {})) {
 			return { ok: false, error: { code: 'INVALID_VALUE', message: 'Check the fields for this operation in capabilities.' } };

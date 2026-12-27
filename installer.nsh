@@ -370,13 +370,14 @@ FunctionEnd
 
 !macro customInstall
     !insertmacro AddInstallerHelperFiles
-    IfSilent 0 +6
+    IfSilent 0 apply_path_choice
     ClearErrors
     ReadRegStr $0 HKCU "${SSAPP_REG_KEY}" "PathEntry"
     IfErrors 0 +2
         StrCpy $0 ""
     StrCmp $0 "" +2 0
         StrCpy $AddToPathSelection 1
+    apply_path_choice:
     Push "install"
     Call RunPathHelper
     DetailPrint "Saving your local text-to-speech voice choice..."

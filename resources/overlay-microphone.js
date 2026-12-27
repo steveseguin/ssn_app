@@ -4,7 +4,19 @@ const { BrowserWindow } = require('electron');
 const path = require('path');
 const WebSocket = require('ws');
 
-let window;
+let window, control;
+exports.execute = async function (action, value) {
+    if (action === 'controlOverlayMicrophone') {
+        if (value.confirm !== true) return { ok: false, error: { code: 'CONFIRMATION_REQUIRED', message: 'Confirm microphone controls.' } };
+        if (value.operation === 'open') exports.open();
+    }
+    if (control) return control(value);
+    if (action === 'getOverlayMicrophone' || value.operation === 'stop') {
+        return { ok: true, payload: { open: false, phase: 'off', clients: 0, microphone: null, inputs: [] } };
+    }
+    return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Open Overlay microphone first.' } };
+};
+
 exports.open = function () {
     if (window && !window.isDestroyed()) {
         if (window.isMinimized()) window.restore();
@@ -71,8 +83,30 @@ exports.open = function () {
         }
     });
     web.ipc.on('overlay-mic:stop', event => { if (trusted(event)) stop(); });
-    web.on('did-start-navigation', (event, url, inPage, main) => { if (main && !inPage) stop(); });
+    web.on('did-start-navigation', event => {
+        if (event.isMainFrame && !event.isSameDocument) stop();
+    });
     web.on('render-process-gone', stop);
-    win.once('closed', () => { stop(); window = null; });
-    win.loadFile(page);
+    win.once('closed', () => { stop(); window = null; control = null; });
+    const loaded = win.loadFile(page).then(() => true, () => false);
+    control = async value => {
+        const unavailable = { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Reopen Overlay microphone.' } };
+        if (!await loaded || web.isDestroyed() || web.isCrashed() || !address || web.getURL() !== address) return unavailable;
+        return new Promise(resolve => {
+            const reply = 'overlay-mic:reply:' + require('node:crypto').randomUUID();
+            const timer = setTimeout(() => finish(unavailable), 3000);
+            function finish(result) {
+                clearTimeout(timer);
+                if (!web.isDestroyed()) web.ipc.removeListener(reply, receive);
+                resolve(result);
+            }
+            function receive(event, result) {
+                if (!trusted(event)) return;
+                if (result.ok) result.payload.clients = server?.clients.size || 0;
+                finish(result);
+            }
+            web.ipc.on(reply, receive);
+            web.send('overlay-mic:control', reply, value);
+        });
+    };
 };

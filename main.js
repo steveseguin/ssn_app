@@ -2694,6 +2694,16 @@ function readBodyLimited(req, maxBytes = 1048576) {
     });
 }
 
+function heartRateOptions() {
+    return {
+        store, validateSavedBounds, applyPlatformWindowCompatibility,
+        clickThrough: (win, enabled) => {
+            win.heartRateClickThrough = enabled;
+            setPopupUnclickableForWindow(win, enabled || popupUnclickableEnabled);
+        }
+    };
+}
+
 function setupRemoteControlServer() {
     if (!remoteControlEnabled) {
         return;
@@ -2702,6 +2712,30 @@ function setupRemoteControlServer() {
     const executeControlCommand = async (command, humanGuard, approval) => {
         const action = command && typeof command.action === 'string' ? command.action : '';
         const value = command && command.value && typeof command.value === 'object' ? command.value : {};
+        if (action === 'getHeartRate') return require('./resources/heart-rate').getHeartRate();
+        if (action === 'controlHeartRate') {
+            if (headlessControlEnabled && value.operation === 'showGame') {
+                return { ok: false, error: { code: 'STATE_CONFLICT', message: 'The gameplay overlay needs a visible desktop.' } };
+            }
+            return require('./resources/heart-rate').controlHeartRate(value, heartRateOptions());
+        }
+        if (action === 'getOverlayMicrophone' || action === 'controlOverlayMicrophone') {
+            return require('./resources/overlay-microphone').execute(action, value);
+        }
+        if (action === 'getDesktopUpdates' || action === 'controlDesktopUpdates') {
+            return require('./resources/desktop-update-controls').executeDesktopUpdateCommand(desktopUpdater, action, value, app.getVersion());
+        }
+        if (action === 'getChatHistory' || action === 'controlChatHistory') return runChatHistoryControl(action, value);
+        if (action === 'getSourceGroups' || action === 'updateSourceGroup') {
+            const wc = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+            if (wc && !wc.isDestroyed() && isSourceListUrl(wc.getURL())) {
+                try {
+                    const result = await wc.executeJavaScript(`window.SSAppStreamDeckBridge?.localSourceGroups(${JSON.stringify(action)}, ${JSON.stringify(value)})`);
+                    if (result) return result;
+                } catch (_) {}
+            }
+            return { ok: false, error: { code: 'TARGET_UNAVAILABLE', message: 'Check the source groups in Sources and Settings.' } };
+        }
         if (action === 'getChromeChat' || action === 'stopChromeChatTab') {
             if (action === 'stopChromeChatTab') {
                 if (!chromeChat.list().some(tab => tab.id === value.tabId && tab.host === value.host)) {
@@ -3920,18 +3954,20 @@ function historySettingsFrame(event) {
             || (Argv.filesource && frame.url.startsWith(String(Argv.filesource)))) ? frame : null;
 }
 
-function registerHistorySnapshot(frame, url) {
+function registerHistorySnapshot(frame, url, base) {
     if (!frame || typeof url !== 'string' || !url.startsWith('blob:') || url.length > 512
         || new URL(url).origin !== new URL(frame.url).origin) return false;
-    historySnapshots.set(url, { room: normalizeStreamIdValue(cachedState.streamID), session: currentSessionName });
+    historySnapshots.set(url, {
+        room: normalizeStreamIdValue(cachedState.streamID), session: currentSessionName,
+        historyPage: new URL('./chathistory.html', base || frame.url).href
+    });
     setTimeout(() => historySnapshots.delete(url), 15000).unref();
     return true;
 }
 
 ipcMain.handle('history:register', (event, url) => registerHistorySnapshot(historySettingsFrame(event), url));
 
-ipcMain.handle('history:open', async (event, unlimited) => {
-    const settings = historySettingsFrame(event);
+async function openHistorySnapshot(settings, unlimited) {
     const background = getAutomationBackground();
     if (!settings || !background) throw new Error('Chat history is not ready. Try again.');
     const sessionName = currentSessionName;
@@ -3942,11 +3978,35 @@ ipcMain.handle('history:open', async (event, unlimited) => {
         module.createHistoryUrl(${JSON.stringify(base)}, ${unlimited === true}))`);
     const url = blob + '#ssapp-history';
     if (sessionName !== currentSessionName || room !== normalizeStreamIdValue(cachedState.streamID)
-        || background !== getAutomationBackground() || !registerHistorySnapshot(background, url)) {
+        || background !== getAutomationBackground() || !registerHistorySnapshot(background, url, base)) {
         throw new Error('The chat session changed. Reopen Chat History.');
     }
     await background.executeJavaScript('void window.open(' + JSON.stringify(url) + ', "_blank")');
+    return url;
+}
+
+ipcMain.handle('history:open', async (event, unlimited) => {
+    await openHistorySnapshot(historySettingsFrame(event), unlimited);
 });
+
+function runChatHistoryControl(action, value) {
+    const sender = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+    const settings = sender && !sender.isDestroyed() && isSourceListUrl(sender.getURL())
+        && sender.mainFrame.frames.find(senderFrame => !senderFrame.detached && historySettingsFrame({ sender, senderFrame }));
+    const background = getAutomationBackground();
+    const sessionName = currentSessionName;
+    const room = normalizeStreamIdValue(cachedState.streamID);
+    return require('./resources/history-controls').runChatHistoryControl(action, value, {
+        settings, background, openHistorySnapshot,
+        active: () => sessionName === currentSessionName && room === normalizeStreamIdValue(cachedState.streamID)
+            && background === getAutomationBackground(),
+        getOwner(wc) {
+            const owner = historyEditors.get(wc);
+            if (owner?.historyPage && owner.session === sessionName && owner.room === room
+                && wc.session === session.fromPartition(getUserSessionPartitionName(sessionName))) return owner;
+        }
+    });
+}
 
 ipcMain.handle('history:notes', async (event, request = {}) => {
     const owner = historyEditors.get(event.sender);
@@ -5357,9 +5417,10 @@ function loadWindowState(url, isMainWindow = false) {
 /**
  * Validate that saved window bounds are still visible on a connected display.
  * @param {object} savedState - The saved window state with x, y, width, height
+ * @param {number} [minVisiblePx=100] - Minimum visible area per axis for compact overlays
  * @returns {object|null} - Validated bounds object, or null if position is off-screen
  */
-function validateSavedBounds(savedState) {
+function validateSavedBounds(savedState, minVisiblePx = 100) {
     if (!savedState || savedState.x === null || savedState.y === null) {
         return null;
     }
@@ -5381,10 +5442,6 @@ function validateSavedBounds(savedState) {
         height: Math.max(1, savedState.height || 600)
     };
 
-    // Check if at least part of the window would be visible on any display
-    // We require at least 100px of the window to be on-screen
-    const minVisiblePx = 100;
-
     for (const display of orderedDisplays) {
         const db = display.bounds;
         const overlapX = Math.max(0, Math.min(bounds.x + bounds.width, db.x + db.width) - Math.max(bounds.x, db.x));
@@ -5396,7 +5453,7 @@ function validateSavedBounds(savedState) {
             // Clamp saved bounds into the display work area so reopened windows stay fully reachable.
             const workArea = getDisplayWorkAreaBounds(display);
             bounds.width = Math.min(Math.max(bounds.width, 100), workArea.width);
-            bounds.height = Math.min(Math.max(bounds.height, 100), workArea.height);
+            bounds.height = Math.min(Math.max(bounds.height, minVisiblePx), workArea.height);
             const maxX = workArea.x + Math.max(workArea.width - bounds.width, 0);
             const maxY = workArea.y + Math.max(workArea.height - bounds.height, 0);
             bounds.x = Math.max(workArea.x, Math.min(bounds.x, maxX));
@@ -7248,7 +7305,7 @@ function setPopupUnclickableForWindow(win, enabled) {
 function applyPopupUnclickableStateToWindows(enabled) {
     const windows = BrowserWindow.getAllWindows();
     for (const win of windows) {
-        setPopupUnclickableForWindow(win, enabled);
+        setPopupUnclickableForWindow(win, enabled || win.heartRateClickThrough === true);
     }
 }
 
@@ -20257,7 +20314,7 @@ app.on("ready", () => {
             try {
                 // Check if window still exists and is not destroyed
                 if (win && !win.isDestroyed() && win.isFocused()) {
-                    if (popupUnclickableEnabled && win !== mainWindow) {
+                    if ((popupUnclickableEnabled && win !== mainWindow) || win.heartRateClickThrough === true) {
                         return;
                     }
                     win.setIgnoreMouseEvents(false);
@@ -21509,6 +21566,10 @@ function createMenu() {
                 {
                     label: 'Overlay microphone',
                     click: () => require('./resources/overlay-microphone').open()
+                },
+                {
+                    label: 'Heart rate overlay',
+                    click: () => require('./resources/heart-rate').open(heartRateOptions())
                 },
                 {
                     label: 'Local AI / Automation',

@@ -5163,6 +5163,14 @@
             }
         }
 
+        function setGroupAutoActivate(group, enabled) {
+            stateManager.updateGroup(group.id, { autoActivate: enabled });
+            if (group.target === "youtube" || group.target === "youtubeshorts") {
+                if (enabled) startYouTubeGroupAutoCheck(group.id);
+                else stopYouTubeGroupAutoCheck(group.id);
+            }
+        }
+
         function setupGroupControls(groupHeaderElement) {
             if (!groupHeaderElement) return;
             const groupId = groupHeaderElement.dataset.groupId;
@@ -5219,18 +5227,7 @@
                     autoActivateCheckbox.closest('.auto-activate-toggle').title = 'Check this channel automatically, including after restarting SSApp.';
                 }
                 autoActivateCheckbox.checked = group.autoActivate;
-                autoActivateCheckbox.onchange = () => {
-                    stateManager.updateGroup(groupId, { autoActivate: autoActivateCheckbox.checked });
-
-                    // Start or stop auto-checking for YouTube groups
-                    if (group.target === "youtube" || group.target === "youtubeshorts") {
-                        if (autoActivateCheckbox.checked) {
-                            startYouTubeGroupAutoCheck(groupId);
-                        } else {
-                            stopYouTubeGroupAutoCheck(groupId);
-                        }
-                    }
-                };
+                autoActivateCheckbox.onchange = () => setGroupAutoActivate(group, autoActivateCheckbox.checked);
             }
 
             const settingsBtn = groupHeaderElement.querySelector('.settings-btn');
@@ -5263,14 +5260,14 @@
             }
         }
 
-        function toggleGroupVisibility(buttonElement) {
+        function toggleGroupVisibility(buttonElement, visible) {
             const groupElement = buttonElement.closest('[data-is-group-header="true"]');
             const groupId = groupElement?.dataset.groupId;
             if (!groupId) return;
             const group = stateManager.getGroup(groupId);
             if (!group) return;
 
-            const newVisibility = !group.groupVisible;
+            const newVisibility = visible ?? !group.groupVisible;
 
             // Toggle visibility for all active windows in the group
             // Note: showWindow IPC has inverted logic - send !desiredState
@@ -5292,13 +5289,13 @@
             stateManager.updateGroup(groupId, { groupVisible: newVisibility });
         }
 
-        function toggleGroupMute(buttonElement) {
+        function toggleGroupMute(buttonElement, muted) {
             const groupElement = buttonElement.closest('[data-is-group-header="true"]');
             const groupId = groupElement?.dataset.groupId;
             if (!groupId) return;
             const group = stateManager.getGroup(groupId);
             if (!group) return;
-            const newMuteState = !group.groupMuted;
+            const newMuteState = muted ?? !group.groupMuted;
             stateManager.updateGroup(groupId, { groupMuted: newMuteState });
             // Updating saved child flags only updates their UI. Active capture
             // pages need the same mute command used by the individual control.
@@ -9541,20 +9538,7 @@
             function listSources(request) {
                 const unavailable = requireStateManager();
                 if (unavailable) return unavailable;
-
-                const value = requestValue(request);
-                const filters = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-                let sources = stateManager.getSources();
-                if (filters.target) {
-                    sources = sources.filter(source => source.target === filters.target);
-                }
-                if (filters.groupId) {
-                    sources = sources.filter(source => source.groupId === filters.groupId);
-                }
-                if (filters.status) {
-                    sources = sources.filter(source => (source.status || 'inactive') === filters.status);
-                }
-                return ok({ sources: sources.map(normalizeSourceForStreamDeck) });
+                return ok({ sources: bulkSources(request).map(normalizeSourceForStreamDeck) });
             }
 
             function getSourceResult(request) {
@@ -9807,7 +9791,53 @@
                 return ok({ source: normalizeSourceForStreamDeck(updatedSource) });
             }
 
+            function describeSourceGroup(group) {
+                const members = stateManager.getSourcesByGroup(group.id);
+                const youtube = isYouTubeTarget(group.target);
+                return {
+                    groupId: group.id, target: group.target, name: group.channelTitle || group.username || '',
+                    sourceIds: members.map(source => source.id),
+                    connected: members.filter(hasConnectionHandles).length,
+                    groupMuted: !!group.groupMuted, groupVisible: group.groupVisible !== false,
+                    ...(youtube && {
+                        autoActivate: !!group.autoActivate, removeEndedStreams: !!group.removeEndedStreams,
+                        connectionMode: group.connectionMode || 'classic',
+                        ...(!isYouTubeOwnerGroup(group) && { checkOnOtherSource: !!group.checkOnOtherSource })
+                    })
+                };
+            }
+
             window.SSAppStreamDeckBridge = {
+                // Local desktop API only. Keep group edits out of the session command dispatcher.
+                localSourceGroups(action, value) {
+                    const unavailable = requireStateManager();
+                    if (unavailable) return unavailable;
+                    if (action === 'getSourceGroups') return ok({ groups: stateManager.getGroups().map(describeSourceGroup) });
+                    const group = stateManager.getGroup(value.groupId);
+                    if (!group) return err('GROUP_NOT_FOUND', 'List source groups and choose a current group ID.');
+                    const header = document.getElementById(`group-${group.id}`);
+                    if (!header) return err('TARGET_UNAVAILABLE', 'The group controls are not ready.');
+                    const before = describeSourceGroup(group);
+                    const keys = ['groupMuted', 'groupVisible', 'connectionMode', 'autoActivate', 'checkOnOtherSource', 'removeEndedStreams'];
+                    if (keys.some(key => key in value && !(key in before))) {
+                        return err('INVALID_VALUE', 'Choose only settings listed for this group.');
+                    }
+                    if (value.connectionMode && value.connectionMode !== before.connectionMode) {
+                        const option = header.querySelector(`.mode-option[data-mode="${value.connectionMode}"]`);
+                        if (!option || before.connected || !handleGroupModeOptionClick(option, value.connectionMode)) {
+                            return err('STATE_CONFLICT', 'Stop all sources in the group before changing mode.');
+                        }
+                    }
+                    if ('groupMuted' in value) toggleGroupMute(header, value.groupMuted);
+                    if ('groupVisible' in value) toggleGroupVisibility(header, value.groupVisible);
+                    for (const key of ['checkOnOtherSource', 'removeEndedStreams']) {
+                        if (key in value && value[key] !== before[key]) stateManager.updateGroup(group.id, { [key]: value[key] });
+                    }
+                    if ('autoActivate' in value && value.autoActivate !== before.autoActivate) {
+                        setGroupAutoActivate(group, value.autoActivate);
+                    }
+                    return ok({ group: describeSourceGroup(group) });
+                },
                 async handleCommand(request) {
                     try {
                         const action = request && typeof request.action === 'string' ? request.action : '';

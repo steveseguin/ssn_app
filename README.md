@@ -52,6 +52,7 @@ Click the update notice in Sources to restart and update, install on quit, or de
 
 - **Multiple sources and accounts.** Combine supported platforms, choose Standard or direct-connection modes where available, and keep browser sessions separate for different accounts. Native Discord bot sources can capture and send channel messages without an open Discord Web window.
 - **OBS docks and overlays.** Bring combined chat, highlighted messages, alerts, and other SSN outputs into your broadcast.
+- **[Heart rate overlay](docs/DESKTOP_APP.md#heart-rate-overlay).** Show your Bluetooth strap's heart rate over a game or in OBS. A Polar H10 can also show live ECG.
 - **Multistream.** Open **Multistream** to get the server URL and key for OBS, or choose a live link or saved source. Add a destination for each channel you want to stream to. [Video restreaming guide](docs/DESKTOP_APP.md#restream-from-obs).
 - **Event Flow and local media.** Turn chat and platform events into actions, with local audio, images, and video selected from your computer.
 - **[Music and playlists](docs/DESKTOP_APP.md#music-and-playlists).** Stream songs, download DJ mixes or play your own files while managing chat.
@@ -126,7 +127,7 @@ For help, join [Discord](https://discord.socialstream.ninja). Report desktop bug
 
 ## Run from source
 
-Use Node.js 20.9 or newer and npm. Native dependencies may also need Python and your platform's build tools.
+Use Node.js 22.12 or newer and npm. Native dependencies may also need Python and your platform's build tools.
 
 ```bash
 git clone https://github.com/steveseguin/ssn_app.git

@@ -331,7 +331,7 @@ class DesktopUpdater {
 		this.check();
 	}
 
-	check(retryInstall = false) {
+	check(retryInstall = false, { metadataOnly = false } = {}) {
 		if (this.closing) return;
 		const generation = ++this.generation;
 		this.cancellation?.cancel();
@@ -358,7 +358,7 @@ class DesktopUpdater {
 			if (decision !== 'available') return this.setPhase(decision);
 			const attempt = this.store.get(STATUS + 'attempt');
 			if (!retryInstall && attempt?.version === release.version) return this.setPhase('recovery');
-			if ((retryInstall || this.automatic) && !this.busy()) return this.startDownload(generation);
+			if (!metadataOnly && (retryInstall || this.automatic) && !this.busy()) return this.startDownload(generation);
 			this.setPhase('available');
 		}).catch(error => this.failed(generation, error));
 		return this.task;

@@ -100,6 +100,26 @@ window.addEventListener('DOMContentLoaded', () => {
         localStorage.setItem(key, device.value);
         if (current) { stop(); start(); }
     };
+    ipcRenderer.on('overlay-mic:control', (event, reply, { operation, microphone }) => {
+        const inputs = Array.from(device.options, option => option.text);
+        if (operation === 'select') {
+            const index = inputs.indexOf(microphone);
+            if (current || index < 0 || inputs.lastIndexOf(microphone) !== index) {
+                ipcRenderer.send(reply, { ok: false, error: {
+                    code: 'STATE_CONFLICT', message: 'Stop sharing and choose a unique microphone name or select it in the app.'
+                } });
+                return;
+            }
+            device.selectedIndex = index;
+            device.onchange();
+        }
+        if (operation === 'start' && !current) start();
+        if (operation === 'stop') stop();
+        ipcRenderer.send(reply, { ok: true, payload: {
+            open: true, phase: current?.timer ? 'sharing' : current ? 'starting' : 'off',
+            microphone: inputs[device.selectedIndex], inputs, status: status.textContent
+        } });
+    });
     devices.ondevicechange = () => refresh().catch(() => {});
     refresh().catch(() => {});
     window.addEventListener('pagehide', () => stop());

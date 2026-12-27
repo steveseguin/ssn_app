@@ -10,7 +10,7 @@ const { RESTREAM_COMMANDS } = require('./restream-control');
 const { DESKTOP_COMMANDS } = require('./desktop-controls');
 const { HUMAN_COMMANDS } = require('./human-control-service');
 
-const MCP_SERVER_VERSION = '1.10.0';
+const MCP_SERVER_VERSION = '1.11.0';
 // A bridge must explicitly support per-controller publishing grants. Older workers bind an
 // instance but do not supply this flag. Local adapters also require an explicit opt-in.
 const allowPublishing = process.env.SSAPP_EXPECTED_INSTANCE_ID
@@ -37,6 +37,11 @@ const DIRECT_WHILE_RENDERER_BLOCKED = new Set([
 ]);
 
 const sourceId = stringProperty('Stable source ID returned by SSApp.', { minLength: 1, maxLength: 200 });
+const sourceUrl = stringProperty('HTTP(S) source URL.', { minLength: 1, maxLength: 4096, format: 'uri' });
+const updateUrl = {
+	type: 'string', description: 'HTTP(S) URL, or an empty string to rebuild the URL from a supported username or videoId.',
+	anyOf: [sourceUrl, { const: '' }],
+};
 const confirm = { type: 'boolean', const: true, description: 'Must be true after the user approved this action.' };
 const sourceFilters = {
 	target: stringProperty('Optional platform target.', { minLength: 1, maxLength: 100 }),
@@ -104,7 +109,7 @@ const TOOL_DEFINITIONS = Object.freeze({
 		updates: {
 			type: 'object',
 			properties: {
-				url: stringProperty('HTTP(S) source URL.', { minLength: 1, maxLength: 4096, format: 'uri' }),
+				url: updateUrl,
 				username: stringProperty('Platform username or channel name.', { maxLength: 200 }),
 				videoId: stringProperty('YouTube video ID.', { maxLength: 200 }),
 				connectionMode: enumProperty(CONNECTION_MODES, 'Supported source connection mode.'),
@@ -277,6 +282,7 @@ function normalizeToolArguments(name, args) {
 
 function validateValue(value, schema, path) {
 	if (!schema) return;
+	if (schema === updateUrl && value !== '') return validateValue(value, sourceUrl, path);
 	if (schema.const !== undefined && value !== schema.const) throw new Error(`${path} must be ${JSON.stringify(schema.const)}.`);
 	if (schema.type === 'string') {
 		if (typeof value !== 'string') throw new Error(`${path} must be a string.`);
@@ -400,7 +406,17 @@ async function getCompatibility(timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
 		ssappVersion: capabilities.ssappVersion || capabilities.payload && capabilities.payload.ssappVersion || '0.0.0',
 		apiVersion: capabilities.apiVersion || capabilities.payload && capabilities.payload.apiVersion || '0.0.0',
 		commands: capabilities.payload && capabilities.payload.commands || {},
+		settings: capabilities.payload?.settings?.keys || [],
 	};
+}
+
+// Older apps still support the YouTube discovery preferences. Current versions
+// configure discovery on a group instead. Offline discovery uses current settings.
+function settingsSchema(schema, compatibility) {
+	const settings = schema.properties.settings;
+	const properties = Object.fromEntries(Object.entries(settings.properties).filter(([key]) =>
+		!key.startsWith('youtube') || compatibility.settings?.includes(key)));
+	return { ...schema, properties: { settings: { ...settings, properties } } };
 }
 
 function supportsTool(definition, compatibility) {
@@ -415,7 +431,7 @@ async function listTools() {
 			name,
 			title: definition.title,
 			description: `${definition.description} Availability is checked when called. Connected SSApp: ${compatibility.ssappVersion}; API: ${compatibility.apiVersion}.`,
-			inputSchema: definition.inputSchema,
+			inputSchema: definition.action === 'updateSettings' ? settingsSchema(definition.inputSchema, compatibility) : definition.inputSchema,
 			outputSchema: definition.outputSchema,
 			annotations: definition.annotations,
 		})),
@@ -494,6 +510,12 @@ async function callTool(name, suppliedArgs) {
 			const compatibility = await getCompatibility();
 			if (!supportsTool(definition, compatibility)) {
 				throw Object.assign(new Error(`${definition.action} is unavailable in SSApp ${compatibility.ssappVersion} / API ${compatibility.apiVersion}.`), { code: 'UNSUPPORTED_ACTION' });
+			}
+			if (definition.action === 'updateSettings') {
+				validateValue(args, settingsSchema(definition.inputSchema, compatibility), 'arguments');
+			}
+			if (definition.action === 'getSources' && args.activeOnly && !compatibility.commands.getSources.inputSchema?.properties?.activeOnly) {
+				throw Object.assign(new Error('This SSApp cannot filter the list by live connection. Use status "active" to filter by status.'), { code: 'UNSUPPORTED_ACTION' });
 			}
 		}
 		result = await apiRequest('/api/v1/command', { action: definition.action, value: args });

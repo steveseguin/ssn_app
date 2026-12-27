@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+	<title>Heart rate overlay</title>
+	<link rel="stylesheet" href="../main.css">
+	<style>
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		body { padding: 18px 20px; font-size: 14px; overflow: auto; }
+		main { max-width: 680px; margin: auto; }
+		header, .row, label, button, #styles { display: flex; align-items: center; gap: 9px; }
+		header { min-height: 46px; }
+		header div { flex: 1; min-width: 0; }
+		strong { display: block; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+		svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+		header svg { color: #95caff; width: 24px; height: 24px; }
+		p { margin: 2px 0 0; color: #b4c3d5; font-size: 13px; }
+		button, dialog, #styles { background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: inherit; }
+		button { font: 600 14px system-ui; justify-content: center; padding: 9px 13px; }
+		button:hover { background: var(--bg-raised); border-color: var(--border-accent); }
+		button.primary { background: #95caff; color: #081c30; }
+		button.primary:hover { background: #bedfff; }
+		button:disabled { opacity: .6; cursor: default; }
+		#stage { position: relative; margin: 15px 0 12px; border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+			display: grid; place-items: center; min-height: 140px; padding: 16px 12px 8px;
+			background: repeating-conic-gradient(#1b2a39 0 25%, #162432 0 50%) 0 0/24px 24px; }
+		canvas { width: 85%; max-width: 360px; aspect-ratio: 3; }
+		#mode { position: absolute; top: 9px; left: 12px; font-size: 11px; font-weight: 650; letter-spacing: 1px; text-transform: uppercase; color: #bfd0e2; }
+		#mode.live { color: #69e3b0; }
+		#styles { padding: 4px; gap: 3px; }
+		#styles label { flex: 1; justify-content: center; border-radius: 5px; min-height: 31px; color: #c0cee0; font-weight: 600; }
+		#styles label:hover { background: var(--bg-hover); }
+		#styles label:has(:checked) { background: #29486b; color: #c0e0ff; }
+		#styles input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+		#styles label:has(:focus-visible) { outline: 2px solid var(--focus-ring); }
+		input, label { cursor: pointer; accent-color: #95caff; margin: 0; }
+		input[type="checkbox"] { width: 16px; height: 16px; }
+		input[type="color"] { padding: 0; border: none; width: 36px; height: 31px; background: transparent; }
+		input::-webkit-color-swatch { border: 1px solid var(--border-default); border-radius: 5px; }
+		input[type="range"] { min-width: 50px; flex: 1; }
+		.row { justify-content: space-between; gap: 16px; margin-top: 12px; }
+		#outputs { border-top: 1px solid var(--border-default); padding-top: 16px; }
+		#game { flex: 1; }
+		#size { flex: 1; }
+		#obs { min-height: 26px; }
+		#revoke { background: none; border: none; color: #95caff; padding: 3px; font-size: 13px; }
+		#hint { margin-top: 12px; }
+		dialog { width: min(360px, 93vw); padding: 18px; }
+		dialog::backdrop { background: #020712ad; }
+		h2 { font-size: 17px; margin: 0 0 8px; }
+		#devices { max-height: 42vh; overflow: auto; margin: 10px 0; }
+		#devices button { width: 100%; justify-content: flex-start; margin: 6px 0; background: var(--bg-base); overflow-wrap: anywhere; }
+		#cancel { margin-left: auto; }
+		#pin { width: 100%; padding: 8px; margin: 8px 0; }
+		@media(max-width:435px) {
+			body { padding: 12px; }
+			button { padding-inline: 9px; font-size: 13px; }
+			.row { gap: 8px; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l13 12-6 4V2l6 4L5 18"/></svg>
+			<div>
+				<strong id="strap">Bluetooth heart rate</strong>
+				<p id="connection" role="status">No strap connected</p>
+			</div>
+			<button id="connect" class="primary">Connect strap</button>
+		</header>
+
+		<div id="stage">
+			<span id="mode">Sample</span>
+			<canvas id="preview" aria-label="Overlay preview"></canvas>
+		</div>
+		<div id="styles" role="radiogroup" aria-label="Overlay style">
+			<label for="bpm"><input id="bpm" type="radio" name="style" value="bpm">BPM</label>
+			<label for="heart"><input id="heart" type="radio" name="style" value="heart" checked>Heartbeat</label>
+			<label for="trend"><input id="trend" type="radio" name="style" value="trend">Trend</label>
+			<label for="ecg" id="polar" hidden><input id="ecg" type="radio" name="style" value="ecg">ECG</label>
+		</div>
+		<div class="row">
+			<label for="color"><input type="color" id="color" value="#ff5169">Accent color</label>
+			<label for="background" title="Add a translucent dark background behind the readings"><input type="checkbox" id="background">Background</label>
+		</div>
+		<div class="row" id="outputs">
+			<button id="game" title="Drag the overlay to position it over a windowed or borderless game">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3M8 21h8"/></svg>
+				<span>Open over gameplay</span>
+			</button>
+			<button id="copy" title="Share this overlay with OBS Browser Sources on this computer">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></svg>
+				<span>Copy OBS link</span>
+			</button>
+		</div>
+		<div id="position" class="row" hidden>
+			<label for="width" id="size">Size <input type="range" id="width" min="160" max="720" value="320"></label>
+			<label for="lock" title="Pass mouse clicks to the game. Turn off to move the overlay."><input type="checkbox" id="lock">Click-through</label>
+		</div>
+		<div id="obs" class="row" hidden>
+			<p id="sharing" role="status"></p>
+			<button id="revoke" title="Disable the current OBS link">Stop sharing</button>
+		</div>
+		<p id="hint">Minimize this window to stay connected. Close it to disconnect.</p>
+	</main>
+
+	<dialog id="picker" aria-labelledby="pickTitle">
+		<h2 id="pickTitle">Choose a strap</h2>
+		<p id="search" role="status">Searching for nearby heart rate monitors...</p>
+		<div id="devices"></div>
+		<button id="cancel">Cancel</button>
+	</dialog>
+	<dialog id="pair" aria-labelledby="pairTitle">
+		<form method="dialog">
+			<h2 id="pairTitle">Pair strap</h2>
+			<p id="confirmation"></p>
+			<input type="password" id="pin" aria-label="Pairing PIN" autocomplete="off" maxlength="16">
+			<div class="row">
+				<button value="cancel" formnovalidate>Cancel</button>
+				<button value="confirm" class="primary">Pair</button>
+			</div>
+		</form>
+	</dialog>
+	<script src="heart-rate-display.js"></script>
+	<script src="heart-rate-sensor.js"></script>
+	<script src="heart-rate-setup.js"></script>
+</body>
+</html>

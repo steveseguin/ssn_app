@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'">
+	<title>Heart rate</title>
+	<style>
+		body { margin: 0; background: transparent; overflow: hidden; }
+		canvas { display: block; width: 100vw; height: 100vh; }
+		body::after { content: ""; position: fixed; inset: 6px; -webkit-app-region: drag; }
+	</style>
+</head>
+<body>
+	<canvas id="overlay" aria-label="Heart rate"></canvas>
+	<script src="heart-rate-display.js"></script>
+</body>
+</html>

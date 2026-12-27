@@ -37,6 +37,17 @@ Open **Help > Resource Usage** to see CPU and memory by Electron process. Click 
 
 In desktop text-entry prompts, press Enter in the text field to submit or Escape from any control to cancel. While composing text with an input method editor (IME), these keys remain available to the composition picker. Prompts with long instructions can be scrolled to reach all controls.
 
+## Heart rate overlay
+
+Wear a Bluetooth Low Energy strap that supports the Heart Rate Service. Open **File > Heart rate overlay**, click **Connect strap** and choose your monitor. If the strap does not appear, turn on Bluetooth and disconnect the strap from other apps.
+
+Choose **BPM**, **Heartbeat** or **Trend**. A Polar H10 also offers **ECG** for a live waveform. If ECG is unavailable, heart rate stays connected.
+
+- **Over a game**, click **Open over gameplay**. Drag the overlay into place, adjust **Size** and turn on **Click-through**. Use windowed or borderless mode if the game covers the overlay.
+- **In OBS on this computer**, click **Copy OBS link** and paste it into a Browser Source. Try 480 x 160. The same link works next time you open the heart rate window and connect. **Stop sharing** disables that link.
+
+Minimize the setup window to keep reading the strap. Closing it disconnects the strap and closes the gameplay overlay. Readings stay on this computer unless you share or record the overlay.
+
 ## Sources and connection modes
 
 Choose **Browse sites** in **Sources and Settings**. Search for a site or paste the address of the page showing your chat. Follow the setup prompt, then choose **Activate source** or **Connect WebSocket** on the new row. Open **Help** on that row for sign-in or chat instructions.
