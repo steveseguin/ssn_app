@@ -892,6 +892,8 @@ if (process.isMainFrame && process.contextIsolated &&
     ((location.protocol === 'blob:' && location.hash === '#ssapp-history') ||
      (location.protocol === 'file:' && location.pathname.endsWith('/chathistory.html')))) {
     contextBridge.exposeInMainWorld('ssappHistoryNotes', request => ipcRenderer.invoke('history:notes', request));
+    contextBridge.exposeInMainWorld('ssappHistoryRetention', versionOnly =>
+        ipcRenderer.invoke('history:notes', { op: 'retention', versionOnly: versionOnly === true }));
 }
 
 function configureContextBridge(){

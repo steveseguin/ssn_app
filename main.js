@@ -3912,17 +3912,40 @@ function getHistoryNoteStore() {
     return historyNoteStore;
 }
 
-ipcMain.handle('history:register', (event, url) => {
+function historySettingsFrame(event) {
     const frame = event.senderFrame;
-    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
-        || !frame || !event.sender.mainFrame.frames.includes(frame) || !matchesSocialStreamPagePath(frame.url, 'popup')
-        || !(frame.url.startsWith('file:') || isSocialStreamRemoteUrl(frame.url)
-            || (Argv.filesource && frame.url.startsWith(String(Argv.filesource))))
-        || typeof url !== 'string' || !url.startsWith('blob:') || url.length > 512
+    return mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+        && frame && event.sender.mainFrame.frames.includes(frame) && matchesSocialStreamPagePath(frame.url, 'popup')
+        && (frame.url.startsWith('file:') || isSocialStreamRemoteUrl(frame.url)
+            || (Argv.filesource && frame.url.startsWith(String(Argv.filesource)))) ? frame : null;
+}
+
+function registerHistorySnapshot(frame, url) {
+    if (!frame || typeof url !== 'string' || !url.startsWith('blob:') || url.length > 512
         || new URL(url).origin !== new URL(frame.url).origin) return false;
     historySnapshots.set(url, { room: normalizeStreamIdValue(cachedState.streamID), session: currentSessionName });
     setTimeout(() => historySnapshots.delete(url), 15000).unref();
     return true;
+}
+
+ipcMain.handle('history:register', (event, url) => registerHistorySnapshot(historySettingsFrame(event), url));
+
+ipcMain.handle('history:open', async (event, unlimited) => {
+    const settings = historySettingsFrame(event);
+    const background = getAutomationBackground();
+    if (!settings || !background) throw new Error('Chat history is not ready. Try again.');
+    const sessionName = currentSessionName;
+    const room = normalizeStreamIdValue(cachedState.streamID);
+    // Keep large archives in the renderer, on the origin that actually stores incoming chat.
+    const base = new URL('./', settings.url).href;
+    const blob = await background.executeJavaScript(`import('./shared/history-snapshot.js').then(module =>
+        module.createHistoryUrl(${JSON.stringify(base)}, ${unlimited === true}))`);
+    const url = blob + '#ssapp-history';
+    if (sessionName !== currentSessionName || room !== normalizeStreamIdValue(cachedState.streamID)
+        || background !== getAutomationBackground() || !registerHistorySnapshot(background, url)) {
+        throw new Error('The chat session changed. Reopen Chat History.');
+    }
+    await background.executeJavaScript('void window.open(' + JSON.stringify(url) + ', "_blank")');
 });
 
 ipcMain.handle('history:notes', async (event, request = {}) => {
@@ -3930,6 +3953,17 @@ ipcMain.handle('history:notes', async (event, request = {}) => {
     if (!owner || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== owner.url
         || event.sender.session !== session.fromPartition(getUserSessionPartitionName(currentSessionName))
         || owner.session !== currentSessionName || owner.room !== normalizeStreamIdValue(cachedState.streamID)) return { closed: true };
+
+    if (request.op === 'retention') {
+        const background = getAutomationBackground();
+        if (!background) return { closed: true };
+        const result = await background.executeJavaScript(request.versionOnly
+            ? 'window.SSNChatRetention?.version'
+            : 'window.SSNChatRetention?.exportSnapshot()');
+        if (background !== getAutomationBackground() || owner.session !== currentSessionName
+            || owner.room !== normalizeStreamIdValue(cachedState.streamID) || result == null) return { closed: true };
+        return result;
+    }
 
     if (request.op === 'init') {
         // The direct desktop page ships separately from the Settings snapshot.

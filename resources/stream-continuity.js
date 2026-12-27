@@ -59,14 +59,16 @@ class StreamContinuity {
 		this.offset = 0;
 		this.delay = 0;
 		this.gaps = 0;
+		this.totalStandbyMs = 0;
 		this.video = this.presentation = this.audio = -1;
 		this.lengthBytes = 4;
 	}
 
 	stats(now = performance.now()) {
+		const activeMs = this.gap ? (this.closedAt ?? now) - this.gap.start : 0;
 		return {
-			standby: !!this.gap, reason: this.gap?.reason, gaps: this.gaps,
-			standbyMs: this.gap ? Math.round(now - this.gap.start) : 0,
+			standby: !!this.gap && !this.closed, reason: this.gap?.reason, gaps: this.gaps,
+			standbyMs: Math.round(activeMs), totalStandbyMs: Math.round(this.totalStandbyMs + activeMs),
 			bufferMs: this.queue.length ? Math.max(0, Math.round(this.queue.at(-1).due - now)) : 0,
 			bufferBytes: this.bytes, msSinceVideo: this.received == null ? null : Math.round(now - this.received),
 		};
@@ -237,6 +239,7 @@ class StreamContinuity {
 				return;
 			}
 			const elapsed = now - this.gap.start;
+			this.totalStandbyMs += elapsed;
 			const next = this.nextVideoTime(this.queue[0].tag);
 			this.offset = Math.ceil(Math.max(next, this.audio + 20, this.gap.base + elapsed)) - this.first;
 			this.gap = null;
@@ -263,6 +266,7 @@ class StreamContinuity {
 	close(drain = false) {
 		clearInterval(this.timer);
 		if (drain && !this.gap) this.flush(Infinity);
+		this.closedAt ??= performance.now();
 		this.closed = true;
 		this.queue.length = this.bytes = 0;
 		this.key = null;

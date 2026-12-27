@@ -94,6 +94,16 @@ function uploadLimit(job) {
 	return job.youtubeUpload && !job.auto && job.output.mode === 'passthrough' ? MAX_YOUTUBE_PASSTHROUGH_QUEUE : MAX_OUTPUT_QUEUE;
 }
 
+// Keep the run clock and standby totals across publisher retries. The media
+// clock and the adaptive buffer's gap count belong to the individual attempt.
+function runTiming(job, now, flow = job.continuity?.stats(now)) {
+	return {
+		elapsedMs: Math.floor(now - job.startedAt),
+		interruptions: (job.previousTiming?.interruptions || 0) + (flow?.gaps || 0),
+		totalStandbyMs: (job.previousTiming?.totalStandbyMs || 0) + (flow?.totalStandbyMs || 0),
+	};
+}
+
 // Compare the video handed to this publisher with FFmpeg's latest progress.
 // Both clocks restart at the first keyframe. Neither includes player latency.
 function uploadLag(job) {
@@ -472,17 +482,18 @@ class VideoRestream {
 			},
 			destinations: this.saved.map(entry => {
 				const { id, name, service, quality, sourceHeight, encoder } = entry;
+				const job = this.jobs.get(id);
 				return {
 					id, name, service: service || '', sourceHeight: sourceHeight || 0, quality: outputQuality(quality), ...this.results.get(id),
 					revision: this.revision(entry), rtmpAutoStart: entry.rtmpAutoStart === true,
-					encoder: videoEncoder(encoder), activeEncoder: this.jobs.get(id)?.videoEncoder,
-					...(this.jobs.get(id)?.websiteInput),
-					...(service === 'Chunkcast' && { hasViewerLink: !!this.jobs.get(id)?.chunkcast?.watchUrl }),
+					encoder: videoEncoder(encoder), activeEncoder: job?.videoEncoder,
+					...(job?.websiteInput),
+					...(service === 'Chunkcast' && { hasViewerLink: !!job?.chunkcast?.watchUrl }),
 					...(entry.meshcast && { meshcast: entry.meshcast }),
 					...(entry.protectedChannels && (!entry.meshcast || entry.meshcast.scopes.includes('restreams:read')) && { hasChannels: true }),
-					...(this.jobs.has(id) && { output: this.jobs.get(id).output, backlog: this.jobs.get(id).backlog,
-						inputFormat: this.jobs.get(id).input.format, audioMode: this.jobs.get(id).audioMode }),
-					active: this.jobs.has(id),
+					...(job && { output: job.output, backlog: job.backlog, inputFormat: job.input.format, audioMode: job.audioMode,
+						transfer: { bytes: job.rate.bytes, ...runTiming(job, performance.now()) } }),
+					active: !!job,
 				};
 			}),
 		};
@@ -493,11 +504,13 @@ class VideoRestream {
 		const input = key === 'rtmp-input' ? (this.rtmp?.publisher && this.rtmp) : key === 'encoder-input' ? this.encoder : this.inputs.get(key);
 		const outputs = [];
 		for (const job of this.jobs.values()) {
-			if (job.key === key) outputs.push({ id: job.id, ...job.rate.read(now), seconds: job.seconds,
+			if (job.key !== key) continue;
+			const continuity = job.continuity?.stats(now);
+			outputs.push({ id: job.id, ...job.rate.read(now), seconds: job.seconds, ...runTiming(job, now, continuity),
 				...(job.chunkcast && { chunkcast: job.chunkcast.reconnecting ? null : job.chunkcast.stats }),
 				...(job.youtubeUpload && { uploadLagMs: uploadLag(job), uploadLimit: uploadLimit(job), retryReason: job.retryReason,
 					retryIn: job.retryAt ? Math.max(0, Math.ceil((job.retryAt - now) / 1000)) : null }),
-				continuity: job.continuity?.stats(now), queuedBytes: job.pipe.writableLength });
+				continuity, queuedBytes: job.pipe.writableLength });
 		}
 		return { input: input ? { ...input.rate.read(now), format: input.format, video: input.video, audio: input.audio, activeLinks: input.activeLinks?.(),
 			...(input.videoRate && { videoRate: input.videoRate.read(now) }),
@@ -1562,6 +1575,7 @@ class VideoRestream {
 		if (previousJob) {
 			previousJob.input.jobs.delete(previousJob);
 			previousJob.continuity?.close();
+			job.previousTiming = runTiming(previousJob, performance.now());
 			previousJob.whip?.close();
 			clearTimeout(previousJob.meshcastTimer);
 			previousJob.srt?.close();
@@ -1837,8 +1851,10 @@ class VideoRestream {
 		const transfer = { bytes: job.rate.bytes, seconds: job.seconds };
 		const summary = transfer.bytes ? ' | ' + transfer.bytes + ' output bytes, ' + transfer.seconds + ' s' : '';
 		this.record(job, message + (code == null ? '' : ' [FFmpeg: ' + code + ']') + summary + uploadSummary(job), failed);
-		this.results.set(job.id, { key: job.key, message, failed, transfer, output: job.output, ...(job.backlog && { backlog: job.backlog }) });
-		const ended = { ...transfer, elapsedMs: Math.round(performance.now() - job.startedAt),
+		const timing = runTiming(job, performance.now());
+		this.results.set(job.id, { key: job.key, message, failed, transfer: { ...transfer, ...timing, ...job.websiteInput },
+			output: job.output, ...(job.backlog && { backlog: job.backlog }) });
+		const ended = { ...transfer, elapsedMs: timing.elapsedMs,
 			endedAt: new Date().toISOString(), reason: failed ? 'failed' : job.ended ? 'sourceEnded' : 'stopped' };
 		this.setState(job, failed ? 'failed' : 'stopped', ended);
 		this.lastRuns.set(job.id, { ...this.health(job), ...ended });

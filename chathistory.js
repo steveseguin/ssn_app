@@ -894,8 +894,13 @@ function exportMessages(format) {
     exportButton.textContent = 'Exporting...';
 
     loadAllMessagesMatchingFilters(exportFilters)
-        .then(filterHistoryExport)
-        .then(allMessages => {
+        .then(async rows => {
+            let hostFilter;
+            if (window.ssappHistoryRetention) {
+                const retention = await loadHistoryRetention();
+                hostFilter = await retention.startExport(window.ssappHistoryRetention);
+            }
+            const allMessages = hostFilter ? await hostFilter.filterRows(rows) : await filterHistoryExport(rows);
             const sorted = allMessages.sort((a, b) => b.timestamp - a.timestamp);
             let content = '';
             const filename = `chat_export_${new Date().toISOString()}.${format}`;
@@ -948,6 +953,7 @@ function exportMessages(format) {
             }
 
             const blob = new Blob([content], { type: 'text/' + format });
+            if (hostFilter) await hostFilter.verify();
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
             link.download = filename;
@@ -956,6 +962,7 @@ function exportMessages(format) {
         })
         .catch(error => {
             console.error('Error exporting messages:', error);
+            if (window.ssappHistoryRetention) window.alert(error.message || 'Unable to export chat history.');
         })
         .finally(() => {
             exportButton.disabled = false;

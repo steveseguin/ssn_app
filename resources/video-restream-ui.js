@@ -516,14 +516,18 @@ async function chooseRestreamInput(group) {
     }
 }
 
+function matchesRestreamVideo(item, video) {
+    const sessionName = name => name === 'default-' + video.target ? 'AUTO' : name;
+    return item.watch === video.url && sessionName(item.customSession) === sessionName(video.customSession);
+}
+
 function updateVideoRestreamBadge(row, source) {
     const badge = row.querySelector('[data-restream-active]');
     if (!badge) return;
     const running = videoRestreamStatus?.destinations.filter(item => item.active);
     const video = running?.length && getRestreamSource(source);
-    const sessionName = name => name === 'default-' + video.target ? 'AUTO' : name;
     const active = running?.filter(item => item.key === source?.localVideoFeedKey ||
-        (video && item.watch === video.url && sessionName(item.customSession) === sessionName(video.customSession)));
+        (video && matchesRestreamVideo(item, video)));
     badge.classList.toggle('hidden', !active?.length);
     if (active?.length) {
         badge.onclick = active.some(item => item.key === source.localVideoFeedKey)
@@ -564,10 +568,24 @@ function updateVideoRestreamStatus(status) {
     if (checkPlayback) panel.checkYoutubePlayback?.();
 }
 
-function restreamTransfer({ bytes, seconds }) {
-    const minutes = Math.floor(seconds / 60);
-    const time = minutes + ':' + String(seconds % 60).padStart(2, '0');
-    return time + ' · ' + (bytes / 1000000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MB';
+function restreamDuration(ms) {
+    const seconds = Math.floor(ms / 1000);
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+        .map(value => String(value).padStart(2, '0')).join(':');
+}
+
+function restreamTransfer({ bytes, elapsedMs }) {
+    const time = restreamDuration(elapsedMs);
+    return bytes ? time + ' · ' + (bytes / 1000000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MB' : time;
+}
+
+function showRestreamInterruptions(progress, { interruptions, totalStandbyMs }) {
+    if (!interruptions) return;
+    const summary = document.createElement('span');
+    summary.textContent = interruptions + (interruptions === 1 ? ' interruption' : ' interruptions') +
+        ' · ' + restreamDuration(totalStandbyMs) + ' total standby';
+    summary.title = 'Time spent sending standby video during this run.';
+    progress.append(document.createElement('br'), summary);
 }
 
 function updateEncoderGuide(panel, status, input) {
@@ -676,10 +694,8 @@ function showVideoRestreamStats(panel, stats) {
             progress.title = signedChunksSent.toLocaleString() + ' signed chunks. Viewer count updates every few seconds. Upload can be idle with no viewers.';
             if (!output.bytes) text.push(signedChunksSent.toLocaleString() + ' signed chunks');
         }
-        if (output.bytes) {
-            if (output.kbps != null) text.push(rate(output.kbps));
-            text.push(restreamTransfer(output));
-        }
+        if (output.bytes && output.kbps != null) text.push(rate(output.kbps));
+        text.push(restreamTransfer(output));
         const flow = output.continuity;
         if (flow?.standby) text.push('Muted ' + Math.floor(flow.standbyMs / 1000) + ' s');
         else if (flow?.bufferMs >= 100) text.push((output.uploadLimit ? 'Source buffer ' : 'Buffer ') + (flow.bufferMs / 1000).toFixed(1) + ' s');
@@ -694,6 +710,7 @@ function showVideoRestreamStats(panel, stats) {
         } else if (output.queuedBytes > 1024 * 1024) text.push((output.queuedBytes / 1e6).toFixed(1) + ' MB waiting to upload');
         progress.textContent = text.join(' · ');
         if (upload) progress.append(document.createElement('br'), upload);
+        showRestreamInterruptions(progress, output);
     }
 }
 
@@ -1224,7 +1241,14 @@ function renderVideoDestinations(panel, status) {
         const progress = document.createElement('small');
         progress.className = 'field-hint restream-numbers';
         progress.dataset.outputProgress = '';
-        if (entry.key === panel.dataset.key && entry.transfer?.bytes) progress.textContent = restreamTransfer(entry.transfer);
+        // A stopped website preview gets a new key when the panel reopens.
+        // Match only its finished numbers by broadcast and browser session.
+        const previous = !entry.active && entry.transfer?.watch && panel.matchesVideo?.(entry.transfer);
+        if ((entry.key === panel.dataset.key || previous) && entry.transfer && (entry.active || entry.transfer.bytes || entry.transfer.interruptions)) {
+            if (previous && !detail.textContent) detail.textContent = 'Last run';
+            progress.textContent = restreamTransfer(entry.transfer);
+            showRestreamInterruptions(progress, entry.transfer);
+        }
         label.append(progress);
         const identity = document.createElement('div');
         identity.className = 'restream-identity';
@@ -1518,6 +1542,7 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
             </div>
         </div>`, encoder ? 'rtmp' : 'website');
     const panel = modal.querySelector('#video-restream');
+    if (video) panel.matchesVideo = item => matchesRestreamVideo(item, video);
     const savedId = source?.id || video?.savedSourceId;
     panel.restreamSelection = () => ({
         mode: encoder ? protocol : source ? 'local' : savedId ? 'source' : 'url',
