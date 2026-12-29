@@ -19609,6 +19609,22 @@ function getSttSenderUrl(event) {
     return String(event.senderFrame.url || event.sender.getURL() || '');
 }
 
+require('./resources/cohost-tools').registerCohostTools({
+    ipcMain, BrowserWindow, dialog,
+    getRouter: () => controlApiEnabled && !headlessControlEnabled ? controlApiRouter : null,
+    trusted(event) {
+        if (!isTrustedSttSender(event)) return false;
+        try {
+            const url = new URL(event.senderFrame.url);
+            if (url.protocol === 'https:') return !url.port && /^\/(?:beta\/)?cohost(?:\.html)?$/i.test(url.pathname);
+            if (url.protocol !== 'file:') return false;
+            const source = fileURLToPath(url);
+            return (Argv.filesource && path.relative(fsPathFromMaybeFileUrl(Argv.filesource), source) === 'cohost.html')
+                || isPathInsideDirectory(path.join(__dirname, 'resources', 'social_stream_fallback'), source);
+        } catch (_) { return false; }
+    }
+});
+
 function isTrustedSttSender(event) {
     const senderUrl = getSttSenderUrl(event);
     if (!senderUrl) return false;

@@ -7,7 +7,7 @@ const { RESTREAM_COMMANDS } = require('./restream-control');
 const { DESKTOP_COMMANDS, validDesktopRequest } = require('./desktop-controls');
 const { HumanControlService, HUMAN_COMMANDS, HUMAN_CONTROL_CAPABILITY } = require('./human-control-service');
 
-const CONTROL_API_VERSION = '1.12.0';
+const CONTROL_API_VERSION = '1.13.0';
 const DEFAULT_COMMAND_TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_OPERATIONS = 200;
@@ -119,7 +119,7 @@ function statusForError(error) {
 
 function createControlApiRouter(options = {}) {
 	const commands = Object.fromEntries(Object.entries(COMMAND_DEFINITIONS)
-		.filter(([action]) => !RESTREAM_COMMANDS[action]?.publishing || options.allowPublishing));
+		.filter(([action]) => !(RESTREAM_COMMANDS[action]?.publishing || DESKTOP_COMMANDS[action]?.publishing) || options.allowPublishing));
 	const publishingRequests = new Map();
 	const instanceId = crypto.randomUUID();
 	const getSsappVersion = options.getSsappVersion || (() => '0.0.0');
@@ -481,7 +481,14 @@ function createControlApiRouter(options = {}) {
 		const generation = automationGeneration;
 		return { generation, current: () => !human.paused && generation === automationGeneration };
 	}
-	return { handle, publish, close, publishingApproval, definitions: commands };
+	// Co-host runs a small subset through the same permission, pause and validation checks.
+	function cohostSession() {
+		if (human.paused) return null;
+		const generation = automationGeneration;
+		const current = () => !human.paused && generation === automationGeneration;
+		return { current, invoke: command => current() ? invoke(command) : pausedResult() };
+	}
+	return { handle, publish, close, publishingApproval, cohostSession, definitions: commands };
 }
 
 module.exports = {
