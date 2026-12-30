@@ -19070,6 +19070,14 @@ function loadCachedStateWithBackupSource(options = {}) {
 	const best = candidates[0];
 	if (!best || !best.state) return null;
 
+	// The renderer omits the Local Server switch and the rotating backup can predate a toggle.
+	// Keep the current User Session's desktop choice even when either wins for chat settings.
+	if (options.startup && (best.source === "localStorage backup" || best.source === "savedSync.json.bak")) {
+		const desktop = candidates.find(candidate => candidate.source === "savedSync.json")
+			|| candidates.find(candidate => candidate.source === "electron-store backup");
+		if (typeof desktop?.state.wsServer === "boolean") best.state.wsServer = desktop.state.wsServer;
+	}
+
 	if (updateBaseline) {
 		setCachedStatePersistenceBaseline(best);
 	}
@@ -19320,7 +19328,7 @@ app.whenReady().then(async function () {
     }
 
 	    try {
-	        const diskResult = loadCachedStateWithBackupSource({ logSelection: true });
+	        const diskResult = loadCachedStateWithBackupSource({ logSelection: true, startup: true });
 	        if (diskResult && diskResult.state) {
 	            const normalizedDiskState = normalizeCachedStateSnapshot(diskResult.state);
 	            applyRecoveredCachedState({
@@ -21786,6 +21794,11 @@ function createMenu() {
                             createMenu();
                         } else {
                             const result = wsServer.start(true);
+                            // An enabled server without a saved port is treated as a legacy 3000 install.
+                            if (result.success && localWebSocketConfig.portSource === 'default'
+                                && store.get('localWebSocket.port') === undefined) {
+                                store.set('localWebSocket.port', wsServer.port);
+                            }
                             log(result.success);
                             createMenu();
                         }
