@@ -3960,7 +3960,7 @@ function getHistoryNoteStore() {
     return historyNoteStore;
 }
 
-function historySettingsFrame(event) {
+function mainSettingsFrame(event) {
     const frame = event.senderFrame;
     return mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
         && frame && event.sender.mainFrame.frames.includes(frame) && matchesSocialStreamPagePath(frame.url, 'popup')
@@ -3979,7 +3979,7 @@ function registerHistorySnapshot(frame, url, base) {
     return true;
 }
 
-ipcMain.handle('history:register', (event, url) => registerHistorySnapshot(historySettingsFrame(event), url));
+ipcMain.handle('history:register', (event, url) => registerHistorySnapshot(mainSettingsFrame(event), url));
 
 async function openHistorySnapshot(settings, unlimited) {
     const background = getAutomationBackground();
@@ -4000,13 +4000,13 @@ async function openHistorySnapshot(settings, unlimited) {
 }
 
 ipcMain.handle('history:open', async (event, unlimited) => {
-    await openHistorySnapshot(historySettingsFrame(event), unlimited);
+    await openHistorySnapshot(mainSettingsFrame(event), unlimited);
 });
 
 function runChatHistoryControl(action, value) {
     const sender = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
     const settings = sender && !sender.isDestroyed() && isSourceListUrl(sender.getURL())
-        && sender.mainFrame.frames.find(senderFrame => !senderFrame.detached && historySettingsFrame({ sender, senderFrame }));
+        && sender.mainFrame.frames.find(senderFrame => !senderFrame.detached && mainSettingsFrame({ sender, senderFrame }));
     const background = getAutomationBackground();
     const sessionName = currentSessionName;
     const room = normalizeStreamIdValue(cachedState.streamID);
@@ -7656,6 +7656,7 @@ const cliCloseToTray = cliCloseToTrayProvided || Argv.closetotray === true || Ar
 const storedCloseToTray = storedStartupFlags.closeToTray === true;
 let closeToTrayEnabled = cliCloseToTray || storedCloseToTray;
 let minimizeToTrayEnabled = storedStartupFlags.minimizeToTray === true;
+let startupDockPending = !headlessControlEnabled && storedStartupFlags.openChatDock === true;
 
 const cliForceTikTokClassicProvided = (
     process.argv.includes('--tiktokclassic') ||
@@ -11495,6 +11496,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             url,
             features
         }) => {
+            // A manual open also counts. Reloading the settings panel must not reopen the dock.
+            if (startupDockPending && matchesSocialStreamPagePath(url, 'dock')) startupDockPending = false;
+
             // Keep NinjaChatter's dashboard and provider sign-in in the system browser.
             if (/^https:\/\/ninjachatter\.com\/dashboard\.html(?:[?#]|$)/.test(url)) {
                 shell.openExternal(url).catch(error => {
@@ -12285,6 +12289,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                         frame.postMessage("fromPopup", value); // pass it along to the actual background
                     }
                 });
+                if (startupDockPending && value?.cmd === 'getSettings' && isSourceListUrl(eventRet.sender.getURL())) {
+                    mainSettingsFrame(eventRet)?.send('ssapp:open-startup-dock');
+                }
             }
         } catch (e) {
             console.error(e);
@@ -21441,8 +21448,10 @@ ipcMain.handle('startupPrefs:set', async (_event, payload) => {
 
 async function resetStartupPreferences() {
     store.delete('startupFlags');
-    const startMinimized = Menu.getApplicationMenu()?.getMenuItemById('window-start-minimized');
-    if (startMinimized) startMinimized.checked = false;
+    for (const id of ['window-start-minimized', 'window-open-chat-dock']) {
+        const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+        if (item) item.checked = false;
+    }
 
     await promptStartupPreferencesRestart(
         'Startup preferences reset.',
@@ -22100,6 +22109,13 @@ function createMenu() {
                 type: 'checkbox',
                 checked: store.get('startupFlags.startMinimized') === true,
                 click: (menuItem) => store.set('startupFlags.startMinimized', menuItem.checked)
+            },
+            {
+                id: 'window-open-chat-dock',
+                label: 'Open Chat Dock on Startup',
+                type: 'checkbox',
+                checked: store.get('startupFlags.openChatDock') === true,
+                click: (menuItem) => store.set('startupFlags.openChatDock', menuItem.checked)
             },
             {
                 label: 'Minimize to Tray Automatically',

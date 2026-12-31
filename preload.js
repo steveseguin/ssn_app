@@ -345,6 +345,24 @@ const ssappFallbackBridge = {
 	}
 };
 
+if (!process.isMainFrame && /\/popup(?:\.html)?$/.test(location.pathname)
+	&& new URLSearchParams(location.search).get('ssapp') === '2') {
+	ipcRenderer.once('ssapp:open-startup-dock', () => {
+		// Use the normal link after the popup has applied the session and dock settings.
+		const dock = document.getElementById('dock');
+		if (!dock) return;
+		const openDock = () => {
+			const link = dock.querySelector('a#docklink');
+			if (!link || !dock.raw) return;
+			observer.disconnect();
+			link.click();
+		};
+		const observer = new MutationObserver(openDock);
+		observer.observe(dock, { childList: true, subtree: true });
+		openDock();
+	});
+}
+
 // Recover a missing menu document or entry script. Runtime errors and
 // optional shared/*/popup.js scripts must not reload a working menu.
 if (window.top !== window && location.protocol === 'https:'
