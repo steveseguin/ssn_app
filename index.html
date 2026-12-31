@@ -2402,6 +2402,7 @@
         };
 
         function getSourceIconUrl(target) {
+            if (target === 'lora') return 'resources/lora.png';
             if (target === 'meshcast') return 'https://app.meshcast.io/static/favicon.svg';
             const iconTarget = sourceIconNames[target] || target || 'unknown';
             return `${SSAPP_STATIC_ORIGIN}/sources/images/${iconTarget}.png`;
@@ -2710,7 +2711,7 @@
                         } else if (mode === 'websocket') {
                             activateButton.textContent = translate('btn.connectwebsocket');
                         } else {
-                            activateButton.textContent = translate('btn.activate');
+                            activateButton.textContent = source.target === 'lora' ? getInactiveSourceActivationLabel(source, mode) : translate('btn.activate');
                         }
                         activateButton.onclick = function () { activateSource(this); };
                     }
@@ -4969,7 +4970,7 @@
                 : [];
             sourceFiles = [...new Set(sourceFiles)];
             let sourceFile = normalizeSourceScriptPath(initialState.sourceFile || "");
-            if (!sourceFiles.length && !sourceFile && target && target !== 'meshcast') {
+            if (!sourceFiles.length && !sourceFile && target && target !== 'meshcast' && target !== 'lora') {
                 // Example: if target is 'instagramlive', sourceFile should be 'sources/instagram.js'
                 // This logic needs to be robust based on your platform-to-script mapping
                 if (target === "instagramlive") {
@@ -6635,6 +6636,7 @@
         }
 
         function getInactiveSourceActivationLabel(source, mode) {
+            if (source?.target === 'lora') return 'Open radio';
             if (source?.target === 'meshcast') return 'Open player';
             if (source?.target === 'tiktok') {
                 if (mode === 'tiktok-legacy') return translate('tiktok.connect.legacy');
@@ -6713,7 +6715,7 @@
                         activateButton.innerText = translate('btn.connectwebsocket');
                     }
                 } else {
-                    activateButton.innerText = translate('btn.activate');
+                    activateButton.innerText = target === 'lora' ? getInactiveSourceActivationLabel(source, displayMode) : translate('btn.activate');
                 }
             }
 
@@ -8157,7 +8159,7 @@
                 const src = sid ? stateManager.getSource(sid) : null;
                 if (src && src.target === 'tikfinity') {
                     updateConnectionStatus(parentElement, 'info', 'Keep TikFinity open and connected to LIVE. Use Set OBS Dock URL if this source does not show the Activity Feed.');
-                } else if (src && src.target !== 'meshcast' && (src.connectionMode === 'classic') && (src.target !== 'ebay' || windowId)) {
+                } else if (src && src.target !== 'meshcast' && src.target !== 'lora' && (src.connectionMode === 'classic') && (src.target !== 'ebay' || windowId)) {
                     updateConnectionStatus(parentElement, 'info', 'Reminder: After the window opens, sign in (if required) and confirm the chat is visible.');
                 }
             } catch (_) { }
@@ -11354,7 +11356,7 @@
                 : [];
             sourceFiles = [...new Set(sourceFiles)];
             sourceFiles = mergeSavedSourceFilesWithManifest(urlToLoad, sourceFiles);
-            let scriptPath = source.target === 'meshcast' ? '' :
+            let scriptPath = source.target === 'meshcast' || source.target === 'lora' ? '' :
                 normalizeSourceScriptPath(source.sourceFile || "") || `sources/${targetSourceFile}.js`;
             if (source.target === "bilibilicom" || (source.target === "bilibili" && /^https?:\/\/live\.bilibili\.com\//i.test(source.url || ""))) {
                 if (scriptPath === "sources/bilibili.js") {
@@ -14271,7 +14273,7 @@
                     const isManual = !source.isAutoDiscovered;
                     const target = source.target;
                     const connMode = source.connectionMode;
-                    const allowTip = isManual && target !== 'meshcast' && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
+                    const allowTip = isManual && target !== 'meshcast' && target !== 'lora' && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
                     if (allowTip) {
                         let tip = translate('source.manualTip');
                         if (target === 'tikfinity') {

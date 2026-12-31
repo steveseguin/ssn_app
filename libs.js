@@ -1115,6 +1115,7 @@ const sourceGuideFallbackPlatformLabels = {
 };
 
 const sourcePlatformLabels = {
+	lora: "LoRa radio",
 	youtube: "YouTube",
 	tiktok: "TikTok",
 	x: "X.com",
@@ -1694,7 +1695,9 @@ function showTipsModal(platform, source) {
 		const name = source?.siteName || entry?.name || getSourceGuidePlatformLabel(platform, lang);
 		modalTitle.textContent = `${prefix} ${name}`;
 		if (connection) {
-			first.textContent = entry?.hint || translate("btn.connectwebsocket");
+			first.textContent = entry?.hint || (platform === "lora"
+				? "Choose Open radio, connect by Bluetooth or USB Serial and select a channel."
+				: translate("btn.connectwebsocket"));
 		} else if (content === genericTipsContent && entry?.hint && entry.kind !== "connection") {
 			const note = document.createElement("p");
 			note.textContent = entry.hint;

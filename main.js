@@ -14893,8 +14893,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         }
     }
 
-    // Keep the old sync handler for backward compatibility  
-  const originalCreateWindowHandler = function (eventRet, args2) {
+    const radioPageUrl = pathToFileURL(path.join(__dirname, 'resources', 'lora.html')).href;
+
+    // Keep the old sync handler for backward compatibility
+    const originalCreateWindowHandler = function (eventRet, args2) {
         log("IPC CREATE WINDOW");
         var args = Object.assign({}, Argv, args2);
         let runningLocally = args.filesource || "";
@@ -14925,10 +14927,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             }
         }
 
-        // If updating existing window
-        if (args.tab) {
+        // Radio views need their own session and device picker, even when replacing a tab.
+        const localRadio = args.platform === 'lora' && !args.wss && args.url === 'lora://radio/';
+        if (args.tab && !localRadio) {
             const existingView = getActiveBrowserView(args.tab);
-            if (existingView && existingView.webContents) {
+            if (existingView && existingView.webContents && existingView.args?.platform !== 'lora') {
                 try {
                     existingView.args = { ...(existingView.args || {}), ...args };
                     if (args?.config?.userAgent) {
@@ -14955,13 +14958,18 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         }
 
 
-        // Determine session based on customSession parameter
         const domain = getPrimaryDomain(args.url);
         const platform = resolveSessionPlatform(args, domain);
         let sessionPartition;
         let persistentSession;
 
-        if (args.customSession && args.customSession !== 'AUTO') {
+        if (localRadio) {
+            sessionPartition = 'ssapp-lora';
+            args.url = radioPageUrl;
+            args.size = args.size || { width: 560, height: 480 };
+            args.source = '';
+            args.sourceFiles = [];
+        } else if (args.customSession && args.customSession !== 'AUTO') {
             const normalizedSession = String(args.customSession).trim();
             if (normalizedSession.startsWith('default-')) {
                 const explicitPlatform = normalizedSession.replace('default-', '').trim();
@@ -15082,6 +15090,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
             const xLiveSource = args.platform === 'x' && args.wss && args.source === 'sources/websocket/x.js';
             if (xLiveSource) webPreferences.additionalArguments = ['--ssapp-x-live'];
+            if (localRadio) webPreferences.additionalArguments = ['--ssapp-lora'];
 
             const view = new BrowserWindow({
                 webPreferences,
@@ -15095,9 +15104,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             //log(args);
             view.args = args;
             view.__ss_visible = !!visibibility;
-            if (!args.wss && args.platform === 'meshcore' && args.source === 'sources/meshcore.js' &&
-                /^https:\/\/meshcast\.ca\/app\/(?:index\.html)?(?:[?#]|$)/.test(args.url)) {
-                require('./resources/meshcore-devices').attachMeshCoreDevices(view);
+            if (localRadio) {
+                require('./resources/lora-devices').attachRadioDevices(view);
+                view.webContents.on('will-navigate', event => event.preventDefault());
+                view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
             }
             if (xLiveSource) {
                 require('./resources/electron-x-handler').setupXSignIn(view.webContents, args.url, shell);
@@ -17039,6 +17049,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 // Match Chrome's tab.url contract. Launch arguments become stale after navigation.
                 if (isBrowserViewDestroyed(view) || !view.webContents || view.webContents.isDestroyed()) return;
                 url = view.webContents.getURL();
+                if (view.args?.platform === 'lora' && url === radioPageUrl) {
+                    url = 'lora://radio/';
+                }
             }
             if (url) {
                 const viewArgs = view.args || {};

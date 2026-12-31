@@ -2595,6 +2595,13 @@ button.group-control[data-group-visible="false"] {
   display: flex !important;
 }
 
+/* A local radio has no website, sign-in session or video. */
+.entry[data-target="lora"] :is([data-sourceurl], [data-session-badge], [data-signin], [data-signin-chrome],
+  [data-togglemute], [data-reloadhtml], [data-clearcache], [data-video-chat-only], [data-reply-only],
+  .connection-modes, .settings-menu-item:has([data-i18n="useragent.title"], [data-i18n="session.title"])) {
+  display: none !important;
+}
+
 .control-panel button[data-signin] {
   display: inline-flex !important;
   margin: 0 !important;

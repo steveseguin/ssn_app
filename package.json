@@ -286,7 +286,7 @@
       "hardenedRuntime": true,
       "entitlements": "./build/entitlements.mac.inherit.plist",
       "extendInfo": {
-        "NSBluetoothAlwaysUsageDescription": "Connect to a heart rate strap for overlays or a MeshCore radio for chat.",
+        "NSBluetoothAlwaysUsageDescription": "Connect to a heart rate strap for overlays or a LoRa radio for chat.",
         "NSCameraUsageDescription": "This app requires camera access to record video.",
         "NSMicrophoneUsageDescription": "This app requires microphone access to record audio."
       },
@@ -426,6 +426,7 @@
     "minimist": "git+https://github.com/fortiZde/minimist.git",
     "node-media-server": "4.4.6",
     "phonemizer": "^1.2.1",
+    "protobufjs": "7.6.6",
     "semver": "^7.7.4",
     "sharp": "^0.35.4",
     "tiktok-live-api-sdk": "0.4.0-beta1",

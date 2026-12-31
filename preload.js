@@ -897,6 +897,17 @@ if ((!process.isMainFrame && /\/popup(?:\.html)?$/.test(location.pathname) &&
 	else window.ssappGameplayClickThrough = gameplayClickThrough;
 }
 
+if (process.argv.includes('--ssapp-lora') && process.isMainFrame) {
+	const picker = {
+		onDevices(callback) {
+			ipcRenderer.on("lora:devices", (_event, devices) => callback(devices));
+		},
+		choose: id => ipcRenderer.send("lora:choose", id)
+	};
+	if (process.contextIsolated) contextBridge.exposeInMainWorld("radioPicker", picker);
+	else window.radioPicker = picker;
+}
+
 const xLiveBridge = process.argv.includes('--ssapp-x-live') && process.isMainFrame ? {
 	xLiveSignIn: (action, url) => ipcRenderer.invoke('x-live-sign-in', action, url)
 } : {};

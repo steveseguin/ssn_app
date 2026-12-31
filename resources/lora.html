@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'">
+	<title>LoRa radio</title>
+	<link rel="stylesheet" href="../main.css">
+	<style>
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		body { margin: 0; padding: 18px; font-size: 14px; overflow: auto; }
+		main { max-width: 760px; margin: auto; }
+		header, .row, label, form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+		header { flex-wrap: nowrap; }
+		header div { flex: 1; min-width: 0; }
+		strong { display: block; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+		p, small, time { color: #b4c3d5; font-size: 13px; margin: 3px 0 0; }
+		button, select, #message, #log { border: 1px solid var(--border-default); background: var(--bg-surface);
+			border-radius: var(--radius-md); color: inherit; padding: 9px 12px; font: inherit; }
+		button { cursor: pointer; font-weight: 600; }
+		button:hover { background: var(--bg-raised); border-color: var(--border-accent); }
+		button.primary { background: #95caff; color: #081c30; }
+		button.primary:hover { background: #bedfff; }
+		button:disabled { opacity: .55; cursor: default; }
+		.row { margin-top: 16px; }
+		#devices { display: grid; margin: 14px 0; gap: 7px; }
+		#devices button { text-align: left; overflow-wrap: anywhere; }
+		label { cursor: pointer; gap: 6px; }
+		label:first-child, select, #message { flex: 1; min-width: 0; }
+		label:first-child { min-width: min(220px, 100%); }
+		input[type="checkbox"] { accent-color: #95caff; margin: 0; width: 16px; height: 16px; }
+		#log { padding: 6px 12px; overflow-y: auto; height: max(92px, calc(100vh - 202px)); margin: 12px 0; user-select: text; }
+		#log:empty::before { content: "Waiting for channel messages"; color: #b4c3d5; display: block; margin: 10px 0; }
+		#log div { padding: 4px 0; overflow-wrap: anywhere; }
+		b { color: #95caff; }
+		form { flex-wrap: nowrap; }
+		time { font-size: 12px; }
+		.error { color: #ffaeae; }
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<img width="38" height="38" src="lora.png" alt="">
+			<div>
+				<strong id="device">LoRa radio</strong>
+				<p id="status" role="status">Connect a MeshCore or Meshtastic radio.</p>
+			</div>
+			<button id="disconnect" hidden>Disconnect</button>
+			<button id="cancel" hidden>Cancel</button>
+		</header>
+		<div id="connect" class="row">
+			<label>Radio
+				<select id="protocol">
+					<option value="meshcore">MeshCore</option>
+					<option value="meshtastic">Meshtastic</option>
+				</select>
+			</label>
+			<button class="primary" id="bluetooth">Bluetooth</button>
+			<button id="usb">USB Serial</button>
+		</div>
+		<div id="devices" hidden></div>
+		<div id="channels" class="row" hidden>
+			<label>Channel <select id="channel"><option value="">Select channel</option></select></label>
+			<label title="Allow replies addressed only to this radio in the SSN Dock. Switching channels turns replies off.">
+				<input type="checkbox" id="replies" disabled> Dock replies
+			</label>
+		</div>
+		<div id="chat" hidden>
+			<div id="log" role="log" aria-label="Channel messages"></div>
+			<form autocomplete="off">
+				<input id="message" type="text" placeholder="Message channel" aria-label="Message channel">
+				<small id="count"></small>
+				<button class="primary" id="send" disabled>Send</button>
+			</form>
+		</div>
+	</main>
+	<script src="../node_modules/protobufjs/dist/minimal/protobuf.min.js"></script>
+	<script src="lora-radio.js"></script>
+	<script src="lora.js"></script>
+</body>
+</html>

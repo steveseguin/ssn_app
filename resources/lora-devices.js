@@ -6,34 +6,11 @@ const prompt = require("electron-prompt");
 const radioSessions = new WeakMap();
 
 function activeRadio(view) {
-	return !view.isDestroyed() && view.args?.platform === "meshcore" && !view.args.wss &&
-		/^https:\/\/meshcast\.ca\/app\/(?:index\.html)?(?:[?#]|$)/.test(view.webContents.getURL());
-}
-
-async function choose(view, devices, bluetooth) {
-	const title = bluetooth ? "MeshCore Bluetooth" : "MeshCore USB Serial";
-	if (!devices.length) {
-		await dialog.showMessageBox(view, {
-			title, message: bluetooth ? "No MeshCore radios found. Check Bluetooth and try again." :
-				"No serial ports found. Connect your radio with a USB data cable and try again.",
-		});
-		return "";
-	}
-	const selectOptions = {};
-	devices.forEach((device, index) => {
-		selectOptions[index] = bluetooth ? device.deviceName || "Bluetooth radio " + (index + 1) :
-			[device.portName, device.displayName].filter(Boolean).join(" - ");
-	});
-	const index = await prompt({
-		title, label: "Choose your companion radio", type: "select", selectOptions,
-		width: 440, height: 190, buttonLabels: { ok: "Connect" },
-	}, view);
-	const device = devices[index];
-	return device && activeRadio(view) ? (bluetooth ? device.deviceId : device.portId) : "";
+	return !view.isDestroyed() && view.webContents.getURL() === view.args.url;
 }
 
 async function pair(view, details) {
-	const title = "Pair MeshCore radio";
+	const title = "Pair LoRa radio";
 	if (details.pairingKind === "providePin") {
 		const pin = await prompt({
 			title, label: "Bluetooth PIN", inputAttrs: { type: "password", autocomplete: "off" }, height: 190,
@@ -48,27 +25,27 @@ async function pair(view, details) {
 	return { confirmed: response === 1 };
 }
 
-function attachMeshCoreDevices(view) {
+function attachRadioDevices(view) {
 	const web = view.webContents;
 	const session = web.session;
-	let scan;
-	// Electron repeats this event as devices arrive. Show one picker per request.
+	let selection;
+	function showDevices(devices, callback) {
+		selection = { callback, ids: new Set(devices.map(device => device.id)) };
+		web.send("lora:devices", devices);
+	}
+	function choose(id) {
+		const pending = selection;
+		selection = null;
+		if (pending) pending.callback(pending.ids.has(id) ? id : "");
+	}
+	web.ipc.on("lora:choose", (event, id) => {
+		if (activeRadio(view) && event.senderFrame === web.mainFrame) choose(id);
+	});
+	// Electron updates this list as each advertisement arrives. Keep it live until the user chooses.
 	web.on("select-bluetooth-device", (event, devices, callback) => {
 		event.preventDefault();
 		if (!activeRadio(view)) return callback("");
-		if (!scan) {
-			const request = scan = { callback, devices };
-			request.timer = setTimeout(async () => {
-				if (scan !== request) return;
-				let id = "";
-				if (activeRadio(view)) id = await choose(view, request.devices, true).catch(() => "");
-				if (scan !== request) return;
-				scan = null;
-				request.callback(request.devices.some(device => device.deviceId === id) ? id : "");
-			}, 4000);
-		}
-		scan.devices = devices;
-		scan.callback = callback;
+		showDevices(devices.map(({ deviceId, deviceName }) => ({ id: deviceId, name: deviceName })), callback);
 	});
 
 	// Serial and pairing events belong to the session, which can contain other sources.
@@ -90,19 +67,15 @@ function attachMeshCoreDevices(view) {
 	function selectSerial(event, ports, contents, callback) {
 		if (contents !== web || !activeRadio(view)) return;
 		event.preventDefault();
-		choose(view, ports, false).then(callback, () => callback(""));
+		showDevices(ports.map(port => ({
+			id: port.portId,
+			name: [port.portName, port.displayName].filter(Boolean).join(" - "),
+		})), callback);
 	}
 	session.on("select-serial-port", selectSerial);
 
-	function cancelScan() {
-		if (!scan) return;
-		const request = scan;
-		scan = null;
-		clearTimeout(request.timer);
-		request.callback("");
-	}
 	web.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
-		if (mainFrame && !inPlace) cancelScan();
+		if (mainFrame && !inPlace) choose("");
 	});
 	web.once("destroyed", () => {
 		session.removeListener("select-serial-port", selectSerial);
@@ -111,8 +84,8 @@ function attachMeshCoreDevices(view) {
 			if (process.platform !== "darwin") session.setBluetoothPairingHandler(null);
 			radioSessions.delete(session);
 		}
-		cancelScan();
+		choose("");
 	});
 }
 
-module.exports = { attachMeshCoreDevices };
+module.exports = { attachRadioDevices };

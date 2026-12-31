@@ -63,7 +63,8 @@
 	};
 
 	window.isSourceConnectionPage = function (source) {
-		return source?.connectionMode === "websocket" && ["irc", "lumni", "nostr"].includes(source.target);
+		return source?.target === "lora" ||
+			(source?.connectionMode === "websocket" && ["irc", "lumni", "nostr"].includes(source.target));
 	};
 
 	function buildSites(current, data) {
@@ -106,6 +107,10 @@
 				}
 			}
 		}
+		const radio = siteFor("lora");
+		radio.kind = "connection";
+		radio.item.group ||= "messages";
+		radio.item.aliases ||= "MeshCore Meshtastic Bluetooth USB Serial";
 		const meshcast = siteFor("meshcast");
 		meshcast.kind = "video";
 		meshcast.hosts.add("app.meshcast.io");
@@ -262,7 +267,7 @@
 			image.replaceWith(initials);
 		};
 		image.onerror = fallback;
-		if (site.id === "meshcast") image.src = getSourceIconUrl(site.id);
+		if (site.id === "meshcast" || site.id === "lora") image.src = getSourceIconUrl(site.id);
 		else if (base.startsWith("bundled:")) {
 			window.ssappFallback.resolveUrl("sources/images/" + file, { branch: base.split(":")[1] })
 				.then(url => { if (url?.url) image.src = url.url; else fallback(); }).catch(fallback);
@@ -417,6 +422,11 @@
 		};
 
 		function select(site, value = "") {
+			if (site?.id === "lora") {
+				closeModal();
+				return newOtherSource("lora", "lora://radio/", false, { username: site.name })
+					.then(revealAddedSource).catch(error => Toast.error("Unable to add source", error.message));
+			}
 			if (useShortcut(site, value) || site?.id === "tikfinity") {
 				return openSetup(site, value);
 			}
