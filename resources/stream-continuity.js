@@ -242,6 +242,7 @@ class StreamContinuity {
 			this.totalStandbyMs += elapsed;
 			const next = this.nextVideoTime(this.queue[0].tag);
 			this.offset = Math.ceil(Math.max(next, this.audio + 20, this.gap.base + elapsed)) - this.first;
+			this.gap.end = now;
 			this.gap = null;
 			for (const header of Object.values(this.headers)) {
 				this.send(at(header, this.first + this.offset));
@@ -267,6 +268,7 @@ class StreamContinuity {
 		clearInterval(this.timer);
 		if (drain && !this.gap) this.flush(Infinity);
 		this.closedAt ??= performance.now();
+		if (this.gap) this.gap.end = this.closedAt;
 		this.closed = true;
 		this.queue.length = this.bytes = 0;
 		this.key = null;

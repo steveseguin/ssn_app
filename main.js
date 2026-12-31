@@ -4085,7 +4085,7 @@ function clearUserSessionPersistence(sessionName) {
             console.warn('[History] Unable to clear notes for the removed session.');
         }
     }
-    USER_SESSION_PERSISTED_STORE_KEYS.concat('gameplayClickThrough').forEach((key) => {
+    USER_SESSION_PERSISTED_STORE_KEYS.concat('gameplayClickThrough', 'streamInfoEditors').forEach((key) => {
         try {
             deleteUserSessionStoreValue(key, sessionName);
         } catch (_) { }
@@ -10093,6 +10093,30 @@ function requireSourceListFrame(event) {
     }
 }
 
+ipcMain.handle('stream-info:startup', event => {
+    requireSourceListFrame(event);
+    return getUserSessionStoreValue('streamInfoEditors', []);
+});
+
+let streamInfoShutdown;
+async function rememberStreamInfoEditors() {
+    const editors = Object.values(browserViews).filter(view => view?.args?.streamInfoOnly &&
+        !view.streamInfoClosed && !isBrowserViewDestroyed(view));
+    if (!editors.length && !getUserSessionStoreValue('streamInfoEditors')?.length) return;
+    const active = new Map();
+    // An unresponsive editor must never hold up exit. No network or sign-in work on shutdown.
+    const checks = editors.map(async view => {
+        const owner = await view.webContents.executeJavaScript('window.SSNStreamEditor?.activeOwner?.()').catch(() => null);
+        if (!owner) return;
+        const { platform, customSession, streamInfoOwner } = view.args;
+        if (streamInfoOwner && streamInfoOwner !== owner) return;
+        const session = customSession || 'AUTO';
+        active.set(platform + ':' + session, { platform, session, owner: streamInfoOwner });
+    });
+    await Promise.race([Promise.allSettled(checks), new Promise(resolve => setTimeout(resolve, 600))]);
+    setUserSessionStoreValue('streamInfoEditors', Array.from(active.values()));
+}
+
 ipcMain.handle('desktop-updates:status', event => {
     requireSourceListFrame(event);
     return desktopUpdater?.start() || null;
@@ -10317,6 +10341,7 @@ ipcMain.handle('video-feed:restream', async (event, action, key, data = {}) => {
             break;
         case 'status': break;
         case 'stats': return relay.stats(key);
+        case 'interruptions': return relay.interruptions(data.id, data.runId);
         case 'copy-viewer-link':
         case 'open-viewer': {
             const job = relay.jobs.get(data.id);
@@ -14961,11 +14986,17 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
         // Closing a source parks it. Reopen a matching Stream Info editor with its
         // drafts and broadcast intact, without adding another reader for the account.
-        if (args.streamInfoOnly && visibibility) {
+        if (args.streamInfoOnly && (visibibility || args.restoreStreamInfo)) {
             for (const [id, view] of Object.entries(browserViews)) {
-                if (!view?.args?.streamInfoOnly || isBrowserViewDestroyed(view)) continue;
-                if (view.args.platform !== args.platform || view.args.url !== args.url ||
+                if (!view?.args || (!view.args.streamInfoOnly && !args.restoreStreamInfo) ||
+                    isBrowserViewDestroyed(view) || !view.webContents || view.args.platform !== args.platform ||
                     view.webContents.session !== persistentSession) continue;
+                if (args.restoreStreamInfo && (view.args.streamInfoOnly ||
+                    (view.args.wss && view.args.streamInfoEditor && view.args.accountRole !== 'bot'))) {
+                    eventRet.returnValue = id;
+                    return;
+                }
+                if (!view.args.streamInfoOnly || view.args.url !== args.url) continue;
                 if (view.__ss_visible !== false) {
                     // Reconnect may point at a sign-in window that is already open.
                     // Add account can still open a second editor for another broadcast.
@@ -14976,6 +15007,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                     return;
                 }
                 if (applySourceWindowVisibility(view, { state: false, userInitiated: true }).newState) {
+                    view.streamInfoClosed = false;
                     eventRet.returnValue = id;
                     return;
                 }
@@ -15437,6 +15469,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 if (app.isQuitting) {
                     return;
                 }
+                if (view.args?.streamInfoOnly) view.streamInfoClosed = true;
                 log("I do not want to be closed 2");
                 e.preventDefault();
 
@@ -18275,6 +18308,9 @@ app.on("before-quit", (event) => {
         event.preventDefault();
         BrowserWindow.getAllWindows().forEach((window) => {
             if (window && !window.isDestroyed()) {
+                // Let prepareAppQuit check active editors before closing them. A native
+                // quit must not look like the user closed each individual editor.
+                if (window.args?.streamInfoOnly && !closeToTrayEnabled && mainWindow && !mainWindow.isDestroyed()) return;
                 window.close();
             }
         });
@@ -20462,6 +20498,8 @@ async function prepareAppQuit() {
     if (isBaseM1) ttsWorkerShuttingDown = true;
     markStabilitySessionGraceful('quitApp');
     const skipUserSessionPersistence = shouldSuppressCurrentUserSessionPersistence();
+    // window-all-closed can re-enter shutdown after the editor windows have been destroyed.
+    if (!skipUserSessionPersistence) streamInfoShutdown ??= rememberStreamInfoEditors().catch(() => {});
 
     // Flush any pending debounced storageSave immediately to prevent data loss
     // This also cancels the debounce timer so it won't fire after windows are destroyed
@@ -20542,6 +20580,7 @@ async function prepareAppQuit() {
     }
 
 
+    if (streamInfoShutdown) await streamInfoShutdown;
     // Clear all global intervals
     if (global.intervals) {
         global.intervals.forEach(interval => clearInterval(interval));

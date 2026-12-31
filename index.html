@@ -14675,7 +14675,7 @@
             return { profiles, accounts };
         }
 
-        async function streamInfoAction(data) {
+        async function streamInfoAction(data, restoring = false) {
             if (data.op === 'link') {
                 await ensurePopupPanelLoaded();
                 const channel = new MessageChannel();
@@ -14702,7 +14702,10 @@
                 const owner = result.profiles?.find(p => p.channelId === data.owner && p.accessLevel === 'admin');
                 if (!owner) throw new Error('Sign in as the owner again.');
                 const store = new URL('youtube_auth.html', resolved.url);
-                await requireYouTubeOwnerAgreement(owner.authRef);
+                if (restoring) {
+                    const policy = await ipcRenderer.invoke('youtube-owner-policy', { authRef: owner.authRef });
+                    if (policy.needsAgreement) return;
+                } else await requireYouTubeOwnerAgreement(owner.authRef);
                 const prepared = await getYouTubeOwnerBridge().prepareYouTubeOwnerChat({
                     authRef: owner.authRef, channelId: owner.channelId, customSession: 'stream-info', tokenStoreUrl: store.href
                 });
@@ -14712,20 +14715,35 @@
             conf = { ...conf, ...conf.wss };
             if (platform === 'vpzone') conf.preload = 'full';
             const id = ipcRenderer.sendSync('createWindow', {
-                url: rewriteKickUrl(resolved.url), platform, configs: config, config: conf, muted: true, visible: true,
+                url: rewriteKickUrl(resolved.url), platform, configs: config, config: conf, muted: true, visible: !restoring,
                 source: 'sources/websocket/' + platform + '.js', streamInfoEditor: true, streamInfoOnly: true,
                 reopenStreamInfo: data.reopen === true,
+                restoreStreamInfo: restoring, streamInfoOwner: platform === 'youtube' ? data.owner : undefined,
                 filesource: sourcemode || undefined, tab: false, customSession, wss: true,
                 isBetaMode, assetBranch: resolved.branch
             });
             if (!id) throw new Error('Could not open the sign-in window.');
             return {};
         }
+        let restoredStreamInfo = false;
+        async function restoreStreamInfoEditors() {
+            if (restoredStreamInfo || !configReady) return;
+            restoredStreamInfo = true;
+            const editors = await ipcRenderer.invoke('stream-info:startup');
+            for (const { platform, session, owner } of editors) {
+                const entry = streamInfoSessions().get(platform + ':' + session);
+                if (!entry && !(platform === 'youtube' && owner)) continue;
+                try {
+                    await streamInfoAction({ op: 'connect', platform, session: owner ? null : session, owner, sourceId: entry?.sourceId }, true);
+                } catch (_) { /* The manual account picker remains available. */ }
+            }
+        }
         window.addEventListener('message', event => {
             if (event.source === frame1.contentWindow && event.data?.openStreamInfo && !infoTab.hidden) showStreamInfo();
             if (event.source !== frame2.contentWindow) return;
             if (event.data?.streamInfoReady) {
                 infoTab.hidden = infoShortcut.hidden = false;
+                restoreStreamInfoEditors().catch(() => {});
                 if (infoTab.querySelector('a').classList.contains('active')) {
                     frame2.contentWindow.postMessage({ streamInfoVisible: true }, '*');
                 }

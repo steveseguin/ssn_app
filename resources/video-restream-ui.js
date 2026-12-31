@@ -579,13 +579,46 @@ function restreamTransfer({ bytes, elapsedMs }) {
     return bytes ? time + ' · ' + (bytes / 1000000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MB' : time;
 }
 
-function showRestreamInterruptions(progress, { interruptions, totalStandbyMs }) {
-    if (!interruptions) return;
-    const summary = document.createElement('span');
+function showRestreamProgress(progress, id, { runId, interruptions, totalStandbyMs }, text, upload = '') {
+    // Keep the button mounted as the numbers change so keyboard focus and clicks survive a stats tick.
+    if (!progress.firstChild) progress.append(document.createElement('span'));
+    progress.firstChild.textContent = text + (upload ? '\n' + upload : '');
+    let summary = progress.querySelector('button');
+    if (!interruptions) {
+        summary?.remove();
+        return;
+    }
+    if (!summary) {
+        summary = document.createElement('button');
+        summary.type = 'button';
+        summary.dataset.action = 'interruptions';
+        summary.dataset.id = id;
+        summary.title = 'Show interruption times, durations and reasons';
+        progress.append(summary);
+    }
+    summary.dataset.runId = runId;
     summary.textContent = interruptions + (interruptions === 1 ? ' interruption' : ' interruptions') +
         ' · ' + restreamDuration(totalStandbyMs) + ' total standby';
-    summary.title = 'Time spent sending standby video during this run.';
-    progress.append(document.createElement('br'), summary);
+}
+
+function showRestreamInterruptions(name, gaps) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'modal-content meshcast-review restream-interruptions';
+    dialog.setAttribute('aria-labelledby', 'restream-interruptions-title');
+    dialog.innerHTML = `<h2 id="restream-interruptions-title"></h2>
+        <table><thead><tr><th>Elapsed</th><th>Duration</th><th>Reason</th></tr></thead><tbody></tbody></table>
+        <form method="dialog"><button data-type="cancel" autofocus>Close</button></form>`;
+    dialog.querySelector('h2').textContent = 'Interruptions · ' + name;
+    const body = dialog.querySelector('tbody');
+    for (const gap of gaps) {
+        const row = body.insertRow();
+        row.insertCell().textContent = restreamDuration(gap.elapsedMs);
+        row.insertCell().textContent = (gap.durationMs / 1000).toFixed(1) + ' s' + (gap.ongoing ? ' (ongoing)' : '');
+        row.insertCell().textContent = gap.reason;
+    }
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
 }
 
 function updateEncoderGuide(panel, status, input) {
@@ -708,9 +741,7 @@ function showVideoRestreamStats(panel, stats) {
             }
             progress.title = queued ? 'Estimated delay inside SSApp. Viewers may see additional delay. If the queue keeps growing, try Auto or lower the video bitrate.' : '';
         } else if (output.queuedBytes > 1024 * 1024) text.push((output.queuedBytes / 1e6).toFixed(1) + ' MB waiting to upload');
-        progress.textContent = text.join(' · ');
-        if (upload) progress.append(document.createElement('br'), upload);
-        showRestreamInterruptions(progress, output);
+        showRestreamProgress(progress, output.id, output, text.join(' · '), upload);
     }
 }
 
@@ -1246,8 +1277,7 @@ function renderVideoDestinations(panel, status) {
         const previous = !entry.active && entry.transfer?.watch && panel.matchesVideo?.(entry.transfer);
         if ((entry.key === panel.dataset.key || previous) && entry.transfer && (entry.active || entry.transfer.bytes || entry.transfer.interruptions)) {
             if (previous && !detail.textContent) detail.textContent = 'Last run';
-            progress.textContent = restreamTransfer(entry.transfer);
-            showRestreamInterruptions(progress, entry.transfer);
+            showRestreamProgress(progress, entry.id, entry.transfer, restreamTransfer(entry.transfer));
         }
         label.append(progress);
         const identity = document.createElement('div');
@@ -2171,6 +2201,16 @@ async function openVideoRestream(item, video, protocol = 'rtmp') {
     panel.addEventListener('click', async event => {
         const button = event.target.closest('[data-action]');
         if (!button) return;
+        if (button.dataset.action === 'interruptions') {
+            const { id, runId } = button.dataset;
+            const entry = videoRestreamStatus.destinations.find(item => item.id === id);
+            if (!entry) return;
+            try {
+                const gaps = await ipcRenderer.invoke('video-feed:restream', 'interruptions', key, { id, runId });
+                if (panel.isConnected && gaps.length) showRestreamInterruptions(entry.name, gaps);
+            } catch (err) { error.textContent = err.message; }
+            return;
+        }
         if (button.dataset.action === 'channels') {
             const entry = videoRestreamStatus.destinations.find(row => row.id === button.dataset.id);
             if (entry?.hasChannels) return showChannels(entry);

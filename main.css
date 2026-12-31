@@ -3828,6 +3828,13 @@ input:checked + .slider:before {
 #video-restream [data-encoder-guide] select { width: auto; margin: 6px 10px 0 0; padding: 4px 6px; }
 #video-restream [data-video-target] { white-space: pre-line; line-height: 1.6; }
 #video-restream [data-bitrate-warning]:not([hidden]) { display: block; margin-top: 4px; color: #ffc978; }
+#video-restream [data-output-progress] > span { white-space: pre-line; }
+#video-restream [data-action="interruptions"] { display: block; text-align: start; text-underline-offset: 2px; }
+.restream-interruptions.modal-content { width: min(530px, 94vw); max-height: 80vh; overflow: auto; overflow-wrap: anywhere; }
+.restream-interruptions table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.restream-interruptions :is(th, td) { padding: 8px 6px; text-align: start; border-bottom: 1px solid var(--border-subtle); }
+.restream-interruptions td:first-child { white-space: nowrap; }
+#video-restream [data-action="interruptions"],
 #video-restream [data-bitrate-warning] button {
   background: none; border: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline;
 }

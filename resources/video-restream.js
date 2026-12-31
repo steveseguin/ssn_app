@@ -98,6 +98,7 @@ function uploadLimit(job) {
 // clock and the adaptive buffer's gap count belong to the individual attempt.
 function runTiming(job, now, flow = job.continuity?.stats(now)) {
 	return {
+		runId: job.runId,
 		elapsedMs: Math.floor(now - job.startedAt),
 		interruptions: (job.previousTiming?.interruptions || 0) + (flow?.gaps || 0),
 		totalStandbyMs: (job.previousTiming?.totalStandbyMs || 0) + (flow?.totalStandbyMs || 0),
@@ -375,6 +376,7 @@ class VideoRestream {
 		this.inputs = new Map();
 		this.results = new Map();
 		this.lastRuns = new Map();
+		this.standbyHistory = new Map();
 		this.inputIds = new WeakMap();
 		this.revisions = new WeakMap();
 		this.meshcastSubscriptions = new Set();
@@ -497,6 +499,18 @@ class VideoRestream {
 				};
 			}),
 		};
+	}
+
+	// Details stay local to the last run of each destination. Don't copy the
+	// entire history into each progress update during a long broadcast.
+	interruptions(id, runId) {
+		const history = this.standbyHistory.get(id);
+		if (!history || history.runId !== runId) return [];
+		const now = performance.now();
+		return history.gaps.map(({ start, end, reason }) => ({
+			elapsedMs: Math.max(0, Math.floor(start - history.startedAt)),
+			durationMs: Math.round((end ?? now) - start), ongoing: end == null, reason,
+		}));
 	}
 
 	stats(key) {
@@ -978,6 +992,7 @@ class VideoRestream {
 		this.temporary.delete(id);
 		this.results.delete(id);
 		this.lastRuns.delete(id);
+		this.standbyHistory.delete(id);
 	}
 
 	// Share one HLS reader. YouTube uses complete FLV tags so a stalled reader
@@ -1104,6 +1119,8 @@ class VideoRestream {
 		const input = job.input;
 		let details = reason;
 		if (standby) {
+			// Keep the gap itself so a later player diagnosis and its exact end time are included.
+			this.standbyHistory.get(job.id).gaps.push(job.continuity.gap);
 			details = 'Repeating keyframe with muted audio | ' +
 				Math.round(performance.now() - job.continuity.lastVideo) + ' ms since video, ' +
 				job.pipe.writableLength + ' queued upload bytes';
@@ -1584,6 +1601,7 @@ class VideoRestream {
 		if (!this.jobs.size) this.writeLog(SESSION_MARKER + this.appVersion);
 		input.jobs.add(job);
 		this.jobs.set(id, job);
+		if (!previousJob) this.standbyHistory.set(id, { runId: job.runId, startedAt: job.startedAt, gaps: [] });
 		if (share) input.shareTranscode(job, (encoder, after) => videoArgs(output, false, encoder, input.format?.fps, after));
 		if (feed.session || feed.platform === 'youtube') feed.publishing = true;
 		const connecting = previousJob ? 'Reconnecting' : 'Connecting';
