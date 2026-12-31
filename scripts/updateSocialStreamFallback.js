@@ -96,6 +96,7 @@ const BASE_PATTERNS = [
     '/docs/css/site-shell.css',
     '/docs/css/styles.css',
     '/docs/css/visual-guides.css',
+    '/docs/js/copy-markdown.js',
     '/docs/js/event-reference.js',
     '/docs/js/main.js',
     '/docs/js/site-shell.js',
