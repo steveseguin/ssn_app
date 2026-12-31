@@ -15095,6 +15095,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             //log(args);
             view.args = args;
             view.__ss_visible = !!visibibility;
+            if (!args.wss && args.platform === 'meshcore' && args.source === 'sources/meshcore.js' &&
+                /^https:\/\/meshcast\.ca\/app\/(?:index\.html)?(?:[?#]|$)/.test(args.url)) {
+                require('./resources/meshcore-devices').attachMeshCoreDevices(view);
+            }
             if (xLiveSource) {
                 require('./resources/electron-x-handler').setupXSignIn(view.webContents, args.url, shell);
                 view.webContents.setWindowOpenHandler(({ url }) => {

@@ -132,6 +132,8 @@ async function run() {
 				'ssapp_get_desktop_music',
 				'ssapp_control_desktop_music',
 				'ssapp_get_speech_status',
+				'ssapp_get_obs_controls',
+				'ssapp_switch_obs_scene',
 				'ssapp_get_live_controls',
 				'ssapp_control_live_display',
 				'ssapp_get_overlay_presets',
@@ -187,10 +189,14 @@ async function run() {
 			'Offline MCP discovery did not expose the stable tool set.'
 		);
 		assert.strictEqual(listed.result._meta.ssappVersion, 'unavailable');
-		for (const name of ['ssapp_get_meshcast_status', 'ssapp_get_restream_status', 'ssapp_list_restream_inputs',
+		for (const name of ['ssapp_get_obs_controls', 'ssapp_get_meshcast_status', 'ssapp_get_restream_status', 'ssapp_list_restream_inputs',
 			'ssapp_get_restream_webhooks', 'ssapp_wait_for_restream_events']) {
 			assert.strictEqual(listed.result.tools.find(tool => tool.name === name).annotations.readOnlyHint, true);
 		}
+		const switchScene = listed.result.tools.find(tool => tool.name === 'ssapp_switch_obs_scene');
+		assert.strictEqual(switchScene.annotations.readOnlyHint, false);
+		assert.deepStrictEqual(switchScene.inputSchema.required, ['sceneName', 'confirm']);
+		assert.strictEqual(switchScene.inputSchema.properties.confirm.const, true);
 		const restreamInput = listed.result.tools.find(tool => tool.name === 'ssapp_set_restream_input');
 		assert.strictEqual(restreamInput.annotations.readOnlyHint, false);
 		assert.deepStrictEqual(restreamInput.inputSchema.required, ['mode', 'confirm']);
