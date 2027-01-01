@@ -1116,6 +1116,8 @@ const sourceGuideFallbackPlatformLabels = {
 
 const sourcePlatformLabels = {
 	lora: "LoRa radio",
+	netlogger: "NetLogger AIM",
+	ragchew: "RagChew",
 	youtube: "YouTube",
 	tiktok: "TikTok",
 	x: "X.com",
@@ -1684,9 +1686,10 @@ function showTipsModal(platform, source) {
 	const lang = getSourceGuideLanguage();
 	const prefix = sourceGuideTitlePrefixes[lang] || sourceGuideTitlePrefixes.en;
 	const connection = isSourceConnectionPage(source);
+	const hamRadio = platform === "netlogger" || platform === "ragchew";
 	const content = platform === "meshcast"
 		? '<p>Choose <strong>Open player</strong> to view the video. To use it in Multistream, enable <strong>Local video feed</strong> in the source settings.</p>'
-		: connection ? '<p></p>' : getSourceGuideContent(platform, lang);
+		: connection || hamRadio ? '<p></p>' : getSourceGuideContent(platform, lang);
 	modalContent.innerHTML = content;
 	const first = modalContent.firstElementChild;
 	function updateGuide() {
@@ -1694,10 +1697,21 @@ function showTipsModal(platform, source) {
 		const entry = getSourceDirectoryEntry(platform);
 		const name = source?.siteName || entry?.name || getSourceGuidePlatformLabel(platform, lang);
 		modalTitle.textContent = `${prefix} ${name}`;
-		if (connection) {
-			first.textContent = entry?.hint || (platform === "lora"
-				? "Choose Open radio, connect by Bluetooth or USB Serial and select a channel."
-				: translate("btn.connectwebsocket"));
+		if (connection || hamRadio) {
+			const defaults = {
+				lora: "Choose Open radio, connect by Bluetooth or USB Serial, select a channel and click Start chat.",
+				netlogger: "Choose a net and click Monitor to bring new AIM messages into SSN.",
+				ragchew: "Sign in with QRZ, click Monitor this Net and select the net in the Dock to reply."
+			};
+			first.textContent = entry?.hint || defaults[platform] || translate("btn.connectwebsocket");
+			if (hamRadio) {
+				const link = document.createElement("a");
+				link.href = getSsappHostedBase(isBetaMode ? "beta" : "main") + "/docs/ham-radio-chat.html#" + platform;
+				link.target = "_blank";
+				link.rel = "noopener";
+				link.textContent = "Setup guide";
+				first.append(" ", link);
+			}
 		} else if (content === genericTipsContent && entry?.hint && entry.kind !== "connection") {
 			const note = document.createElement("p");
 			note.textContent = entry.hint;

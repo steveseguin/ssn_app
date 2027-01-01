@@ -45,6 +45,8 @@ class LoRaRadio {
 			const info = await this.command([22, 3], [13, 1]);
 			const count = info[0] === 13 && info[3] ? info[3] : 64;
 			const self = await this.command([1, 1, 0, 0, 0, 0, 0, 0, ...encoder.encode("Social Stream Ninja")], [5]);
+			// The companion's public node ID stays the same across Bluetooth and USB.
+			if (self.length >= 36) this.nodeId = "meshcore:" + self.subarray(4, 36).join(".");
 			this.name = readName(self.subarray(58)) || this.name;
 			for (let slot = 0; slot < count; slot++) {
 				if (info[0] === 13) progress("Reading channel " + (slot + 1) + " of " + count + "...");
@@ -58,10 +60,12 @@ class LoRaRadio {
 			this.configId = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
 			const request = protobuf.Writer.create().uint32(24).uint32(this.configId).finish();
 			await this.waitForResponse(request, 60000);
+			if (this.self) this.nodeId = "meshtastic:" + this.self;
 			this.heartbeat = setInterval(() => {
 				this.write(Uint8Array.of(58, 0)).catch(error => this.fail(error));
 			}, 30000);
 		}
+		this.nodeId ||= this.device?.id || crypto.randomUUID();
 		if (!this.channels.size) throw new Error("No channels found. Set up a channel on your radio first.");
 	}
 

@@ -62,8 +62,10 @@
 		return entry;
 	};
 
+	window.isLocalRadioSource = target => target === "lora" || target === "netlogger";
+
 	window.isSourceConnectionPage = function (source) {
-		return source?.target === "lora" ||
+		return isLocalRadioSource(source?.target) ||
 			(source?.connectionMode === "websocket" && ["irc", "lumni", "nostr"].includes(source.target));
 	};
 
@@ -107,6 +109,10 @@
 				}
 			}
 		}
+		const aim = siteFor("netlogger");
+		aim.kind = "connection";
+		aim.item.group ||= "messages";
+		aim.item.aliases ||= "AIM ham radio amateur radio";
 		const radio = siteFor("lora");
 		radio.kind = "connection";
 		radio.item.group ||= "messages";
@@ -267,7 +273,7 @@
 			image.replaceWith(initials);
 		};
 		image.onerror = fallback;
-		if (site.id === "meshcast" || site.id === "lora") image.src = getSourceIconUrl(site.id);
+		if (site.id === "meshcast" || isLocalRadioSource(site.id)) image.src = getSourceIconUrl(site.id);
 		else if (base.startsWith("bundled:")) {
 			window.ssappFallback.resolveUrl("sources/images/" + file, { branch: base.split(":")[1] })
 				.then(url => { if (url?.url) image.src = url.url; else fallback(); }).catch(fallback);
@@ -422,9 +428,10 @@
 		};
 
 		function select(site, value = "") {
-			if (site?.id === "lora") {
+			if (isLocalRadioSource(site?.id)) {
 				closeModal();
-				return newOtherSource("lora", "lora://radio/", false, { username: site.name })
+				const address = site.id === "netlogger" ? "netlogger://aim/" : "lora://radio/";
+				return newOtherSource(site.id, address, false, { username: site.name })
 					.then(revealAddedSource).catch(error => Toast.error("Unable to add source", error.message));
 			}
 			if (useShortcut(site, value) || site?.id === "tikfinity") {

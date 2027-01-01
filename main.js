@@ -14900,6 +14900,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         }
     }
 
+    const netLoggerPageUrl = pathToFileURL(path.join(__dirname, 'resources', 'netlogger.html')).href;
     const radioPageUrl = pathToFileURL(path.join(__dirname, 'resources', 'lora.html')).href;
 
     // Keep the old sync handler for backward compatibility
@@ -14936,9 +14937,10 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
         // Radio views need their own session and device picker, even when replacing a tab.
         const localRadio = args.platform === 'lora' && !args.wss && args.url === 'lora://radio/';
-        if (args.tab && !localRadio) {
+        const localNetLogger = args.platform === 'netlogger' && !args.wss && args.url === 'netlogger://aim/';
+        if (args.tab && !localRadio && !localNetLogger) {
             const existingView = getActiveBrowserView(args.tab);
-            if (existingView && existingView.webContents && existingView.args?.platform !== 'lora') {
+            if (existingView && existingView.webContents && !['lora', 'netlogger'].includes(existingView.args?.platform)) {
                 try {
                     existingView.args = { ...(existingView.args || {}), ...args };
                     if (args?.config?.userAgent) {
@@ -14970,9 +14972,9 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
         let sessionPartition;
         let persistentSession;
 
-        if (localRadio) {
-            sessionPartition = 'ssapp-lora';
-            args.url = radioPageUrl;
+        if (localRadio || localNetLogger) {
+            sessionPartition = localRadio ? 'ssapp-lora' : 'ssapp-netlogger';
+            args.url = localRadio ? radioPageUrl : netLoggerPageUrl;
             args.size = args.size || { width: 560, height: 480 };
             args.source = '';
             args.sourceFiles = [];
@@ -16882,10 +16884,11 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
             return new Promise((resolve) => {
                 const requestId = `${Date.now()}-${Math.random()}`;
 
+                const radioReply = view.args?.platform === 'lora' && args.message?.type === 'LORA_DOCK_REPLY';
                 const timeoutId = setTimeout(() => {
                     ipcMain.removeAllListeners(`sendToTab-response-${requestId}`);
-                    resolve(false);
-                }, args.message?.type === 'SSN_STREAM_INFO' ? 25000 : 5000);
+                    resolve(radioReply ? { ok: false, error: 'No radio confirmation. Check the radio before sending again.' } : false);
+                }, args.message?.type === 'SSN_STREAM_INFO' ? 25000 : radioReply ? 12000 : 5000);
 
                 ipcMain.once(`sendToTab-response-${requestId}`, (_evt, response) => {
                     clearTimeout(timeoutId);
@@ -17058,6 +17061,8 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
                 url = view.webContents.getURL();
                 if (view.args?.platform === 'lora' && url === radioPageUrl) {
                     url = 'lora://radio/';
+                } else if (view.args?.platform === 'netlogger' && url === netLoggerPageUrl) {
+                    url = 'netlogger://aim/';
                 }
             }
             if (url) {

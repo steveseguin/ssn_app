@@ -3321,6 +3321,13 @@ input:checked + .slider:before {
   color: #F44336;
 }
 
+.entry[data-target="netlogger"] .ws-status.connected,
+.entry[data-target="lora"] .ws-status.connected {
+  color: #a5e9a7;
+}
+
+.entry[data-target="netlogger"] .ws-status.error,
+.entry[data-target="lora"] .ws-status.error,
 .entry[data-target="tiktok"] .ws-status.error {
   color: #ffb4ab !important;
   border-color: #f44336 !important;

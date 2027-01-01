@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'">
+	<title>NetLogger AIM</title>
+	<link rel="stylesheet" href="../main.css">
+	<style>
+		* { box-sizing: border-box; }
+		body { margin: 0; height: 100vh; padding: 18px; font-size: 14px; overflow: auto; }
+		main { max-width: 760px; height: 100%; margin: auto; display: flex; flex-direction: column; gap: 14px; }
+		header, form { display: flex; align-items: center; gap: 10px; }
+		header div, select { flex: 1; min-width: 0; }
+		strong { font-size: 16px; }
+		p, time, small { margin: 3px 0 0; color: #b4c3d5; font-size: 13px; }
+		.error { color: #ffaeae; }
+		select, button, #log { font: inherit; padding: 9px 12px; color: inherit; background: var(--bg-surface);
+			border: 1px solid var(--border-default); border-radius: var(--radius-md); }
+		button { cursor: pointer; font-weight: 600; }
+		button:hover { border-color: var(--border-accent); }
+		button:disabled { cursor: default; opacity: .55; }
+		#monitor { background: #95caff; color: #081c30; }
+		#log { flex: 1; min-height: 110px; overflow-y: auto; user-select: text; }
+		#log div { padding: 4px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+		#log:empty::before { content: attr(data-empty); color: #b4c3d5; }
+		b { color: #95caff; }
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<img src="netlogger.png" width="38" height="38" alt="">
+			<div>
+				<strong>NetLogger AIM</strong>
+				<p id="status" role="status">Loading active nets...</p>
+			</div>
+			<button id="refresh" title="Refresh active nets">Refresh</button>
+		</header>
+		<form>
+			<select id="net" aria-label="Active net"><option value="">Select an active net</option></select>
+			<button id="monitor" disabled>Monitor</button>
+		</form>
+		<div id="log" role="log" aria-label="AIM messages" data-empty="New messages go to SSN. Earlier messages stay here."></div>
+		<small>Read only. To reply, use the RagChew source instead.</small>
+	</main>
+	<script src="netlogger.js"></script>
+</body>
+</html>

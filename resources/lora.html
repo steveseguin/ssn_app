@@ -8,8 +8,8 @@
 	<style>
 		* { box-sizing: border-box; }
 		[hidden] { display: none !important; }
-		body { margin: 0; padding: 18px; font-size: 14px; overflow: auto; }
-		main { max-width: 760px; margin: auto; }
+		body { margin: 0; padding: 18px; font-size: 14px; overflow: auto; height: 100vh; }
+		main { max-width: 760px; height: 100%; display: flex; flex-direction: column; margin: auto; }
 		header, .row, label, form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 		header { flex-wrap: nowrap; }
 		header div { flex: 1; min-width: 0; }
@@ -29,7 +29,8 @@
 		label:first-child, select, #message { flex: 1; min-width: 0; }
 		label:first-child { min-width: min(220px, 100%); }
 		input[type="checkbox"] { accent-color: #95caff; margin: 0; width: 16px; height: 16px; }
-		#log { padding: 6px 12px; overflow-y: auto; height: max(92px, calc(100vh - 202px)); margin: 12px 0; user-select: text; }
+		#chat { display: flex; flex-direction: column; flex: 1; min-height: 145px; }
+		#log { flex: 1; padding: 6px 12px; overflow-y: auto; margin: 12px 0; user-select: text; }
 		#log:empty::before { content: "Waiting for channel messages"; color: #b4c3d5; display: block; margin: 10px 0; }
 		#log div { padding: 4px 0; overflow-wrap: anywhere; }
 		b { color: #95caff; }
@@ -61,8 +62,9 @@
 		</div>
 		<div id="devices" hidden></div>
 		<div id="channels" class="row" hidden>
-			<label>Channel <select id="channel"><option value="">Select channel</option></select></label>
-			<label title="Allow replies addressed only to this radio in the SSN Dock. Switching channels turns replies off.">
+			<label>Channel <select id="channel" aria-describedby="status"><option value="">Select channel</option></select></label>
+			<button class="primary" id="start" disabled>Start chat</button>
+			<label id="replyOption" hidden title="Select this radio channel in the SSN Dock to send replies. Switching channels turns replies off.">
 				<input type="checkbox" id="replies" disabled> Dock replies
 			</label>
 		</div>

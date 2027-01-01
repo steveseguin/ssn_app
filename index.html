@@ -2402,7 +2402,7 @@
         };
 
         function getSourceIconUrl(target) {
-            if (target === 'lora') return 'resources/lora.png';
+            if (isLocalRadioSource(target)) return `resources/${target}.png`;
             if (target === 'meshcast') return 'https://app.meshcast.io/static/favicon.svg';
             const iconTarget = sourceIconNames[target] || target || 'unknown';
             return `${SSAPP_STATIC_ORIGIN}/sources/images/${iconTarget}.png`;
@@ -2416,6 +2416,18 @@
         }
 
         // --- Core UI Update Functions ---
+        const radioStatuses = new Map();
+        function updateRadioStatus(element, source) {
+            if (!source.vid) {
+                radioStatuses.delete(source.id);
+                updateConnectionStatus(element, 'clear');
+                return;
+            }
+            const saved = radioStatuses.get(source.id);
+            const current = saved?.tabId === source.vid ? saved : null;
+            updateConnectionStatus(element, current?.state || 'info', current?.message || (source.target === 'netlogger' ? 'Choose a net' : 'Disconnected'), { persistent: true });
+        }
+
         function updateSourceUI(element, source) {
             if (!element || !source) return;
             const activeWssHandle = getSourceWssHandle(source);
@@ -2635,7 +2647,9 @@
                 || isYouTubeStandard;
             const hasTikTokConnectedContext = source.target === 'tiktok'
                 && !!(source.vid || activeWssHandle || source.tiktokConnectionMethod);
-            if (shouldManageConnectionStatus) {
+            if (isLocalRadioSource(source.target)) {
+                updateRadioStatus(element, source);
+            } else if (shouldManageConnectionStatus) {
                 if (isYouTubeStandard && source.status === 'error' && source.error) {
                     updateConnectionStatus(element, 'error', source.error);
                 } else if (source.status === 'active' && (activeWssHandle || hasTikTokConnectedContext || hasYouTubeStandardWindow)) {
@@ -2711,7 +2725,7 @@
                         } else if (mode === 'websocket') {
                             activateButton.textContent = translate('btn.connectwebsocket');
                         } else {
-                            activateButton.textContent = source.target === 'lora' ? getInactiveSourceActivationLabel(source, mode) : translate('btn.activate');
+                            activateButton.textContent = isLocalRadioSource(source.target) ? getInactiveSourceActivationLabel(source, mode) : translate('btn.activate');
                         }
                         activateButton.onclick = function () { activateSource(this); };
                     }
@@ -4970,7 +4984,7 @@
                 : [];
             sourceFiles = [...new Set(sourceFiles)];
             let sourceFile = normalizeSourceScriptPath(initialState.sourceFile || "");
-            if (!sourceFiles.length && !sourceFile && target && target !== 'meshcast' && target !== 'lora') {
+            if (!sourceFiles.length && !sourceFile && target && target !== 'meshcast' && !isLocalRadioSource(target)) {
                 // Example: if target is 'instagramlive', sourceFile should be 'sources/instagram.js'
                 // This logic needs to be robust based on your platform-to-script mapping
                 if (target === "instagramlive") {
@@ -6637,6 +6651,7 @@
 
         function getInactiveSourceActivationLabel(source, mode) {
             if (source?.target === 'lora') return 'Open radio';
+            if (source?.target === 'netlogger') return 'Choose net';
             if (source?.target === 'meshcast') return 'Open player';
             if (source?.target === 'tiktok') {
                 if (mode === 'tiktok-legacy') return translate('tiktok.connect.legacy');
@@ -6715,7 +6730,7 @@
                         activateButton.innerText = translate('btn.connectwebsocket');
                     }
                 } else {
-                    activateButton.innerText = target === 'lora' ? getInactiveSourceActivationLabel(source, displayMode) : translate('btn.activate');
+                    activateButton.innerText = isLocalRadioSource(target) ? getInactiveSourceActivationLabel(source, displayMode) : translate('btn.activate');
                 }
             }
 
@@ -8159,7 +8174,7 @@
                 const src = sid ? stateManager.getSource(sid) : null;
                 if (src && src.target === 'tikfinity') {
                     updateConnectionStatus(parentElement, 'info', 'Keep TikFinity open and connected to LIVE. Use Set OBS Dock URL if this source does not show the Activity Feed.');
-                } else if (src && src.target !== 'meshcast' && src.target !== 'lora' && (src.connectionMode === 'classic') && (src.target !== 'ebay' || windowId)) {
+                } else if (src && src.target !== 'meshcast' && !isLocalRadioSource(src.target) && (src.connectionMode === 'classic') && (src.target !== 'ebay' || windowId)) {
                     updateConnectionStatus(parentElement, 'info', 'Reminder: After the window opens, sign in (if required) and confirm the chat is visible.');
                 }
             } catch (_) { }
@@ -11356,7 +11371,7 @@
                 : [];
             sourceFiles = [...new Set(sourceFiles)];
             sourceFiles = mergeSavedSourceFilesWithManifest(urlToLoad, sourceFiles);
-            let scriptPath = source.target === 'meshcast' || source.target === 'lora' ? '' :
+            let scriptPath = source.target === 'meshcast' || isLocalRadioSource(source.target) ? '' :
                 normalizeSourceScriptPath(source.sourceFile || "") || `sources/${targetSourceFile}.js`;
             if (source.target === "bilibilicom" || (source.target === "bilibili" && /^https?:\/\/live\.bilibili\.com\//i.test(source.url || ""))) {
                 if (scriptPath === "sources/bilibili.js") {
@@ -14273,7 +14288,7 @@
                     const isManual = !source.isAutoDiscovered;
                     const target = source.target;
                     const connMode = source.connectionMode;
-                    const allowTip = isManual && target !== 'meshcast' && target !== 'lora' && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
+                    const allowTip = isManual && target !== 'meshcast' && !isLocalRadioSource(target) && !source.discordNative && !source.shareplayNative && element && !element.dataset.tipShown && ((target !== 'tiktok') || (connMode === 'classic'));
                     if (allowTip) {
                         let tip = translate('source.manualTip');
                         if (target === 'tikfinity') {
@@ -15562,6 +15577,13 @@
 
                         const status = payload.status;
                         const message = payload.message || null;
+                        if (isLocalRadioSource(payload.platform) && status === 'radio') {
+                            if (source.target !== payload.platform || !source.vid || source.vid !== tabId) return;
+                            if (!['info', 'connected', 'error'].includes(payload.state)) return;
+                            radioStatuses.set(source.id, { tabId, state: payload.state, message });
+                            if (entryElement) updateRadioStatus(entryElement, source);
+                            return;
+                        }
                         if (status === 'bot_account') {
                             const botAccount = payload.botAccount && typeof payload.botAccount === 'object'
                                 ? payload.botAccount
