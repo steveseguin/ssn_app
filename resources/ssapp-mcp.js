@@ -10,7 +10,7 @@ const { RESTREAM_COMMANDS } = require('./restream-control');
 const { DESKTOP_COMMANDS } = require('./desktop-controls');
 const { HUMAN_COMMANDS } = require('./human-control-service');
 
-const MCP_SERVER_VERSION = '1.12.0';
+const MCP_SERVER_VERSION = '1.13.0';
 // A bridge must explicitly support per-controller publishing grants. Older workers bind an
 // instance but do not supply this flag. Local adapters also require an explicit opt-in.
 const allowPublishing = process.env.SSAPP_EXPECTED_INSTANCE_ID
@@ -77,12 +77,13 @@ const RESULT_SCHEMA = Object.freeze({
 
 const TOOL_DEFINITIONS = Object.freeze({
 	...Object.fromEntries(Object.entries({ ...BROWSER_COMMANDS, ...EXPORT_COMMANDS, ...HUMAN_COMMANDS, ...RESTREAM_COMMANDS, ...DESKTOP_COMMANDS })
+		.filter(([, command]) => !command.localOnly || !process.env.SSAPP_EXPECTED_INSTANCE_ID)
 		.filter(([action, command]) => !DESKTOP_COMMANDS[action] || command.readOnly ||
 			!process.env.SSAPP_EXPECTED_INSTANCE_ID || process.env.SSAPP_BRIDGE_LIVE_CONTROLS === '1')
 		.filter(([, command]) => !command.publishing || allowPublishing).map(([action, command]) => [command.name, {
 		...tool(command.title, command.description, command.schema.properties, action,
 			{ readOnlyHint: !!command.readOnly, openWorldHint: !command.readOnly,
-				destructiveHint: !!command.publishing && !command.readOnly }, command.schema.required),
+				destructiveHint: action === 'updateEventFlow' || (!!command.publishing && !command.readOnly) }, command.schema.required),
 		inputSchema: command.schema,
 	}])),
 	ssapp_get_status: tool('SSApp status', 'Read app, runtime, local-media, and source status.', {}, null, { readOnlyHint: true }),
