@@ -72,9 +72,10 @@ const musicFiles = new Set([
 	'resources/music/player.css', 'resources/music/catalog.json',
 	'resources/music/catalog-art.webp', 'resources/music/catalog-effects.webp',
 ]);
+const radioIcons = new Set(['resources/lora.png', 'resources/netlogger.png']);
 
 function isAppFile(file, top) {
-	return top.has(file) || musicFiles.has(file) || file === 'tiktok-signing/electron-signer.js' ||
+	return top.has(file) || musicFiles.has(file) || radioIcons.has(file) || file === 'tiktok-signing/electron-signer.js' ||
 		/^node_modules\//.test(file) ||
 		/^resources\/(?:[^/]+\.(?:js|css|html)|edge-tts-LICENSE\.txt|chunkcast\/[^/]+\.(?:svg|js|html)|youtube\/proto\/stream_list\.proto)$/.test(file) ||
 		/^resources\/social_stream_fallback\/(?:main|beta)\//.test(file) ||
@@ -90,7 +91,7 @@ function checkMacPackage(resources, arch) {
 	const required = new Set([
 		'bootstrap.js', 'main.js', 'index.html', 'resources/desktop-updater.js', 'resources/mac-updater.js',
 		'resources/mac-update-release.js', 'resources/desktop-update-signature.js', 'resources/video-restream.js',
-		...musicFiles,
+		...musicFiles, ...radioIcons,
 		'tts-worker.js', 'resources/tts-inference.js', 'resources/tts-cpu-graph.js', 'stt-worker.js', 'Kokoro-82M-ONNX/onnx/model_quantized.onnx',
 		'node_modules/@huggingface/transformers/dist/transformers.node.mjs',
 		'node_modules/onnxruntime-node/bin/napi-v3/darwin/' + arch + '/onnxruntime_binding.node',
