@@ -913,6 +913,13 @@ if ((!process.isMainFrame && /\/popup(?:\.html)?$/.test(location.pathname) &&
 	ipcRenderer.on('ssapp:gameplay-click-through-changed', () => window.dispatchEvent(new Event('ssapp-gameplay-changed')));
 	if (process.contextIsolated) contextBridge.exposeInMainWorld('ssappGameplayClickThrough', gameplayClickThrough);
 	else window.ssappGameplayClickThrough = gameplayClickThrough;
+	if (!process.isMainFrame) {
+		const pinOverlay = id => {
+			if (navigator.userActivation.isActive) ipcRenderer.send('ssapp:pin-overlay', id);
+		};
+		if (process.contextIsolated) contextBridge.exposeInMainWorld('ssappPinOverlay', pinOverlay);
+		else window.ssappPinOverlay = pinOverlay;
+	}
 }
 
 if (process.argv.includes('--ssapp-lora') && process.isMainFrame) {

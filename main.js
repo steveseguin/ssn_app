@@ -4085,7 +4085,7 @@ function clearUserSessionPersistence(sessionName) {
             console.warn('[History] Unable to clear notes for the removed session.');
         }
     }
-    USER_SESSION_PERSISTED_STORE_KEYS.concat('gameplayClickThrough', 'streamInfoEditors').forEach((key) => {
+    USER_SESSION_PERSISTED_STORE_KEYS.concat('gameplayClickThrough', 'gameOverlay', 'streamInfoEditors').forEach((key) => {
         try {
             deleteUserSessionStoreValue(key, sessionName);
         } catch (_) { }
@@ -5160,6 +5160,76 @@ ipcMain.handle('socialstream:resolve-cache-url', async (_event, relativePath, op
         console.error('Failed to resolve Social Stream Ninja cache file:', error);
         return { success: false, error: error && error.message ? error.message : 'UNKNOWN' };
     }
+});
+
+let gameOverlay = null;
+
+let overlayTrayMenu = null;
+
+function getOverlaySettingsFrame() {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const sender = mainWindow.webContents;
+    return sender.mainFrame.frames.find(senderFrame => mainSettingsFrame({ sender, senderFrame }));
+}
+
+function pinnedOverlayItems() {
+    return [
+        { id: 'pin-overlay', label: 'Pin overlay...', click: () => controlGameOverlay('edit') },
+        { id: 'show-overlay', label: 'Show pinned overlay', registerAccelerator: false, click: () => controlGameOverlay('toggle') },
+        { id: 'hide-overlay', label: 'Hide pinned overlay', registerAccelerator: false, click: () => controlGameOverlay('toggle') },
+        { id: 'edit-overlay', label: 'Edit pinned overlay...', click: () => controlGameOverlay('edit') },
+        { id: 'unpin-overlay', label: 'Unpin overlay', click: () => controlGameOverlay('unpin') }
+    ];
+}
+
+function updateGameOverlayTools() {
+    const status = gameOverlay?.status();
+    const saved = status ? status.pinned : !!getUserSessionStoreValue('gameOverlay', {})?.source;
+    for (const menu of [Menu.getApplicationMenu(), overlayTrayMenu]) {
+        if (!menu?.getMenuItemById('pin-overlay')) continue;
+        menu.getMenuItemById('pin-overlay').visible = !saved;
+        menu.getMenuItemById('edit-overlay').visible = saved;
+        menu.getMenuItemById('hide-overlay').visible = saved && !!status?.visible;
+        menu.getMenuItemById('show-overlay').visible = saved && !status?.visible;
+        menu.getMenuItemById('show-overlay').accelerator = status?.shortcut || null;
+        menu.getMenuItemById('hide-overlay').accelerator = status?.shortcut || null;
+        menu.getMenuItemById('unpin-overlay').visible = saved;
+    }
+    if (tray && !tray.isDestroyed() && overlayTrayMenu) tray.setContextMenu(overlayTrayMenu);
+}
+
+function controlGameOverlay(action, targetId) {
+    if (headlessControlEnabled || !mainWindow || mainWindow.isDestroyed() || !isSourceListUrl(mainWindow.webContents.getURL())) return;
+    if (action === 'unpin') {
+        if (!shouldSuppressCurrentUserSessionPersistence()) deleteUserSessionStoreValue('gameOverlay');
+        if (gameOverlay) gameOverlay.close();
+        else updateGameOverlayTools();
+        return;
+    }
+    if (!gameOverlay) {
+        const owner = currentSessionName;
+        gameOverlay = require('./resources/game-overlay').createGameOverlay({
+            settings: getUserSessionStoreValue('gameOverlay', {}),
+            save: value => {
+                if (owner === currentSessionName && !shouldSuppressCurrentUserSessionPersistence()) {
+                    setUserSessionStoreValue('gameOverlay', value);
+                }
+            },
+            getOverlaySettingsFrame, validateSavedBounds, applyPlatformWindowCompatibility, isWaylandSession,
+            setClickThrough: setPopupUnclickableForWindow,
+            changed: updateGameOverlayTools,
+            closed: () => {
+                gameOverlay = null;
+                updateGameOverlayTools();
+            }
+        });
+    }
+    if (action === 'toggle') gameOverlay.toggle();
+    else gameOverlay.edit(targetId);
+}
+
+ipcMain.on('ssapp:pin-overlay', (event, id) => {
+    if (mainSettingsFrame(event) && typeof id === 'string' && /^[a-z-]{1,64}$/.test(id)) controlGameOverlay('edit', id);
 });
 
 function isGameplaySettingsFrame(contents, frame) {
@@ -7354,6 +7424,7 @@ function setPopupUnclickableForWindow(win, enabled) {
 function applyPopupUnclickableStateToWindows(enabled) {
     const windows = BrowserWindow.getAllWindows();
     for (const win of windows) {
+        if (win === gameOverlay?.window) continue;
         setPopupUnclickableForWindow(win, enabled || win.heartRateClickThrough === true);
     }
 }
@@ -8640,6 +8711,7 @@ async function clearAllData() {
             return false;
         }
 
+        gameOverlay?.close();
         // Preserve minimal cached state
         const preservedStreamID = (cachedState && typeof cachedState === 'object' && 'streamID' in cachedState)
             ? cachedState.streamID
@@ -12473,6 +12545,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
 
     mainWindow.on("closed", async function (e) {
         log("mainWindow closed");
+        gameOverlay?.close();
         mainWindowVisible = false;
 
         // Clear any intervals attached to mainWindow
@@ -17332,7 +17405,7 @@ async function createWindow(args, reuse = false, mainApp = false, minimized = ar
     const socialstream = globalShortcut.register("CommandOrControl+Shift+Alt+X", () => {
         log("CommandOrControl+Shift+Alt+X");
 
-        const windows = BrowserWindow.getAllWindows();
+        const windows = BrowserWindow.getAllWindows().filter(win => win !== gameOverlay?.window);
         const hasPinnedWindow = windows.some(win => win.args?.pin);
 
         if (hasPinnedWindow) {
@@ -20447,6 +20520,7 @@ app.on("ready", () => {
 
     app.on("browser-window-focus", (event, win) => {
         syncAlwaysOnTopMenu(win);
+        if (win === gameOverlay?.window) return;
         // Initially keep window non-clickable
         //win.setIgnoreMouseEvents(true);
 
@@ -22069,6 +22143,7 @@ function createMenu() {
             {
                 type: 'separator'
             },
+            ...pinnedOverlayItems(),
             {
                 id: 'window-always-on-top',
                 label: 'Always on Top',
@@ -22292,6 +22367,7 @@ function createMenu() {
             label: "Show App",
             click: () => showMainWindowFromTray(),
         },
+        ...pinnedOverlayItems(),
         {
             label: "Exit",
             click: () => {
@@ -22315,6 +22391,8 @@ function createMenu() {
 
     const menu = Menu.buildFromTemplate(template);
     Menu.setApplicationMenu(menu);
+    overlayTrayMenu = trayMenu;
+    updateGameOverlayTools();
     syncAlwaysOnTopMenu();
 }
 

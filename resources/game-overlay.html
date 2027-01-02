@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://socialstream.ninja https://beta.socialstream.ninja https://cache.socialstream.ninja">
+	<title>Pin overlay</title>
+	<link rel="stylesheet" href="../main.css">
+	<style>
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: transparent; width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+		#frame {
+			height: 100%; border: 2px solid var(--accent); color: var(--text-primary);
+			display: flex; flex-direction: column; justify-content: space-between;
+			font: 14px 'Segoe UI', sans-serif; background: rgba(15, 24, 39, .28);
+		}
+		header, footer { background: var(--bg-surface); padding: 8px 10px; }
+		header { min-height: 0; overflow-y: auto; }
+		.row, footer { display: flex; align-items: center; gap: 6px; }
+		.row + .row, #options, #notice { margin-top: 8px; }
+		#move {
+			-webkit-app-region: drag; cursor: move; display: flex; align-items: center;
+			gap: 6px; flex: 1; align-self: stretch; font-weight: 600;
+		}
+		#move svg { color: var(--text-muted); }
+		#settings { gap: 5px; }
+		button, select, input {
+			margin: 0; font: inherit; color: inherit; background: var(--bg-raised);
+			border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+			padding: 5px 9px; min-height: 30px;
+		}
+		button { display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
+		button:hover, select:hover, [aria-expanded="true"] { border-color: var(--accent); }
+		select, input { background: var(--bg-deep); min-width: 0; }
+		#source, #url, #search { flex: 1; min-width: 0; }
+		#source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+		#frame.choosing { background: var(--bg-surface); border-color: var(--border-accent); }
+		.choosing header { flex-shrink: 0; }
+		.choosing #move { font-size: 17px; }
+		#picker { flex: 1; min-height: 0; padding: 6px 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+		#picker input::placeholder { color: var(--text-muted); }
+		#picker label { font-weight: 600; }
+		#links { width: 100%; }
+		#styles { overflow-y: auto; min-height: 110px; padding: 3px; display: grid; gap: 8px; grid-auto-rows: max-content;
+			grid-template-columns: repeat(auto-fill, minmax(min(144px, 46%), 1fr)); align-content: start; }
+		#styles button { display: grid; padding: 4px; font-size: 13px; gap: 4px; grid-template-columns: 100%; }
+		#styles img { width: 100%; aspect-ratio: 3 / 1; object-fit: contain; background: var(--bg-deep); }
+		#styles button:hover { background: var(--bg-hover); }
+		#picker .row { margin: 0; }
+		#custom button { background: var(--accent-hover); color: white; }
+		#invalid, #empty { font-size: 13px; }
+		#done:disabled { opacity: .6; }
+		#done { color: white; background: var(--accent-hover); border-color: var(--accent); padding-inline: 12px; }
+		#done:hover { background: #1d4ed8; }
+		#options { padding-top: 8px; border-top: 1px solid var(--border-default); }
+		#options label { min-width: 62px; }
+		#clear-background { min-height: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+		input[type=range] { flex: 1; padding: 0; accent-color: var(--accent); min-height: 22px; }
+		output { min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+		#notice { color: var(--text-primary); font-size: 13px; }
+		#notice span, #key { flex: 1; }
+		footer { padding: 0 0 0 10px; font-size: 13px; flex-shrink: 0; }
+		#shortcut, #cancel { border: 0; background: transparent; font: inherit; padding: 0; gap: 8px; }
+		#grip { margin-left: auto; }
+		#shortcut:hover, #cancel:hover { text-decoration: underline; }
+		#cancel { padding: 0 6px; min-height: 26px; }
+		kbd { font: 600 12px 'Segoe UI', sans-serif; padding: 1px 6px; background: var(--bg-raised);
+			border: 1px solid var(--border-default); border-radius: 4px; }
+		#grip { cursor: nwse-resize; border: 0; background: none; padding: 4px; touch-action: none; }
+		#grip:hover { color: var(--accent); }
+		@media (max-width: 335px) { #settings svg { display: none; } }
+		@media (max-height: 340px) {
+			#styles { overflow: visible; min-height: auto; }
+			#picker > * { flex-shrink: 0; }
+		}
+	</style>
+</head>
+<body>
+	<div id="frame" hidden>
+		<header>
+			<div class="row">
+				<div id="move" title="Drag to move the overlay">
+					<svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true">
+						<circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/>
+						<circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/>
+						<circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/>
+					</svg>
+					<span>Pin overlay</span>
+				</div>
+				<button id="cancel" title="Cancel (Esc)">Cancel</button>
+				<button hidden id="settings" aria-label="Overlay settings" aria-expanded="false" aria-controls="options" title="Size, opacity and shortcut">
+					<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+						<path d="M1 4h4m4 0h6M1 12h6m4 0h4"/><circle cx="7" cy="4" r="2"/><circle cx="9" cy="12" r="2"/>
+					</svg>
+					Options
+				</button>
+				<button hidden id="done" title="Hide controls and pass clicks through to the window below">Pin</button>
+			</div>
+			<div id="selection" class="row" hidden>
+				<span id="source"></span>
+				<button id="change">Change</button>
+				<button id="refresh" title="Reload overlay" aria-label="Reload overlay">
+					<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+						<path d="M14 2v5H9m5 0a6 6 0 1 0-.6 3.5"/>
+					</svg>
+				</button>
+			</div>
+			<div id="notice" class="row" role="status" hidden><span></span><button>Retry</button></div>
+			<div id="options" hidden>
+				<div class="row">
+					<label for="zoom">Zoom</label>
+					<input type="range" id="zoom" min="50" max="200" step="5"><output for="zoom"></output>
+				</div>
+				<div class="row">
+					<label for="opacity">Opacity</label>
+					<input type="range" id="opacity" min="20" max="100" step="5"><output for="opacity"></output>
+				</div>
+				<label class="row" title="Make the web page background transparent. Elements on the page keep their own colors.">
+					<input id="clear-background" type="checkbox"> Clear background
+				</label>
+				<div class="row">
+					<label for="key">Shortcut</label>
+					<select id="key"></select>
+					<button id="reset" title="Move to the primary monitor at the original size">Reset position</button>
+				</div>
+			</div>
+		</header>
+		<div id="picker" hidden>
+			<form id="custom" class="row">
+				<input id="url" type="password" autocomplete="off" aria-label="Overlay URL" placeholder="Paste overlay URL" spellcheck="false" title="Web link or local HTML file URL">
+				<button>Preview</button>
+			</form>
+			<div id="invalid" role="alert" hidden></div>
+			<select id="links" aria-label="Your Social Stream Ninja overlays"></select>
+			<div id="unavailable" class="row" hidden>Overlays unavailable <button id="reload">Retry</button></div>
+			<div id="filters" class="row">
+				<label for="search">Pre-styled chat</label>
+				<input id="search" type="search" placeholder="Find a style" autocomplete="off">
+			</div>
+			<div id="styles"></div>
+			<div id="empty" hidden>No matching styles</div>
+		</div>
+		<footer>
+			<button id="shortcut" title="Change shortcut">Show / hide <kbd></kbd></button>
+			<button id="grip" title="Drag to resize or use the arrow keys" aria-label="Resize with arrow keys">
+				<svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+					<path d="M4 18 18 4M10 18l8-8m-2 8 2-2"/>
+				</svg>
+			</button>
+		</footer>
+	</div>
+	<script src="game-overlay-editor.js"></script>
+</body>
+</html>

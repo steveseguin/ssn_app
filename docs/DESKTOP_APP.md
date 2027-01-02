@@ -130,6 +130,14 @@ Deleting a session removes the app's saved session definition and queues its Ele
 
 Supported OAuth-style sign-ins open temporary loopback callback servers. These exist only during the sign-in flow and are separate from the permanent local control and media services.
 
+## Pin an overlay over a game or app
+
+Choose **Window > Pin overlay...**. Paste an overlay URL and click **Preview**, pick an SSN overlay, or choose a pre-styled chat. You can also right-click a display link in SSApp and choose **Pin overlay...**.
+
+Drag **Move** and resize from the bottom-right corner. Click **Pin** to hide the border and pass clicks through. Press **Ctrl+Shift+F8** (**Cmd+Shift+F8** on Mac) to show or hide it. Change the shortcut in **Options**.
+
+Use **Window > Edit pinned overlay...** to move it or choose **Change** to replace it. After restarting SSApp, choose **Window > Show pinned overlay**. **Unpin overlay** clears the saved choice.
+
 ## Hidden capture and window controls
 
 SSApp is designed to keep capturing after source windows are moved off screen or hidden. The app disables normal background timer throttling and includes additional keepalive handling for windows that would otherwise stop receiving frames.
